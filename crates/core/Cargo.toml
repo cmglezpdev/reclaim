@@ -1,0 +1,8 @@
+[package]
+name = "reclaim-core"
+description = "Scanning, detection and safe cleanup engine for Reclaim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

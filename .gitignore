@@ -1,0 +1,24 @@
+# Private for now: research, plans and icon proposals
+/docs/
+/assets/
+
+# Rust
+/target/
+
+# Tauri (generated capability schemas)
+/app/src-tauri/gen/schemas
+
+# Node
+node_modules/
+dist/
+*.local
+*.log
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Claude Code local files
+.claude/settings.local.json
