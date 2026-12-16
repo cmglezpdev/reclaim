@@ -891,6 +891,30 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_whose_git_folder_is_kept_elsewhere_is_a_repo() {
+        let platform = FakePlatform::with_git();
+        let app = mkdir(&platform, "code/app");
+        let git_dir = mkdir(&platform, "git-dirs").join("app");
+        git(
+            &app,
+            &[
+                "init",
+                "--quiet",
+                "--initial-branch=main",
+                "--separate-git-dir",
+                git_dir.to_str().unwrap(),
+            ],
+        );
+        fs::write(app.join("package.json"), "{}").unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(kinds_and_paths(&items), [("git-repo", app.as_path())]);
+        assert_eq!(fact(&items[0], "Branch"), Some("main"));
+        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
+    }
+
+    #[test]
     fn repos_get_git_facts_that_are_unknown_without_git() {
         let platform = FakePlatform::new();
         mkdir(&platform, "app/.git");

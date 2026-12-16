@@ -59,9 +59,7 @@ pub(crate) struct Link {
 /// `.git` in its `commondir` file. A record that is gone counts too, since
 /// that is how an orphan worktree looks.
 pub(crate) fn link(dir: &Path) -> Option<Link> {
-    let text = fs::read_to_string(dir.join(".git")).ok()?;
-    let target = text.lines().next()?.strip_prefix("gitdir: ")?;
-    let record = normalize(&dir.join(target.trim_end()));
+    let record = git_file_target(dir)?;
     let records = record.parent()?;
     if records.file_name()? != "worktrees"
         || (record.is_dir() && !record.join("commondir").is_file())
@@ -88,6 +86,26 @@ fn on_missing_disk(path: &Path) -> bool {
         .ok()
         .and_then(|inside| inside.iter().next())
         .is_some_and(|disk| fs::symlink_metadata(Path::new("/Volumes").join(disk)).is_err())
+}
+
+/// Where the `.git` file of `dir` points.
+fn git_file_target(dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(dir.join(".git")).ok()?;
+    let target = text.lines().next()?.strip_prefix("gitdir: ")?;
+    Some(normalize(&dir.join(target.trim_end())))
+}
+
+/// Whether the `.git` file of `dir` points to a repo's own git folder kept
+/// elsewhere, as `git init --separate-git-dir` makes, rather than to a
+/// worktree record or a submodule's folder in `.git/modules`.
+pub(crate) fn has_separate_git_dir(dir: &Path) -> bool {
+    git_file_target(dir).is_some_and(|target| {
+        target.is_dir()
+            && !target
+                .components()
+                .any(|component| component.as_os_str() == "modules")
+            && link(dir).is_none()
+    })
 }
 
 /// The worktree folder that the record at `record` names, which is where the

@@ -68,7 +68,8 @@ pub enum Detection {
 }
 
 /// A folder with a `.git` folder is a repo, unless a tool keeps it in its
-/// own folder. One with a `.git` file that points into a repo's
+/// own folder, and so is one whose `.git` file points to its git folder kept
+/// elsewhere. One with a `.git` file that points into a repo's
 /// `.git/worktrees` is a worktree, wherever it is. Any other `.git` file,
 /// such as a submodule's, makes the folder part of the repo around it.
 pub struct GitRepos;
@@ -86,10 +87,17 @@ impl Detector for GitRepos {
                 dir.path,
                 Vec::new(),
             ))],
-            Some(EntryKind::File) => worktree::detect(dir.path)
-                .map(Detection::Item)
-                .into_iter()
-                .collect(),
+            Some(EntryKind::File) => match worktree::detect(dir.path) {
+                Some(worktree) => vec![Detection::Item(worktree)],
+                None if !dir.in_tool_folder && worktree::has_separate_git_dir(dir.path) => {
+                    vec![Detection::Item(folder_item(
+                        "git-repo",
+                        dir.path,
+                        Vec::new(),
+                    ))]
+                }
+                None => Vec::new(),
+            },
             Some(EntryKind::Link) | None => Vec::new(),
         }
     }
