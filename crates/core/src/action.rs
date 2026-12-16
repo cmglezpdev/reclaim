@@ -949,6 +949,26 @@ mod tests {
     }
 
     #[test]
+    fn a_step_inside_a_folder_an_earlier_step_deleted_is_skipped() {
+        let platform = FakePlatform::new();
+        let outer = deletable(&platform.root, "outer", Risk::Low);
+        let inner = deletable(&outer.path, "inner", Risk::Low);
+        write_bytes(&inner.path.join("b"), 50);
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![outer.clone(), inner.clone()]))],
+            Discovery::none(),
+        );
+
+        let outcome = execute(&registry, &[outer.id, inner.id]).unwrap();
+
+        assert!(
+            matches!(results(&outcome)[..], [StepResult::Done { .. }, StepResult::Skipped { reason }] if reason == "It no longer exists."),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
     fn never_cleans_a_shared_or_personal_folder_or_one_that_holds_one() {
         for case in 0..8 {
             let mut platform = FakePlatform::new();
