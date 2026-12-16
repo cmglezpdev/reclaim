@@ -478,6 +478,23 @@ mod tests {
     }
 
     #[test]
+    fn open_files_lists_the_folder_another_process_works_in() {
+        let dir = TempDir::new().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let mut server = Command::new("/bin/sleep")
+            .arg("30")
+            .current_dir(&folder)
+            .spawn()
+            .unwrap();
+
+        let open_files = MacOs::new().unwrap().open_files();
+        server.kill().unwrap();
+        server.wait().unwrap();
+
+        assert!(open_files.unwrap().contains(&OpenFile::Path(folder)));
+    }
+
+    #[test]
     fn user_env_has_a_path_with_the_usual_tool_folders() {
         let macos = MacOs::new().unwrap();
 

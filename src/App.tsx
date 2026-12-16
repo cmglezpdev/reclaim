@@ -3,9 +3,9 @@ import { useState } from "react";
 import type { Item, ItemId, Section } from "@/bindings";
 import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
 import { ItemDetails } from "@/components/item-details";
-import { ItemsTable } from "@/components/items-table";
 import { Overview } from "@/components/overview";
 import { PlanDialog } from "@/components/plan-dialog";
+import { SectionView } from "@/components/section-view";
 import { SelectionTray } from "@/components/selection-tray";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +18,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knownSize, useScan } from "@/hooks/use-scan";
 import { formatCount } from "@/lib/format";
-import { outermost } from "@/lib/items";
+import { outermost, parentsOf } from "@/lib/items";
 
 const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
   projects: {
@@ -56,8 +56,9 @@ export default function App() {
   const measuredCount = items.filter(
     (item) => measurements[item.id]?.status === "done",
   ).length;
+  const parents = parentsOf(items);
   const sizeOf = (list: Item[]) =>
-    outermost(list, items).reduce(
+    outermost(list, parents).reduce(
       (sum, item) => sum + knownSize(measurements[item.id]),
       0,
     );
@@ -124,8 +125,10 @@ export default function App() {
       );
     }
     return (
-      <ItemsTable
+      <SectionView
+        key={view}
         items={sectionItems}
+        all={items}
         measurements={measurements}
         selected={selected}
         onSelect={select}
@@ -142,7 +145,7 @@ export default function App() {
           onViewChange={setView}
           sectionSizes={sectionSizes}
         />
-        <SidebarInset className="min-h-0">
+        <SidebarInset className="min-h-0 min-w-0">
           <header className="flex items-center gap-4 border-b px-6 py-4">
             <div>
               <h1 className="font-heading text-xl font-semibold">

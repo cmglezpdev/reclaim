@@ -10,7 +10,7 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatBytes, formatCount } from "@/lib/format";
-import { outermost } from "@/lib/items";
+import { outermost, parentsOf } from "@/lib/items";
 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
@@ -34,7 +34,7 @@ export function Overview({
   scanning: boolean;
   onOpen: (id: ItemId) => void;
 }) {
-  const counted = outermost(items, items);
+  const counted = outermost(items, parentsOf(items));
   const total = counted.reduce(
     (sum, item) => sum + knownSize(measurements[item.id]),
     0,

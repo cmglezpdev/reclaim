@@ -28,7 +28,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatBytes, formatCount } from "@/lib/format";
+import { formatBytes, formatCount, formatFact } from "@/lib/format";
 
 type Stage =
   | { step: "planning" }
@@ -149,6 +149,7 @@ export function PlanDialog({
         {stage.step === "planned" && (
           <PlannedView
             plan={stage.plan}
+            items={items}
             nameOf={(id) => nameOf(id, stage.plan)}
             onCancel={onClose}
             onClean={() => void execute(stage.plan)}
@@ -202,11 +203,13 @@ function Waiting({ title, text }: { title: string; text: string }) {
 
 function PlannedView({
   plan,
+  items,
   nameOf,
   onCancel,
   onClean,
 }: {
   plan: Plan;
+  items: Item[];
   nameOf: (id: ItemId) => string;
   onCancel: () => void;
   onClean: () => void;
@@ -214,6 +217,16 @@ function PlannedView({
   const risky = plan.steps.some((step) => step.risk !== "low");
   const deletes = plan.steps.some((step) => step.action.type === "delete");
   const runsTools = plan.steps.some((step) => step.action.type === "runTool");
+  const planned = new Set(plan.steps.map((step) => step.id));
+  const notes = [
+    ...new Set(
+      items
+        .filter((item) => planned.has(item.id))
+        .flatMap((item) => item.facts)
+        .filter((fact) => fact.label === "Note")
+        .map(formatFact),
+    ),
+  ];
   return (
     <>
       <DialogHeader>
@@ -261,6 +274,18 @@ function PlannedView({
             </TableBody>
           </Table>
         </div>
+      )}
+      {notes.length > 0 && (
+        <Alert>
+          <AlertTitle>Before you clean</AlertTitle>
+          <AlertDescription>
+            <ul>
+              {notes.map((note) => (
+                <li key={note}>{note}.</li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
       )}
       {risky && (
         <Alert variant="destructive">

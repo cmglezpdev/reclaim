@@ -15,7 +15,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import type { Measurement } from "@/hooks/use-scan";
-import { formatCount, formatFact } from "@/lib/format";
+import { formatAge, formatCount, formatDate, formatFact } from "@/lib/format";
 
 function Row({
   label,
@@ -98,6 +98,11 @@ export function ItemDetails({
                 <RiskBadge risk={item.risk} />
               </Row>
               <Row label="Kind">{item.kind}</Row>
+              {item.lastChange != null && (
+                <Row label="Last change">
+                  {formatDate(item.lastChange)} ({formatAge(item.lastChange)})
+                </Row>
+              )}
               <Separator />
               {item.facts.map((fact) => (
                 <Row key={fact.label} label={fact.label}>
