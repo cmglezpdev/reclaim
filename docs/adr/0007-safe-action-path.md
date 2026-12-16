@@ -31,9 +31,9 @@ Deleting removes the folder for good. It does not use the Trash.
 
 `execute`:
 
-1. Calls `plan` again. The UI never sends a plan, only ids.
-2. Lists open files once (see [ADR 0008](0008-in-use-check-with-lsof.md)) and opens the history file (see [ADR 0010](0010-history-as-json-lines.md)). If either fails, every step is skipped with the reason.
-3. For each step, `run` checks with `changed` that the path still exists, is still a folder and not a link (`fs::symlink_metadata`), and still sits at its real location (`fs::canonicalize(path) == path`). Then it checks that no open file is inside the folder. Any failed check skips the step and touches nothing.
+1. Selects the items again from the same ids, with plan steps 1 to 4 but without measuring. The UI never sends a plan, only ids.
+2. Opens the history file (see [ADR 0010](0010-history-as-json-lines.md)). If that fails, every step is skipped with the reason.
+3. For each step, right before it runs, measures the folder. `run` then checks with `changed` that the path still exists, is still a folder and not a link (`fs::symlink_metadata`), and still sits at its real location (`fs::canonicalize(path) == path`). It skips a folder that holds another volume (the measure walk counts `other_volumes`), because `remove_dir_all` would cross into it. Last, it lists open files and checks that none is inside the folder (see [ADR 0008](0008-in-use-check-with-lsof.md)). Any failed check skips the step and touches nothing.
 4. Reads free space, runs `fs::remove_dir_all` or the tool command, and reads free space again (see [ADR 0009](0009-freed-space-with-statvfs.md)).
 5. Records the step and its `StepResult`: `Done { freed }`, `Skipped { reason }` or `Failed { error, freed }`.
 
@@ -49,6 +49,7 @@ The `plan_actions` and `execute_plan` commands in `src-tauri/src/lib.rs` call th
 ## Consequences
 
 - Deletes cannot be undone. Only items that regenerate offer `Delete` today: app caches, catalog caches without a clean command, and build junk.
-- If `~/Library/Caches` itself is a symlink, every delete in it is skipped as "Its real location changed". The check fails closed.
-- `remove_dir_all` never follows symlinks, but it would descend into a volume mounted inside a folder it deletes.
+- `MacOs::new` canonicalizes the home folder and `~/Library/Caches`, so a home reached through a link, or written in another case, still passes the `canonicalize` check. If canonicalizing fails, the raw path is used and the check fails closed.
+- `remove_dir_all` never follows symlinks. A folder with another volume mounted inside it is skipped, so the delete never crosses into that volume.
+- Each folder is measured twice, once for the plan and once right before its step. The second size is the one `estimated` and the history report.
 - Selecting many items with one high-risk item among them fails the whole plan. The user must clean that item alone.

@@ -1,4 +1,4 @@
-# 0008. Check "in use" with one `lsof` call per cleanup
+# 0008. Check "in use" with one `lsof` call right before each step
 
 ## Status
 
@@ -12,7 +12,7 @@ Deleting a folder that a running program uses can break that program or corrupt 
 
 ## Decision
 
-`execute` lists every open file of the user's processes once, with `lsof`, and skips a step when any listed path is inside the step's folder.
+Right before each step, `run` lists every open file of the user's processes with `lsof`, and skips the step when any listed path is inside the step's folder.
 
 ## How it works
 
@@ -23,16 +23,18 @@ Deleting a folder that a running program uses can break that program or corrupt 
 - Names are read as raw bytes (`OsStr::from_bytes`), because Unix file names are not always UTF-8. One odd name cannot break the whole check.
 - The list includes each process's working folder and the libraries it maps. A dev server that maps a native addon from `node_modules`, such as `fsevents.node`, keeps that `node_modules` from being deleted.
 - `run` in `crates/core/src/action.rs` skips a step with "It is in use: <file> is open." when an open path starts with the step's path.
-- If `lsof` fails or runs past the limit, `execute` skips every step.
+- If `lsof` fails or runs past the limit, `run` skips that step with "Could not check whether it is in use". The other steps still run their own check.
+- A drop guard kills and reaps the `lsof` child on every early return, so an error never leaves it running.
 - PR #10 adds `Platform::working_folders`, which runs `lsof -a -d cwd -n -P -w -F n`. `-a -d cwd` keeps only each process's working folder. Worktrees use it (see [ADR 0022](0022-worktree-in-use-and-creator.md)).
 
 ## Alternatives considered
 
 - **`lsof +D <folder>` per step.** Rejected for speed. `lsof +D ~/Library/Caches` took 10.2 s. One full `lsof` filtered by path prefix took about 0.3 s (PR #6).
+- **One `lsof` call per cleanup.** The first version of PR #6. A review found that a file opened after the call, while earlier steps were deleting, was not caught, though the docs and the UI promised a check right before each folder. A full call took 0.16 s on the development Mac, so one call per step costs little.
 
 ## Consequences
 
 - `lsof` without root sees only the user's own processes. Files that other users or root hold open are not caught.
 - An app that has no file open right now but will write again, such as a running browser, is not caught.
 - A pure-JavaScript server that closed every file is not caught.
-- A file opened between the check and the delete is not caught.
+- A file opened in the short gap between a step's check and its delete is not caught.

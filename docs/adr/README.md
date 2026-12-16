@@ -52,7 +52,7 @@ Limits, known gaps, and what later work must keep in mind.
 | [0005](0005-measuring-folder-sizes.md)                | Measure folders with a parallel walk, in apparent size, one item at a time                                           | Accepted | #2               |
 | [0006](0006-app-caches-one-item-per-folder.md)        | List each app cache folder as its own item                                                                           | Accepted | #2               |
 | [0007](0007-safe-action-path.md)                      | One safe path for every cleanup: plan by ids, re-check, delete, measure, record                                      | Proposed | #6               |
-| [0008](0008-in-use-check-with-lsof.md)                | Check "in use" with one `lsof` call per cleanup                                                                      | Proposed | #6               |
+| [0008](0008-in-use-check-with-lsof.md)                | Check "in use" with one `lsof` call right before each step                                                           | Proposed | #6               |
 | [0009](0009-freed-space-with-statvfs.md)              | Report freed space from the disk's free space, read with `statvfs`                                                   | Proposed | #6               |
 | [0010](0010-history-as-json-lines.md)                 | Record every cleanup step as one JSON line                                                                           | Proposed | #6               |
 | [0011](0011-toml-catalog.md)                          | Keep data-only knowledge in a TOML catalog built into the binary                                                     | Proposed | #7               |
