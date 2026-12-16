@@ -74,8 +74,9 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> 
 /// Never follows symlinks and never enters another volume. A file with several
 /// hard links counts once. Entries it cannot read count as unreadable and the
 /// walk goes on. Calls `on_progress` with the running size and file count at
-/// most every [`PROGRESS_INTERVAL`]; when it returns [`ControlFlow::Break`], the
-/// walk stops and `measure` returns that `Break`.
+/// most every [`PROGRESS_INTERVAL`], whatever the walk is reading; when it
+/// returns [`ControlFlow::Break`], the walk stops and `measure` returns that
+/// `Break`.
 pub fn measure(
     root: &Path,
     on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
@@ -106,6 +107,13 @@ pub fn measure(
     let mut seen_links = HashSet::new();
     let mut last_report = Instant::now();
     for entry in walk {
+        // Checked before each entry of any kind, so a walk through folders or
+        // unreadable entries alone still reports, and can still be stopped.
+        if last_report.elapsed() >= PROGRESS_INTERVAL {
+            // Returning drops `walk`, which stops its worker threads.
+            on_progress(total.size, total.files)?;
+            last_report = Instant::now();
+        }
         let Ok(entry) = entry else {
             total.unreadable += 1;
             continue;
@@ -130,11 +138,6 @@ pub fn measure(
         }
         total.size.0 += metadata.len();
         total.files += 1;
-        if last_report.elapsed() >= PROGRESS_INTERVAL {
-            // Returning drops `walk`, which stops its worker threads.
-            on_progress(total.size, total.files)?;
-            last_report = Instant::now();
-        }
     }
     ControlFlow::Continue(total)
 }
@@ -159,6 +162,11 @@ mod tests {
         measure(root, |_, _| ControlFlow::Continue(()))
             .continue_value()
             .expect("the walk was never told to stop")
+    }
+
+    /// Progress events depend on timing, so the scan tests skip them.
+    fn is_progress(event: &ScanEvent) -> bool {
+        matches!(event, ScanEvent::Progress { .. })
     }
 
     fn folder_item(path: &Path) -> Item {
@@ -258,7 +266,9 @@ mod tests {
         let events = RefCell::new(Vec::new());
 
         let flow = scan(&items, |event| {
-            events.borrow_mut().push(event);
+            if !is_progress(&event) {
+                events.borrow_mut().push(event);
+            }
             ControlFlow::Continue(())
         });
 
@@ -293,6 +303,9 @@ mod tests {
 
         // Stop right after the first item is measured.
         let flow = scan(&items, |event| {
+            if is_progress(&event) {
+                return ControlFlow::Continue(());
+            }
             events.borrow_mut().push(event);
             ControlFlow::Break(())
         });

@@ -14,8 +14,10 @@ fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
     registry.items()
 }
 
-/// Numbers each scan. Only the newest scan runs; an older one sees a newer
-/// number and stops, so two scans never walk the disk at once.
+/// Numbers each scan. Only the newest scan should run: an older one sees a
+/// newer number at its next progress check, within about a tenth of a second,
+/// and stops. One last event from it can still go out as a newer scan starts,
+/// so the page also drops events from scans it has replaced.
 #[derive(Default)]
 struct LatestScan(AtomicU64);
 
