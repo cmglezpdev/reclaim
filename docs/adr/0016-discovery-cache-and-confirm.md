@@ -1,0 +1,36 @@
+# 0016. Keep the last search in memory, and confirm a found folder before acting on it
+
+## Status
+
+Proposed — PR #8 (CMG-129). PR #9 extends the confirm step to the parent folder.
+
+## Context
+
+The home search takes one to two seconds. Commands such as `reveal_item`, `plan_actions` and `execute_plan` need to find an item by id, and they cannot afford a new search each time. But a remembered search can be stale. A repo may have been deleted, or a folder replaced by a symlink, since the search ran. A stale list must never authorize an action.
+
+## Decision
+
+The `Registry` keeps what the last search found. `Registry::items` and `Registry::find` read it. `find` checks a found item's folder again before it returns it. Folder identity is current, while facts are as of the last search.
+
+## How it works
+
+- `Registry` in `crates/core/src/registry.rs` holds `discovered: RwLock<Vec<Item>>`. Tauri hands commands a shared `&Registry`, so the field needs a lock to change. `RwLock` allows many readers or one writer.
+- `Registry::discover` runs the search and replaces the list. `list_items` calls it, so the search runs on launch and on every **Rescan**.
+- `Registry::items` returns the providers' items, which are listed fresh on each call, and the remembered ones. It keeps one item per path, and the first source wins.
+- `Registry::find(id)` returns a provider's item as is. For a found item, it calls `Discovery::confirm`, which:
+  1. Checks that the path is still a real folder (`fs::symlink_metadata(...).is_dir()`).
+  2. Reads the entries of the folder and of its parent folder, and runs every detector on them again.
+  3. Runs `resolve` on that result and checks that the same id comes out.
+- The parent folder matters because build junk is recognized from its parent: a `node_modules` is junk only next to a `package.json` (PR #9).
+- A prunable worktree has no folder, so `confirm` never succeeds for it. Plans and **Show in Finder** refuse it.
+
+## Alternatives considered
+
+- **Search again for every command.** Rejected. It takes seconds, and a plan for one item does not need the whole home folder.
+- **Trust the remembered list.** Rejected. A folder deleted or swapped for a link after the search could be revealed or planned.
+
+## Consequences
+
+- Facts such as "Last commit" or "Uncommitted changes" are as old as the last search. **Rescan** refreshes them.
+- Verdicts are not kept in the `Registry`. Each scan asks again (see [ADR 0025](0025-background-inspection.md)).
+- Today found items that the user can delete are build junk only. Repos and projects offer only `Reveal`.
