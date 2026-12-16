@@ -16,6 +16,7 @@ mod process;
 mod provider;
 mod registry;
 mod tool;
+mod worktree;
 
 pub use action::{
     LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult, execute, plan,

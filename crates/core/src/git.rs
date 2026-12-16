@@ -35,7 +35,7 @@ pub(crate) struct Git<'a> {
 }
 
 /// What git answered: what it printed, or that it said no.
-enum Answer {
+pub(crate) enum Answer {
     Yes(String),
     No,
 }
@@ -67,7 +67,7 @@ impl<'a> Git<'a> {
     /// remote?". `--no-optional-locks` keeps git from writing anything.
     /// `log.showSignature=false` keeps `git log` from running the signature
     /// program that the repo's own config may name.
-    fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
+    pub(crate) fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
         let mut command = user_command(&self.executable, self.platform);
         for name in REPO_ENV {
             command.env_remove(name);
@@ -84,7 +84,9 @@ impl<'a> Git<'a> {
         .ok()?;
         match finished.status.code() {
             Some(0) => Some(Answer::Yes(
-                String::from_utf8_lossy(&finished.stdout).trim().to_owned(),
+                String::from_utf8_lossy(&finished.stdout)
+                    .trim_end()
+                    .to_owned(),
             )),
             Some(1) => Some(Answer::No),
             _ => None,
@@ -118,15 +120,10 @@ pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
         Some(Answer::No) => "None, its history is only on this computer".to_owned(),
         None => UNKNOWN.to_owned(),
     };
-    let branch = match ask(&["symbolic-ref", "--quiet", "--short", "HEAD"]) {
-        Some(Answer::Yes(branch)) => branch,
-        Some(Answer::No) => "None, a commit is checked out".to_owned(),
-        None => UNKNOWN.to_owned(),
-    };
     [
         ("Last commit", last_commit),
         ("Remote", remote),
-        ("Branch", branch),
+        ("Branch", branch(git, path)),
     ]
     .into_iter()
     .map(|(label, value)| Fact {
@@ -136,7 +133,16 @@ pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
     .collect()
 }
 
-const UNKNOWN: &str = "Unknown";
+/// The branch checked out at `path`.
+pub(crate) fn branch(git: Option<&Git>, path: &Path) -> String {
+    match git.and_then(|git| git.ask(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])) {
+        Some(Answer::Yes(branch)) => branch,
+        Some(Answer::No) => "None, a commit is checked out".to_owned(),
+        None => UNKNOWN.to_owned(),
+    }
+}
+
+pub(crate) const UNKNOWN: &str = "Unknown";
 
 fn has_developer_tools() -> bool {
     process::run(
@@ -188,7 +194,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::platform::fake::FakePlatform;
+    use crate::platform::fake::{FakePlatform, git};
 
     fn values(facts: &[Fact]) -> Vec<(&str, &str)> {
         facts
@@ -198,14 +204,6 @@ mod tests {
                 FactValue::Bytes(_) => panic!("git facts are text"),
             })
             .collect()
-    }
-
-    /// A platform whose `PATH` holds the real `git`.
-    fn platform_with_git() -> FakePlatform {
-        let mut platform = FakePlatform::new();
-        let path = std::env::var_os("PATH").unwrap();
-        platform.env.insert("PATH".into(), path);
-        platform
     }
 
     fn git_output(dir: &Path, args: &[&str], stdin: Option<&str>) -> String {
@@ -228,23 +226,9 @@ mod tests {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
-            .arg("-C")
-            .arg(dir)
-            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-            .args(args)
-            .env("GIT_COMMITTER_DATE", "2026-11-02T10:00:00Z")
-            .env("GIT_AUTHOR_DATE", "2026-11-02T10:00:00Z")
-            .output()
-            .unwrap()
-            .status;
-        assert!(status.success(), "git {args:?}");
-    }
-
     #[test]
     fn reads_the_last_commit_remote_and_branch_of_a_repo() {
-        let platform = platform_with_git();
+        let platform = FakePlatform::with_git();
         let repo = TempDir::new().unwrap();
         git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
         fs::write(repo.path().join("a"), "a").unwrap();
@@ -273,7 +257,7 @@ mod tests {
 
     #[test]
     fn reads_the_last_commit_of_a_checkout_with_no_local_branch() {
-        let platform = platform_with_git();
+        let platform = FakePlatform::with_git();
         let repo = TempDir::new().unwrap();
         git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
         git(
@@ -290,7 +274,7 @@ mod tests {
 
     #[test]
     fn says_when_a_new_repo_has_no_commits_and_no_remote() {
-        let platform = platform_with_git();
+        let platform = FakePlatform::with_git();
         let repo = TempDir::new().unwrap();
         git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
 
@@ -308,7 +292,7 @@ mod tests {
 
     #[test]
     fn never_runs_a_program_the_repo_config_names() {
-        let platform = platform_with_git();
+        let platform = FakePlatform::with_git();
         let repo = TempDir::new().unwrap();
         git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
         let tree = git_output(repo.path(), &["write-tree"], None);
@@ -344,7 +328,7 @@ mod tests {
 
     #[test]
     fn asks_about_the_repo_at_the_path_even_when_the_shell_names_another() {
-        let mut platform = platform_with_git();
+        let mut platform = FakePlatform::with_git();
         let repo = TempDir::new().unwrap();
         let other = TempDir::new().unwrap();
         git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);

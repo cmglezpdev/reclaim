@@ -10,8 +10,8 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::{Builder, collect_commands};
 
-/// Searches the home folder for repos and projects again, then returns every
-/// item the engine knows about.
+/// Searches the home folder for repos, worktrees and projects again, then
+/// returns every item the engine knows about.
 ///
 /// Runs off the main thread: the search takes a second or more, and the
 /// first call asks the user's shell and tools where their caches are.

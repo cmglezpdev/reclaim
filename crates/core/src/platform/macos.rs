@@ -102,34 +102,12 @@ impl Platform for MacOs {
     /// the user's own processes. Reclaim's own files, such as the folders a
     /// running scan holds open, are left out.
     fn open_files(&self) -> io::Result<Vec<OpenFile>> {
-        let lsof = process::run(
-            Command::new("/usr/sbin/lsof")
-                .args(["-n", "-P", "-w", "-F", "n"])
-                .env("LC_ALL", "en_US.UTF-8"),
-            LSOF_TIME_LIMIT,
-        )
-        .map_err(|error| io::Error::new(error.kind(), format!("lsof did not finish: {error}")))?;
-        if !lsof.status.success() {
-            return Err(io::Error::other(format!(
-                "lsof failed with {}",
-                lsof.status
-            )));
-        }
+        lsof(&[])
+    }
 
-        let own = format!("p{}", std::process::id()).into_bytes();
-        let mut ours = false;
-        Ok(lsof
-            .stdout
-            .split(|byte| *byte == b'\n')
-            .filter_map(|line| {
-                if line.starts_with(b"p") {
-                    ours = line == own;
-                }
-                line.strip_prefix(b"n").filter(|_| !ours)
-            })
-            .filter(|name| name.starts_with(b"/"))
-            .map(read_name)
-            .collect())
+    /// Lists the working folders of other processes, with `lsof`, the same way.
+    fn working_folders(&self) -> io::Result<Vec<OpenFile>> {
+        lsof(&["-a", "-d", "cwd"])
     }
 
     /// Asks the user's login shell for its environment the first time, since
@@ -160,6 +138,39 @@ impl Platform for MacOs {
             vars
         })
     }
+}
+
+/// The files `lsof` lists with these extra arguments, leaving out Reclaim's own.
+fn lsof(args: &[&str]) -> io::Result<Vec<OpenFile>> {
+    let lsof = process::run(
+        Command::new("/usr/sbin/lsof")
+            .args(args)
+            .args(["-n", "-P", "-w", "-F", "n"])
+            .env("LC_ALL", "en_US.UTF-8"),
+        LSOF_TIME_LIMIT,
+    )
+    .map_err(|error| io::Error::new(error.kind(), format!("lsof did not finish: {error}")))?;
+    if !lsof.status.success() {
+        return Err(io::Error::other(format!(
+            "lsof failed with {}",
+            lsof.status
+        )));
+    }
+
+    let own = format!("p{}", std::process::id()).into_bytes();
+    let mut ours = false;
+    Ok(lsof
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            if line.starts_with(b"p") {
+                ours = line == own;
+            }
+            line.strip_prefix(b"n").filter(|_| !ours)
+        })
+        .filter(|name| name.starts_with(b"/"))
+        .map(read_name)
+        .collect())
 }
 
 /// The environment a login, interactive shell ends up with, which is where
@@ -492,6 +503,27 @@ mod tests {
         server.wait().unwrap();
 
         assert!(open_files.unwrap().contains(&OpenFile::Path(folder)));
+    }
+
+    #[test]
+    fn working_folders_lists_only_the_folders_processes_work_in() {
+        let dir = TempDir::new().unwrap();
+        let folder = fs::canonicalize(dir.path()).unwrap();
+        let held = folder.join("held");
+        let _held = held_open(std::slice::from_ref(&held));
+        let mut server = Command::new("/bin/sleep")
+            .arg("30")
+            .current_dir(&folder)
+            .spawn()
+            .unwrap();
+
+        let working = MacOs::new().unwrap().working_folders();
+        server.kill().unwrap();
+        server.wait().unwrap();
+
+        let working = working.unwrap();
+        assert!(working.contains(&OpenFile::Path(folder)));
+        assert!(!working.contains(&OpenFile::Path(held)));
     }
 
     #[test]

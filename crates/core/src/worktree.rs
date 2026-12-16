@@ -1,0 +1,722 @@
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use rayon::prelude::*;
+use serde::Deserialize;
+
+use crate::catalog::expand;
+use crate::detect::{NamePattern, folder_item};
+use crate::git::{self, Answer, Git, UNKNOWN};
+use crate::platform::OpenFile;
+use crate::{ActionKind, Fact, FactValue, Item, Platform, Risk, Section};
+
+/// Where a linked worktree stands with the repo it was made from. Each state
+/// is its own item kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum State {
+    /// Its folder and the repo's record of it both exist.
+    Linked,
+    /// Its folder exists but the record its `.git` file points to is gone,
+    /// usually with the repo. Git no longer knows the folder.
+    Orphan,
+    /// The repo still keeps a record of it, but its folder is gone.
+    Prunable,
+}
+
+impl State {
+    pub(crate) fn kind(self) -> &'static str {
+        match self {
+            Self::Linked => "git-worktree",
+            Self::Orphan => "orphan-worktree",
+            Self::Prunable => "prunable-worktree",
+        }
+    }
+
+    /// The state an item of this kind is in, if it is a worktree.
+    pub(crate) fn of(kind: &str) -> Option<Self> {
+        [Self::Linked, Self::Orphan, Self::Prunable]
+            .into_iter()
+            .find(|state| state.kind() == kind)
+    }
+}
+
+/// What the `.git` file of a linked worktree says: where the repo keeps its
+/// record of the worktree, `<repo>/.git/worktrees/<name>`, and the repo.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Link {
+    pub record: PathBuf,
+    pub repo: PathBuf,
+}
+
+/// The link in the `.git` file of `dir`, or `None` if `dir` is not a linked
+/// worktree, such as a submodule, whose `.git` file points into
+/// `.git/modules`, or a file that cannot be read.
+pub(crate) fn link(dir: &Path) -> Option<Link> {
+    let text = fs::read_to_string(dir.join(".git")).ok()?;
+    let target = text.lines().next()?.strip_prefix("gitdir: ")?;
+    let record = normalize(&dir.join(target.trim_end()));
+    let records = record.parent()?;
+    if records.file_name()? != "worktrees" {
+        return None;
+    }
+    let common = records.parent()?;
+    // A bare repo, `app.git`, keeps its records right inside its folder.
+    let repo = if common.file_name()? == ".git" {
+        common.parent()?
+    } else {
+        common
+    };
+    Some(Link {
+        repo: repo.to_owned(),
+        record,
+    })
+}
+
+/// `path` with each `..` taking away the name before it, without asking the disk.
+fn normalize(path: &Path) -> PathBuf {
+    let mut normal = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                normal.pop();
+            }
+            Component::CurDir => {}
+            other => normal.push(other),
+        }
+    }
+    normal
+}
+
+/// The worktree item for `dir`, if `dir` is a linked or orphan worktree.
+/// Its facts come later, from [`Facts::describe`].
+pub(crate) fn detect(dir: &Path) -> Option<Item> {
+    let link = link(dir)?;
+    let state = if link.record.is_dir() {
+        State::Linked
+    } else {
+        State::Orphan
+    };
+    Some(item(dir, &link.repo, state))
+}
+
+fn item(path: &Path, repo: &Path, state: State) -> Item {
+    let mut item = folder_item(state.kind(), path, Vec::new());
+    item.section = Section::Worktrees;
+    item.group = Some(repo.display().to_string());
+    if state == State::Prunable {
+        item.actions.retain(|action| *action != ActionKind::Reveal);
+    }
+    item
+}
+
+/// The `[worktrees]` table of `catalog/projects.toml`, which documents each field.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Catalog {
+    #[serde(default)]
+    ignore_changes: Vec<NamePattern>,
+    #[serde(default)]
+    creator: Vec<Creator>,
+    chats: Option<Chats>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Creator {
+    name: String,
+    paths: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chats {
+    tool: String,
+    folder: String,
+    hours: u64,
+}
+
+/// Where worktrees that a creator makes live.
+enum Place {
+    /// Below this folder, such as `~/.t3/worktrees`.
+    Below(PathBuf),
+    /// Below a folder whose path ends with these names, at any depth, such
+    /// as `.claude/worktrees`.
+    BelowAny(PathBuf),
+}
+
+impl Place {
+    fn parse(template: &str, platform: &dyn Platform) -> Option<Self> {
+        if let Some(names) = template.strip_prefix("*/") {
+            return Some(Self::BelowAny(PathBuf::from(names)));
+        }
+        let folder = expand(template, platform)?;
+        Some(Self::Below(fs::canonicalize(&folder).unwrap_or(folder)))
+    }
+
+    fn holds(&self, path: &Path) -> bool {
+        let mut above = path.ancestors().skip(1);
+        match self {
+            Self::Below(folder) => above.any(|dir| dir == folder),
+            Self::BelowAny(names) => above.any(|dir| dir.ends_with(names)),
+        }
+    }
+}
+
+/// How many commits of a worktree are on no remote yet.
+struct Unpushed {
+    /// Whether its branch tracks a remote branch. Without one, the count is
+    /// of commits on no remote branch at all.
+    upstream: bool,
+    commits: u64,
+}
+
+/// What describing worktrees needs, gathered once per search.
+pub(crate) struct Facts<'a> {
+    catalog: &'a Catalog,
+    git: Option<&'a Git<'a>>,
+    creators: Vec<(&'a str, Vec<Place>)>,
+    /// The working folders of the user's processes, or `None` if they could
+    /// not be listed.
+    working: Option<Vec<OpenFile>>,
+    chats: Option<(&'a Chats, PathBuf)>,
+}
+
+impl<'a> Facts<'a> {
+    /// `working` holds the working folders of the user's processes, or
+    /// `None` if they could not be listed.
+    pub(crate) fn new(
+        catalog: &'a Catalog,
+        platform: &dyn Platform,
+        git: Option<&'a Git>,
+        working: Option<Vec<OpenFile>>,
+    ) -> Self {
+        let creators = catalog
+            .creator
+            .iter()
+            .map(|creator| {
+                let places = creator
+                    .paths
+                    .iter()
+                    .filter_map(|template| Place::parse(template, platform))
+                    .collect();
+                (creator.name.as_str(), places)
+            })
+            .collect();
+        let chats = catalog
+            .chats
+            .as_ref()
+            .and_then(|chats| Some((chats, expand(&chats.folder, platform)?)));
+        Self {
+            catalog,
+            git,
+            creators,
+            working,
+            chats,
+        }
+    }
+
+    /// Fills in the facts and the risk of a worktree item the search found.
+    /// Leaves any other item as it is.
+    pub(crate) fn describe_found(&self, item: &mut Item) {
+        let Some(state) = State::of(&item.kind) else {
+            return;
+        };
+        if let Some(link) = link(&item.path) {
+            self.describe(item, state, &link.repo);
+        }
+    }
+
+    /// The worktrees that the repos of `items` and of the worktrees among
+    /// them list, but the search did not find, with their facts: those in
+    /// folders the search skips, such as `/tmp`, and those whose folder is gone.
+    /// Asks git only in repos that keep worktree records, since git keeps one
+    /// for each worktree until it is pruned.
+    pub(crate) fn listed_elsewhere(&self, items: &[Item]) -> Vec<Item> {
+        let Some(git) = self.git else {
+            return Vec::new();
+        };
+        let found: HashSet<&Path> = items.iter().map(|item| item.path.as_path()).collect();
+        let mut repos: Vec<PathBuf> = items
+            .iter()
+            .filter_map(|item| match State::of(&item.kind) {
+                Some(State::Linked) => Some(link(&item.path)?.repo),
+                Some(_) => None,
+                None => (item.kind == "git-repo").then(|| item.path.clone()),
+            })
+            .filter(|repo| repo.join(".git/worktrees").is_dir() || repo.join("worktrees").is_dir())
+            .collect();
+        repos.sort();
+        repos.dedup();
+        repos
+            .par_iter()
+            .flat_map_iter(|repo| {
+                let listed = match git.ask(repo, &["worktree", "list", "--porcelain"]) {
+                    Some(Answer::Yes(text)) => parse_list(&text),
+                    _ => Vec::new(),
+                };
+                listed
+                    .into_iter()
+                    .filter(|listed| !found.contains(listed.path.as_path()))
+                    .map(move |listed| (repo, listed))
+            })
+            .map(|(repo, listed)| {
+                let state = if listed.prunable {
+                    State::Prunable
+                } else {
+                    State::Linked
+                };
+                let mut item = item(&listed.path, repo, state);
+                if let (State::Prunable, Some(branch)) = (state, listed.branch) {
+                    item.facts.push(text("Branch", branch));
+                }
+                self.describe(&mut item, state, repo);
+                item
+            })
+            .collect()
+    }
+
+    /// Puts the worktree's facts before those it already has, and sets its risk.
+    fn describe(&self, item: &mut Item, state: State, repo: &Path) {
+        let path = item.path.as_path();
+        let mut facts = Vec::new();
+        let repo_text = repo.display().to_string();
+        match state {
+            State::Linked => {
+                let changes = self.changes(path);
+                let unpushed = self.unpushed(path);
+                item.risk = match (changes, &unpushed) {
+                    (Some(0), Some(Unpushed { commits: 0, .. })) => Risk::Medium,
+                    _ => Risk::High,
+                };
+                facts.extend([
+                    text("Branch", git::branch(self.git, path)),
+                    text(
+                        "Uncommitted changes",
+                        changes.map_or(UNKNOWN.to_owned(), count),
+                    ),
+                    text(
+                        "Unpushed commits",
+                        unpushed.map_or(UNKNOWN.to_owned(), |u| u.text()),
+                    ),
+                    text("In use", self.in_use(path)),
+                    text("Created by", self.creator(path)),
+                    text("Repo", repo_text),
+                ]);
+            }
+            State::Orphan => {
+                item.risk = Risk::High;
+                let repo_text = if repo.is_dir() {
+                    format!("{repo_text}, which no longer lists it")
+                } else {
+                    format!("{repo_text}, which is gone")
+                };
+                facts.extend([
+                    text("Repo", repo_text),
+                    text("In use", self.in_use(path)),
+                    text("Created by", self.creator(path)),
+                ]);
+            }
+            State::Prunable => {
+                item.risk = Risk::Low;
+                facts.extend([
+                    text(
+                        "Folder",
+                        "Gone, only the repo's record of it is left".to_owned(),
+                    ),
+                    text("Created by", self.creator(path)),
+                    text("Repo", repo_text),
+                ]);
+            }
+        }
+        facts.append(&mut item.facts);
+        item.facts = facts;
+    }
+
+    /// How many files and folders have changes git has not committed,
+    /// leaving out the ones the catalog ignores. `None` if git cannot tell.
+    fn changes(&self, path: &Path) -> Option<u64> {
+        let Answer::Yes(status) = self.git?.ask(path, &["status", "--porcelain=v1", "-z"])? else {
+            return None;
+        };
+        let mut count = 0;
+        let mut entries = status.split('\0');
+        while let Some(entry) = entries.next() {
+            let (Some(code), Some(changed)) = (entry.get(..2), entry.get(3..)) else {
+                continue;
+            };
+            if code.contains(['R', 'C']) {
+                entries.next();
+            }
+            let ignored = Path::new(changed).iter().any(|name| {
+                self.catalog
+                    .ignore_changes
+                    .iter()
+                    .any(|pattern| pattern.matches(name))
+            });
+            if !ignored {
+                count += 1;
+            }
+        }
+        Some(count)
+    }
+
+    fn unpushed(&self, path: &Path) -> Option<Unpushed> {
+        let git = self.git?;
+        let (upstream, range): (bool, &[&str]) =
+            match git.ask(path, &["rev-parse", "--verify", "--quiet", "@{upstream}"])? {
+                Answer::Yes(_) => (true, &["@{upstream}..HEAD"]),
+                Answer::No => (false, &["HEAD", "--not", "--remotes"]),
+            };
+        let args: Vec<&str> = ["rev-list", "--count"]
+            .iter()
+            .chain(range)
+            .copied()
+            .collect();
+        let Answer::Yes(commits) = git.ask(path, &args)? else {
+            return None;
+        };
+        Some(Unpushed {
+            upstream,
+            commits: commits.parse().ok()?,
+        })
+    }
+
+    /// Whether a process works in the worktree or a recent chat used it.
+    fn in_use(&self, path: &Path) -> String {
+        let Some(working) = &self.working else {
+            return UNKNOWN.to_owned();
+        };
+        if working.iter().any(|dir| dir.may_be_in(path)) {
+            return "Yes, a process works in it".to_owned();
+        }
+        if let Some((chats, folder)) = &self.chats
+            && recent_chat(&folder.join(chat_folder(path)), chats.hours)
+        {
+            return format!(
+                "Yes, a {} chat worked in it in the last {} hours",
+                chats.tool, chats.hours
+            );
+        }
+        "No".to_owned()
+    }
+
+    fn creator(&self, path: &Path) -> String {
+        self.creators
+            .iter()
+            .find(|(_, places)| places.iter().any(|place| place.holds(path)))
+            .map_or("By hand", |(name, _)| name)
+            .to_owned()
+    }
+}
+
+impl Unpushed {
+    fn text(&self) -> String {
+        match (self.upstream, self.commits) {
+            (true, 0) => "None".to_owned(),
+            (true, commits) => commits.to_string(),
+            (false, 0) => "None, but its branch has no upstream".to_owned(),
+            (false, commits) => format!("{commits} on no remote, and its branch has no upstream"),
+        }
+    }
+}
+
+fn count(count: u64) -> String {
+    match count {
+        0 => "None".to_owned(),
+        count => count.to_string(),
+    }
+}
+
+fn text(label: &str, value: String) -> Fact {
+    Fact {
+        label: label.to_owned(),
+        value: FactValue::Text(value),
+    }
+}
+
+/// The name of the folder where Claude Code keeps the chats that worked in
+/// `path`: the path with each `/` and `.` turned into `-`.
+fn chat_folder(path: &Path) -> String {
+    path.to_string_lossy().replace(['/', '.'], "-")
+}
+
+/// Whether a chat in `folder` changed in the last `hours`.
+fn recent_chat(folder: &Path, hours: u64) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return false;
+    };
+    let since = SystemTime::now() - Duration::from_secs(hours * 3600);
+    entries.flatten().any(|entry| {
+        entry.path().extension() == Some(OsStr::new("jsonl"))
+            && entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|changed| changed > since)
+    })
+}
+
+/// One linked worktree in `git worktree list --porcelain` output.
+#[derive(Debug, PartialEq, Eq)]
+struct Listed {
+    path: PathBuf,
+    branch: Option<String>,
+    prunable: bool,
+}
+
+/// The linked worktrees in `git worktree list --porcelain` output: every
+/// entry but the first, which is the repo's own folder.
+fn parse_list(text: &str) -> Vec<Listed> {
+    text.split("\n\n")
+        .skip(1)
+        .filter_map(|entry| {
+            let mut listed = Listed {
+                path: PathBuf::from(entry.lines().next()?.strip_prefix("worktree ")?),
+                branch: None,
+                prunable: false,
+            };
+            for line in entry.lines() {
+                if let Some(branch) = line.strip_prefix("branch ") {
+                    let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+                    listed.branch = Some(branch.to_owned());
+                } else if line == "prunable" || line.starts_with("prunable ") {
+                    listed.prunable = true;
+                }
+            }
+            Some(listed)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::platform::fake::{FakePlatform, git};
+
+    const CATALOG: &str = r#"
+        ignore_changes = [".watchman-cookie-*", ".pnpm-store"]
+        chats = { tool = "Claude Code", folder = "~/chats", hours = 12 }
+
+        [[creator]]
+        name = "T3 Code"
+        paths = ["~/.t3/worktrees"]
+
+        [[creator]]
+        name = "Claude Code"
+        paths = ["*/.claude/worktrees"]
+        "#;
+
+    fn catalog() -> Catalog {
+        toml::from_str(CATALOG).unwrap()
+    }
+
+    fn fact<'a>(item: &'a Item, label: &str) -> &'a str {
+        match &item
+            .facts
+            .iter()
+            .find(|fact| fact.label == label)
+            .unwrap()
+            .value
+        {
+            FactValue::Text(text) => text,
+            FactValue::Bytes(_) => panic!("{label} is text"),
+        }
+    }
+
+    fn write_git_file(dir: &Path, text: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join(".git"), text).unwrap();
+    }
+
+    #[test]
+    fn reads_the_repo_of_a_worktree_from_its_git_file() {
+        let home = TempDir::new().unwrap();
+        let wt = home.path().join("wt");
+
+        write_git_file(&wt, "gitdir: /code/app/.git/worktrees/wt\n");
+        assert_eq!(
+            link(&wt),
+            Some(Link {
+                record: PathBuf::from("/code/app/.git/worktrees/wt"),
+                repo: PathBuf::from("/code/app"),
+            })
+        );
+        write_git_file(&wt, "gitdir: ../app/.git/worktrees/wt\n");
+        assert_eq!(link(&wt).unwrap().repo, home.path().join("app"));
+        write_git_file(&wt, "gitdir: /code/app.git/worktrees/wt\n");
+        assert_eq!(link(&wt).unwrap().repo, PathBuf::from("/code/app.git"));
+    }
+
+    #[test]
+    fn a_submodule_or_a_broken_git_file_is_no_worktree() {
+        let home = TempDir::new().unwrap();
+        let dir = home.path().join("lib");
+
+        write_git_file(&dir, "gitdir: ../.git/modules/lib\n");
+        assert_eq!(link(&dir), None);
+        write_git_file(&dir, "");
+        assert_eq!(link(&dir), None);
+        assert_eq!(link(home.path()), None);
+    }
+
+    #[test]
+    fn reads_every_worktree_but_the_repo_from_git_worktree_list() {
+        let text = "worktree /code/app\nHEAD 1\nbranch refs/heads/main\n\n\
+                    worktree /tmp/review\nHEAD 2\ndetached\n\n\
+                    worktree /code/gone\nHEAD 3\nbranch refs/heads/feat/x\n\
+                    prunable gitdir file points to non-existent location\n";
+
+        assert_eq!(
+            parse_list(text),
+            [
+                Listed {
+                    path: PathBuf::from("/tmp/review"),
+                    branch: None,
+                    prunable: false,
+                },
+                Listed {
+                    path: PathBuf::from("/code/gone"),
+                    branch: Some("feat/x".to_owned()),
+                    prunable: true,
+                },
+            ]
+        );
+    }
+
+    /// A repo with one commit, pushed to a remote, so `main` has an upstream.
+    fn pushed_repo(platform: &FakePlatform) -> PathBuf {
+        let remote = platform.root.join("remote.git");
+        let app = platform.root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        git(&platform.root, &["init", "--quiet", "--bare", "remote.git"]);
+        git(&app, &["init", "--quiet", "--initial-branch=main"]);
+        git(&app, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        git(&app, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&app, &["push", "--quiet", "-u", "origin", "main"]);
+        app
+    }
+
+    fn worktree(app: &Path, path: &Path, args: &[&str]) -> Item {
+        let mut add = vec!["worktree", "add", "--quiet"];
+        add.extend(args);
+        add.push(path.to_str().unwrap());
+        if args.contains(&"--track") {
+            add.push("origin/main");
+        }
+        git(app, &add);
+        detect(path).unwrap()
+    }
+
+    fn described(platform: &FakePlatform, mut item: Item) -> Item {
+        let catalog = catalog();
+        let git = Git::find(platform);
+        let working = platform.working_folders().ok();
+        Facts::new(&catalog, platform, git.as_ref(), working).describe_found(&mut item);
+        item
+    }
+
+    #[test]
+    fn a_clean_pushed_worktree_is_medium_risk_and_changes_or_commits_make_it_high() {
+        let platform = FakePlatform::with_git();
+        let app = pushed_repo(&platform);
+        let clean = platform.root.join("clean");
+        let clean_item = worktree(&app, &clean, &["--track", "-b", "clean"]);
+        fs::write(clean.join(".watchman-cookie-mac-1"), "").unwrap();
+        fs::create_dir_all(clean.join(".pnpm-store/v10")).unwrap();
+        fs::write(clean.join(".pnpm-store/v10/index"), "").unwrap();
+        let dirty = platform.root.join("dirty");
+        let dirty_item = worktree(&app, &dirty, &["--track", "-b", "dirty"]);
+        fs::write(dirty.join("notes.md"), "").unwrap();
+        let local = platform.root.join("local");
+        let local_item = worktree(&app, &local, &["-b", "local"]);
+        git(
+            &local,
+            &["commit", "--quiet", "--allow-empty", "-m", "mine"],
+        );
+
+        let clean = described(&platform, clean_item);
+        let dirty = described(&platform, dirty_item);
+        let local = described(&platform, local_item);
+
+        let summary = |item: &Item| {
+            (
+                item.risk,
+                fact(item, "Uncommitted changes").to_owned(),
+                fact(item, "Unpushed commits").to_owned(),
+            )
+        };
+        assert_eq!(
+            summary(&clean),
+            (Risk::Medium, "None".into(), "None".into())
+        );
+        assert_eq!(summary(&dirty), (Risk::High, "1".into(), "None".into()));
+        assert_eq!(
+            summary(&local),
+            (
+                Risk::High,
+                "None".into(),
+                "1 on no remote, and its branch has no upstream".into()
+            )
+        );
+        assert_eq!(fact(&clean, "Branch"), "clean");
+        assert_eq!(fact(&clean, "Repo"), app.to_str().unwrap());
+        assert_eq!(clean.group.as_deref(), app.to_str());
+    }
+
+    #[test]
+    fn a_worktree_is_in_use_while_a_process_or_a_recent_chat_works_in_it() {
+        let mut platform = FakePlatform::with_git();
+        let app = pushed_repo(&platform);
+        let busy = platform.root.join("busy");
+        let chatted = platform.root.join("chatted");
+        let idle = platform.root.join("idle");
+        let items = [
+            worktree(&app, &busy, &["-b", "busy"]),
+            worktree(&app, &chatted, &["-b", "chatted"]),
+            worktree(&app, &idle, &["-b", "idle"]),
+        ];
+        platform.working_folders = Some(vec![OpenFile::Path(busy.join("src"))]);
+        let chats = platform.root.join("chats").join(chat_folder(&chatted));
+        fs::create_dir_all(&chats).unwrap();
+        fs::write(chats.join("session.jsonl"), "{}").unwrap();
+
+        let in_use = items
+            .clone()
+            .map(|item| fact(&described(&platform, item), "In use").to_owned());
+        platform.working_folders = None;
+        let unknown = described(&platform, items[2].clone());
+
+        assert_eq!(
+            in_use,
+            [
+                "Yes, a process works in it",
+                "Yes, a Claude Code chat worked in it in the last 12 hours",
+                "No",
+            ]
+        );
+        assert_eq!(fact(&unknown, "In use"), "Unknown");
+    }
+
+    #[test]
+    fn names_who_made_a_worktree_from_where_it_lives() {
+        let platform = FakePlatform::new();
+        let catalog = catalog();
+        let facts = Facts::new(&catalog, &platform, None, None);
+        let home = &platform.root;
+
+        assert_eq!(
+            facts.creator(&home.join(".t3/worktrees/app/t3-1")),
+            "T3 Code"
+        );
+        assert_eq!(
+            facts.creator(&home.join("code/app/.claude/worktrees/agent-1")),
+            "Claude Code"
+        );
+        assert_eq!(facts.creator(&home.join(".t3/worktrees")), "By hand");
+        assert_eq!(facts.creator(&home.join("code/app-feature")), "By hand");
+    }
+}

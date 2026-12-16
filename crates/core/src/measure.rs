@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
+use std::io;
 use std::ops::ControlFlow;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -92,8 +93,8 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> 
 /// Adds up the files under `root`, reading folders in parallel.
 ///
 /// Never follows symlinks and never enters another volume. A file with several
-/// hard links counts once. Entries it cannot read count as unreadable and the
-/// walk goes on. Calls `on_progress` with the running size and file count at
+/// hard links counts once. A missing `root` holds nothing. Entries it cannot
+/// read count as unreadable and the walk goes on. Calls `on_progress` with the running size and file count at
 /// most every [`PROGRESS_INTERVAL`], whatever the walk is reading; when it
 /// returns [`ControlFlow::Break`], the walk stops and `measure` returns that
 /// `Break`.
@@ -130,9 +131,15 @@ fn measure_every(
         total.other_volumes += measurement.other_volumes;
     }
     let skip: HashSet<PathBuf> = inner.iter().map(|(path, _)| path.clone()).collect();
-    let Ok(root_metadata) = fs::metadata(root) else {
-        total.unreadable += 1;
-        return ControlFlow::Continue((total, false));
+    let root_metadata = match fs::metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return ControlFlow::Continue((total, false));
+        }
+        Err(_) => {
+            total.unreadable += 1;
+            return ControlFlow::Continue((total, false));
+        }
     };
     let root_device = root_metadata.dev();
 
@@ -233,6 +240,7 @@ mod tests {
             actions: Vec::new(),
             parent: None,
             last_change: None,
+            group: None,
         }
     }
 
@@ -469,11 +477,11 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_folder_is_unreadable() {
+    fn a_missing_folder_holds_nothing() {
         let root = TempDir::new().unwrap();
 
         let measurement = measure_whole(&root.path().join("gone"));
 
-        assert_eq!(measurement.unreadable, 1);
+        assert_eq!(measurement, Measurement::default());
     }
 }

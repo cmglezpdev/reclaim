@@ -27,6 +27,10 @@ pub struct Item {
     /// knows: the newest file of its project, repos inside it included,
     /// leaving out build junk and the folders the search skips.
     pub last_change: Option<Timestamp>,
+    /// What the UI lists the item under, together with the other items of
+    /// the same group, such as the folder of the repo a worktree belongs to.
+    /// The repo can be anywhere, or gone.
+    pub group: Option<String>,
 }
 
 /// Stable identity of an item, made from its kind and path.

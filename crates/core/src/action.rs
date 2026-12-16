@@ -918,6 +918,7 @@ mod tests {
             actions: vec![ActionKind::Delete],
             parent: None,
             last_change: None,
+            group: None,
         }
     }
 
@@ -1063,6 +1064,7 @@ mod tests {
                 }],
                 parent: None,
                 last_change: None,
+                group: None,
             };
             let registry = Registry::new(
                 Box::new(platform),

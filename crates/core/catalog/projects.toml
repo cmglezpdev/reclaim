@@ -2,7 +2,8 @@
 #
 # A [[marker]] names a kind of project and the entries that give it away: a folder
 # that holds one of them is a project of that kind. A name that starts with `*`
-# matches any entry that ends with the rest, so "*.csproj" matches "App.csproj".
+# matches any entry that ends with the rest, so "*.csproj" matches "App.csproj",
+# and one that ends with `*` matches any entry that starts with the rest.
 #
 # A [[junk]] names folders that a build or an install makes and can make again.
 # Each one becomes an item in Projects that Reclaim can delete. The search lists
@@ -23,6 +24,19 @@
 #
 # The search also skips every folder another part of Reclaim already lists,
 # such as the caches in caches.toml, and never enters another disk or a link.
+#
+# [worktrees] says what Reclaim tells about each git worktree:
+# ignore_changes  Names that never count as uncommitted changes, such as files
+#                 tools leave behind. Same patterns as markers.
+# [[worktrees.creator]]
+#   name   Who makes worktrees in these places, such as "T3 Code".
+#   paths  Folders the worktrees live in. Same paths as caches.toml, or `*/` and
+#          folder names to match those folders anywhere. The first creator
+#          whose paths hold a worktree made it; with none, it was made by hand.
+# [worktrees.chats]
+#   A tool that keeps each folder's chats in `folder`, in a folder named after
+#   the path with each `/` and `.` turned into `-`, as Claude Code does. A chat
+#   that changed in the last `hours` means the worktree is in use.
 
 [[marker]]
 kind = "Node"
@@ -174,3 +188,31 @@ names = [
   "*.musiclibrary", "*.tvlibrary",
 ]
 paths.macos = ["~/Library", "~/.Trash"]
+
+[worktrees]
+ignore_changes = [".watchman-cookie-*", ".pnpm-store"]
+
+[[worktrees.creator]]
+name = "T3 Code"
+paths = ["~/.t3/worktrees"]
+
+[[worktrees.creator]]
+name = "Claude Code"
+paths = ["*/.claude/worktrees"]
+
+[[worktrees.creator]]
+name = "Codex"
+paths = ["~/.codex/worktrees"]
+
+[[worktrees.creator]]
+name = "Cursor"
+paths = ["~/.cursor/worktrees"]
+
+[[worktrees.creator]]
+name = "A tool, in a temporary folder"
+paths = ["/tmp", "$TMPDIR"]
+
+[worktrees.chats]
+tool = "Claude Code"
+folder = "~/.claude/projects"
+hours = 12
