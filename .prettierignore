@@ -1,4 +1,6 @@
 dist
 src-tauri
+crates
+target
 src/bindings.ts
 pnpm-lock.yaml

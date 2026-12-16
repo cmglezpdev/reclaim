@@ -6,7 +6,7 @@
 /target/
 
 # Tauri (generated capability schemas)
-/app/src-tauri/gen/schemas
+/src-tauri/gen/schemas
 
 # Node
 node_modules/
