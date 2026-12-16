@@ -53,4 +53,27 @@ pnpm format        # Prettier, writes changes
 pnpm format:check  # Prettier, fails on unformatted files
 ```
 
+Checks for the Rust code:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+CI runs both sets of checks and `pnpm build` on every pull request. The `check` job passes only when all of them pass.
+
+## Releases
+
+Commit titles follow [Conventional Commits](https://www.conventionalcommits.org). Each push to `main` runs
+[release-please](https://github.com/googleapis/release-please), which opens or updates a version PR. That PR bumps
+the version in `Cargo.toml` and `Cargo.lock` and adds the changes to `CHANGELOG.md`. Before 1.0, `feat` bumps the minor
+version and `fix` bumps the patch version.
+
+Merge the version PR to release. release-please then tags the release and starts the `Release` workflow, which builds a
+universal macOS disk image, attaches it to the GitHub release, and publishes it.
+
+The app is ad-hoc signed and not notarized. The first time you open it, macOS blocks it. Allow it in
+**System Settings > Privacy & Security**.
+
 UI components come from [shadcn/ui](https://ui.shadcn.com) (preset Nova). Add new ones with `pnpm dlx shadcn@latest add <name>`.

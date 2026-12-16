@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # release-please.yml dispatches this on the version PR's branch, which GITHUB_TOKEN opened.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # crates/core has macOS-only code, so the Rust checks run on macOS.
+  rust:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm build
+
+  # The one check the main ruleset requires, so adding a job never means editing the ruleset.
+  # GitHub does not count a dispatched run for a pull request's required checks, so a
+  # dispatched run also reports the result as the `check` commit status.
+  check:
+    if: ${{ always() }}
+    needs: [rust, frontend]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      statuses: write
+    steps:
+      - name: Pass only when every job passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUST: ${{ needs.rust.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+        run: |
+          state=failure
+          if [ "$RUST" = success ] && [ "$FRONTEND" = success ]; then state=success; fi
+          echo "rust=$RUST frontend=$FRONTEND"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context=check \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          fi
+          [ "$state" = success ]
