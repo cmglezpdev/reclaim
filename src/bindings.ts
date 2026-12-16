@@ -18,6 +18,18 @@ export const commands = {
 	measureItems: (onEvent: Channel<ScanEvent>, options?: InvokeOptions) => __TAURI_INVOKE<void>("measure_items", { onEvent }, options),
 	/** Shows the item in Finder. */
 	revealItem: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_item", { id }, options),
+	/**
+	 * Plans cleaning the items: what would go, how much it could free, at what risk.
+	 * 
+	 * Touches nothing. Runs off the main thread because it measures each item.
+	 */
+	planActions: (ids: ItemId[], options?: InvokeOptions) => __TAURI_INVOKE<Plan>("plan_actions", { ids }, options),
+	/**
+	 * Plans the items again from their ids, re-checks each one and cleans it.
+	 * 
+	 * Never trusts a plan from the page: it only takes ids.
+	 */
+	executePlan: (ids: ItemId[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { ids }, options),
 };
 
 /** Built-in Tauri events */
@@ -95,6 +107,45 @@ export type Item = {
  */
 export type ItemId = string;
 
+export type LeftOut = {
+	id: ItemId,
+	reason: string,
+};
+
+/**  What running a plan did. */
+export type Outcome = {
+	steps: StepOutcome[],
+	/**  What the steps that ran held just before they ran. */
+	estimated: Bytes,
+	/**  The growth in free disk space while the steps ran. */
+	freed: Bytes,
+};
+
+/**  What cleaning some items would do. Making a plan touches nothing. */
+export type Plan = {
+	steps: PlanStep[],
+	/**  Items the plan leaves out, and why. */
+	leftOut: LeftOut[],
+	/**  What the steps hold now, so the most the plan can free. */
+	total: Bytes,
+};
+
+/**  Why no plan could be made for the items. */
+export type PlanError = 
+/**  High-risk items are cleaned one at a time, never in bulk. */
+{ type: "bulkHighRisk"; names: string[] };
+
+/**  One item and what the plan does to it. */
+export type PlanStep = {
+	id: ItemId,
+	kind: string,
+	name: string,
+	path: string,
+	action: ActionKind,
+	size: Bytes,
+	risk: Risk,
+};
+
 /**  How much the user could lose by removing an item. */
 export type Risk = "low" | "medium" | "high";
 
@@ -107,6 +158,19 @@ export type ScanEvent =
 
 /**  Where the UI lists an item. A section is a filter over items, not a screen. */
 export type Section = "caches" | "projects" | "worktrees" | "docker";
+
+export type StepOutcome = {
+	id: ItemId,
+	result: StepResult,
+};
+
+export type StepResult = 
+/**  `freed` is measured from free disk space, not from the plan. */
+{ type: "done"; freed: Bytes } | 
+/**  Nothing was touched. */
+{ type: "skipped"; reason: string } | 
+/**  The step stopped partway after freeing `freed`. */
+{ type: "failed"; error: string; freed: Bytes };
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
