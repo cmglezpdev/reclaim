@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 use crate::tool::user_command;
@@ -40,11 +41,22 @@ enum Answer {
 }
 
 impl<'a> Git<'a> {
-    /// The user's `git`, if it is in their `PATH`.
+    /// The user's `git`, if it is in their `PATH` and can run.
+    ///
+    /// On macOS `/usr/bin/git` only hands over to the Command Line Tools.
+    /// Without them it opens a dialog that offers to install them, so it
+    /// counts only when `xcode-select -p` finds a developer folder.
     pub(crate) fn find(platform: &'a dyn Platform) -> Option<Self> {
         let git = ToolCommand::try_from(vec!["git".to_owned()]).expect("git is a program name");
+        let executable = git.find(platform)?;
+        if cfg!(target_os = "macos")
+            && executable == Path::new("/usr/bin/git")
+            && !has_developer_tools()
+        {
+            return None;
+        }
         Some(Self {
-            executable: git.find(platform)?,
+            executable,
             platform,
         })
     }
@@ -125,6 +137,14 @@ pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
 }
 
 const UNKNOWN: &str = "Unknown";
+
+fn has_developer_tools() -> bool {
+    process::run(
+        Command::new("/usr/bin/xcode-select").arg("-p"),
+        GIT_TIME_LIMIT,
+    )
+    .is_ok_and(|finished| finished.status.success())
+}
 
 /// The hosts of the remote URLs in `git config --get-regexp` output, each once.
 fn remote_hosts(lines: &str) -> String {
@@ -336,6 +356,16 @@ mod tests {
         let facts = facts(Git::find(&platform).as_ref(), repo.path());
 
         assert_eq!(values(&facts)[2], ("Branch", "main"));
+    }
+
+    #[test]
+    fn uses_the_system_git_when_the_developer_tools_are_installed() {
+        let mut platform = FakePlatform::new();
+        platform.env.insert("PATH".into(), "/usr/bin".into());
+
+        let git = Git::find(&platform).map(|git| git.executable);
+
+        assert_eq!(git.as_deref(), Some(Path::new("/usr/bin/git")));
     }
 
     #[test]
