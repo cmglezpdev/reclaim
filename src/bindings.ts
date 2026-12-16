@@ -7,8 +7,8 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**
-	 * Searches the home folder for repos and projects again, then returns every
-	 * item the engine knows about.
+	 * Searches the home folder for repos, worktrees and projects again, then
+	 * returns every item the engine knows about.
 	 * 
 	 * Runs off the main thread: the search takes a second or more, and the
 	 * first call asks the user's shell and tools where their caches are.
@@ -121,6 +121,12 @@ export type Item = {
 	 *  leaving out build junk and the folders the search skips.
 	 */
 	lastChange?: Timestamp | null,
+	/**
+	 *  What the UI lists the item under, together with the other items of
+	 *  the same group, such as the folder of the repo a worktree belongs to.
+	 *  The repo can be anywhere, or gone.
+	 */
+	group?: string | null,
 };
 
 /**

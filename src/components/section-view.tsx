@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/select";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatBytes, formatCount } from "@/lib/format";
-import { cleanable, outermost, parentsOf } from "@/lib/items";
+import { cleanable, groups, outermost, parentsOf } from "@/lib/items";
 
 const ages = [
   { label: "Any time", value: 0 },
@@ -29,7 +29,7 @@ const ages = [
 
 /**
  * The items of one section: what each kind adds up to, a filter for items
- * nobody changed lately, and the items as a tree.
+ * nobody changed lately, and the items as a tree, one tree per group.
  */
 export function SectionView({
   items,
@@ -65,16 +65,14 @@ export function SectionView({
     if (list) list.push(item);
     else kinds.set(item.kind, [item]);
   }
+  const sizeOf = (list: Item[]) =>
+    outermost(list, parents).reduce(
+      (sum, item) => sum + knownSize(measurements[item.id]),
+      0,
+    );
   const totals = [...kinds]
     .filter(([, list]) => list.length > 1)
-    .map(([kind, list]) => ({
-      kind,
-      list,
-      size: outermost(list, parents).reduce(
-        (sum, item) => sum + knownSize(measurements[item.id]),
-        0,
-      ),
-    }))
+    .map(([kind, list]) => ({ kind, list, size: sizeOf(list) }))
     .sort((a, b) => b.size - a.size);
 
   return (
@@ -129,14 +127,29 @@ export function SectionView({
           ))}
         </div>
       )}
-      <ItemsTable
-        items={shown}
-        all={all}
-        measurements={measurements}
-        selected={selected}
-        onSelect={onSelect}
-        onOpen={onOpen}
-      />
+      {groups(shown).map(([group, list]) => (
+        <section key={group ?? ""} className="flex flex-col gap-2">
+          {group !== null && (
+            <h2 className="flex items-baseline gap-2 text-sm">
+              <span className="truncate font-mono font-medium" title={group}>
+                {group}
+              </span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">
+                {formatCount(outermost(list, parents).length)} ·{" "}
+                {formatBytes(sizeOf(list))}
+              </span>
+            </h2>
+          )}
+          <ItemsTable
+            items={list}
+            all={all}
+            measurements={measurements}
+            selected={selected}
+            onSelect={onSelect}
+            onOpen={onOpen}
+          />
+        </section>
+      ))}
     </div>
   );
 }
