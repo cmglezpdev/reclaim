@@ -176,10 +176,73 @@ fn item(path: &Path, repo: &Path, state: State) -> Item {
     let mut item = folder_item(state.kind(), path, Vec::new());
     item.section = Section::Worktrees;
     item.group = Some(repo.display().to_string());
-    if state == State::Prunable {
-        item.actions.retain(|action| *action != ActionKind::Reveal);
-    }
+    item.actions = match state {
+        State::Linked => vec![ActionKind::Reveal, ActionKind::RemoveWorktree],
+        State::Orphan => vec![ActionKind::Reveal, ActionKind::Delete],
+        State::Prunable => vec![ActionKind::RemoveWorktree],
+    };
     item
+}
+
+/// The label of the fact that says how to link an orphan to its repo again.
+pub(crate) const REPAIR: &str = "Repair";
+
+/// Adds to each orphan among `items` whose repo moved to one of the repos
+/// among `items` a fact that says how to link them again.
+///
+/// A repo that moved still keeps its record of the worktree, and the
+/// record's `gitdir` file still names the worktree's `.git` file.
+pub(crate) fn find_moved_repos(items: &mut [Item]) {
+    let repos: Vec<PathBuf> = items
+        .iter()
+        .filter(|item| item.kind == "git-repo")
+        .map(|item| item.path.clone())
+        .collect();
+    for item in items
+        .iter_mut()
+        .filter(|item| State::of(&item.kind) == Some(State::Orphan))
+    {
+        let git_file = item.path.join(".git");
+        let moved = repos.iter().find(|repo| {
+            fs::read_dir(repo.join(".git/worktrees"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|record| {
+                    fs::read_to_string(record.path().join("gitdir"))
+                        .is_ok_and(|text| Path::new(text.trim_end()) == git_file)
+                })
+        });
+        if let Some(repo) = moved {
+            item.facts.push(text(
+                REPAIR,
+                format!(
+                    "Its repo seems to have moved to {}. To link them again, run: \
+                     git -C '{}' worktree repair '{}'",
+                    repo.display(),
+                    repo.display(),
+                    item.path.display()
+                ),
+            ));
+        }
+    }
+}
+
+/// Whether git still lists the worktree at `path` of the prunable `item`
+/// as one whose folder is gone.
+pub(crate) fn still_prunable(git: &Git, item: &Item) -> bool {
+    let Some(repo) = &item.group else {
+        return false;
+    };
+    if fs::symlink_metadata(&item.path).is_ok() {
+        return false;
+    }
+    match git.ask(Path::new(repo), &["worktree", "list", "--porcelain"]) {
+        Some(Answer::Yes(text)) => parse_list(&text)
+            .iter()
+            .any(|listed| listed.prunable && listed.path == item.path),
+        _ => false,
+    }
 }
 
 /// The `[worktrees]` table of `catalog/projects.toml`, which documents each field.
@@ -187,7 +250,7 @@ fn item(path: &Path, repo: &Path, state: State) -> Item {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Catalog {
     #[serde(default)]
-    ignore_changes: Vec<NamePattern>,
+    pub(crate) ignore_changes: Vec<NamePattern>,
     #[serde(default)]
     creator: Vec<Creator>,
     chats: Option<Chats>,

@@ -8,14 +8,16 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rustix::fs::{Dir, Mode, OFlags};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::git::Git;
 use crate::history::History;
 use crate::measure::measure_whole;
+use crate::removal::{self, NO_GIT};
 use crate::{
-    ActionKind, Bytes, Item, ItemId, Locate, Measurement, OpenFile, Platform, Registry, Risk,
-    ToolCommand,
+    ActionKind, Backup, Bytes, Item, ItemId, Locate, Measurement, OpenFile, Platform, Registry,
+    Risk, ToolCommand,
 };
 
 /// The longest a tool's clean command may run before Reclaim stops it.
@@ -44,6 +46,12 @@ pub struct PlanStep {
     pub action: StepAction,
     pub size: Bytes,
     pub risk: Risk,
+    /// What the item was when the plan was made, such as the branch and
+    /// commit of a worktree. Running the plan skips the step when it changed.
+    pub identity: Option<String>,
+    /// What the user should know before the step runs, such as which files
+    /// are lost for good.
+    pub notes: Vec<String>,
 }
 
 /// How a step frees space.
@@ -65,6 +73,22 @@ pub enum StepAction {
         /// folder is still its cache.
         locate: Locate,
     },
+    /// Remove a worktree and the repo's record of it with
+    /// `git worktree remove`. With `backup`, save what it holds in the repo
+    /// first, then remove it even with changes.
+    RemoveWorktree { repo: PathBuf, backup: bool },
+    /// Drop the repo's record of a worktree whose folder is gone, with
+    /// `git worktree remove`, which drops only this record where
+    /// `git worktree prune` would drop every stale one.
+    PruneWorktree { repo: PathBuf },
+}
+
+/// How the plan cleans one item, before it measures it.
+pub(crate) struct Cleaning {
+    pub action: StepAction,
+    pub risk: Risk,
+    pub identity: Option<String>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -86,6 +110,21 @@ pub enum PlanError {
     BulkHighRisk { names: Vec<String> },
 }
 
+/// A step of a plan the user approved: its item, and what the plan said
+/// the item was.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Approved {
+    pub id: ItemId,
+    pub identity: Option<String>,
+}
+
+impl From<ItemId> for Approved {
+    fn from(id: ItemId) -> Self {
+        Self { id, identity: None }
+    }
+}
+
 /// What running a plan did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -102,6 +141,8 @@ pub struct Outcome {
 pub struct StepOutcome {
     pub id: ItemId,
     pub result: StepResult,
+    /// Where the step saved what the item held before it removed it.
+    pub backup: Option<Backup>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -126,21 +167,21 @@ pub enum StepResult {
 /// the user's files or one other apps share, such as the home folder or
 /// `~/Downloads`, or one that holds such a folder. So are items inside the
 /// folder of another item the plan deletes, so no folder counts twice.
-/// Fails when the plan would clean a high-risk item together with any other
-/// item.
+/// Worktrees get a verdict again. Fails when the plan would clean a high-risk
+/// item together with any other item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids)?;
     let mut steps: Vec<PlanStep> = Vec::new();
-    for (item, action) in items {
+    for (item, cleaning) in items {
         let outer = steps
             .iter()
-            .find(|outer| outer.action == StepAction::Delete && item.path.starts_with(&outer.path));
+            .find(|outer| outer.action.deletes_folder() && item.path.starts_with(&outer.path));
         let reason = match outer {
             Some(outer) => Some(format!(
                 "It is inside {}, which the plan deletes.",
                 outer.name
             )),
-            None => off_limits(&item.path, registry.platform()).map(str::to_owned),
+            None => off_limits_for(&cleaning.action, &item.path, registry.platform()),
         };
         match reason {
             Some(reason) => left_out.push(LeftOut {
@@ -149,7 +190,7 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
             }),
             None => {
                 let size = measure_whole(&item.path).size;
-                steps.push(step(item, action, size));
+                steps.push(step(item, cleaning, size));
             }
         }
     }
@@ -171,8 +212,16 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     })
 }
 
+impl StepAction {
+    /// Whether the step deletes its whole folder, so nothing inside it is
+    /// left to clean.
+    fn deletes_folder(&self) -> bool {
+        matches!(self, Self::Delete | Self::RemoveWorktree { .. })
+    }
+}
+
 /// An item and how it would be cleaned.
-type Cleanable = (Item, StepAction);
+type Cleanable = (Item, Cleaning);
 
 /// The items a plan for these ids would clean, by path, and those it leaves out.
 fn select(
@@ -180,17 +229,28 @@ fn select(
     ids: &[ItemId],
 ) -> Result<(Vec<Cleanable>, Vec<LeftOut>), PlanError> {
     let mut seen = HashSet::new();
-    let mut found = Vec::new();
+    let mut items = Vec::new();
     let mut left_out = Vec::new();
     for id in ids.iter().filter(|id| seen.insert(*id)) {
-        let cleanable = match registry.find(id) {
-            None => Err("It no longer exists.".to_owned()),
-            Some(item) => cleaning(&item, registry.platform()).map(|action| (item, action)),
-        };
-        match cleanable {
-            Ok(item) => found.push(item),
-            Err(reason) => left_out.push(LeftOut {
+        match registry.find(id) {
+            Some(item) => items.push(item),
+            None => left_out.push(LeftOut {
                 id: id.clone(),
+                reason: "It no longer exists.".to_owned(),
+            }),
+        }
+    }
+
+    let mut removals = registry.removals(&items);
+    let mut found = Vec::new();
+    for item in items {
+        let cleaning = removals
+            .remove(&item.id)
+            .unwrap_or_else(|| cleaning(&item, registry.platform()));
+        match cleaning {
+            Ok(cleaning) => found.push((item, cleaning)),
+            Err(reason) => left_out.push(LeftOut {
+                id: item.id,
                 reason,
             }),
         }
@@ -201,7 +261,7 @@ fn select(
 
     let high_risk: Vec<String> = found
         .iter()
-        .filter(|(item, _)| item.risk == Risk::High)
+        .filter(|(_, cleaning)| cleaning.risk == Risk::High)
         .map(|(item, _)| item.name.clone())
         .collect();
     if found.len() > 1 && !high_risk.is_empty() {
@@ -210,15 +270,17 @@ fn select(
     Ok((found, left_out))
 }
 
-/// How the item would be cleaned, or why it cannot be.
+/// How the item would be cleaned, or why it cannot be. Worktrees are
+/// planned apart, by [`Registry::removals`].
 ///
 /// A clean command whose tool is gone since the item was listed is never
 /// replaced by a delete.
-fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> {
-    item.actions
+fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
+    let action = item
+        .actions
         .iter()
         .find_map(|action| match action {
-            ActionKind::Reveal => None,
+            ActionKind::Reveal | ActionKind::RemoveWorktree => None,
             ActionKind::Delete => Some(Ok(StepAction::Delete)),
             ActionKind::RunTool { command, locate } => Some(match command.find(platform) {
                 Some(executable) => Ok(StepAction::RunTool {
@@ -233,36 +295,51 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> 
             }),
             ActionKind::Unavailable { reason } => Some(Err(reason.clone())),
         })
-        .unwrap_or_else(|| Err("Reclaim cannot clean it yet.".to_owned()))
+        .unwrap_or_else(|| Err("Reclaim cannot clean it yet.".to_owned()))?;
+    Ok(Cleaning {
+        action,
+        risk: item.risk,
+        identity: None,
+        notes: Vec::new(),
+    })
 }
 
-fn step(item: Item, action: StepAction, size: Bytes) -> PlanStep {
+fn step(item: Item, cleaning: Cleaning, size: Bytes) -> PlanStep {
     PlanStep {
         size,
         id: item.id,
         kind: item.kind,
         name: item.name,
         path: item.path,
-        action,
-        risk: item.risk,
+        action: cleaning.action,
+        risk: cleaning.risk,
+        identity: cleaning.identity,
+        notes: cleaning.notes,
     }
 }
 
-/// Selects the items again from their ids and cleans them one at a time.
+/// Selects the approved items again from their ids and cleans them one at a
+/// time.
 ///
-/// Right before each step it measures the folder, checks again that it is the
-/// same folder, that it neither is nor holds a folder with the user's files,
-/// one other apps share or another volume, and that no process
-/// has a file open inside it, and skips the step otherwise. When it cannot tell
-/// what is open, it skips that step and every one after it. Every step that
-/// gets as far as these checks is recorded in the history.
+/// Right before each step it checks that the item is still what the user
+/// approved, measures the folder, checks again that it is the same folder,
+/// that it neither is nor holds a folder with the user's files, one other
+/// apps share or another volume, and that no process has a file open inside
+/// it, and skips the step otherwise. When it cannot tell what is open, it
+/// skips that step and every one after it. Every step that gets as far as
+/// these checks is recorded in the history.
 ///
 /// A step that runs a tool's clean command gets the same checks, since the
 /// command removes files inside that same folder. Then the tool is asked
 /// again where its cache is, and the step is skipped unless it names that
 /// folder, since the user may have moved the cache after Reclaim listed it.
-pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
-    let (items, left_out) = select(registry, ids)?;
+///
+/// A worktree gets them too, and is skipped when its branch or commit
+/// changed since the plan. A step that only drops a worktree's record runs
+/// only while its folder is still gone.
+pub fn execute(registry: &Registry, approved: &[Approved]) -> Result<Outcome, PlanError> {
+    let ids: Vec<ItemId> = approved.iter().map(|step| step.id.clone()).collect();
+    let (items, left_out) = select(registry, &ids)?;
     let platform = registry.platform();
     let mut outcome = Outcome {
         steps: left_out
@@ -272,6 +349,7 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
                 result: StepResult::Skipped {
                     reason: left_out.reason,
                 },
+                backup: None,
             })
             .collect(),
         ..Outcome::default()
@@ -280,28 +358,36 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
     // Holds why every remaining step is skipped, once one is.
     let mut history = History::open(platform.data_dir())
         .map_err(|error| format!("Could not open the history file: {error}"));
-    for (item, action) in items {
+    for (item, cleaning) in items {
         let id = item.id.clone();
-        let result = match &mut history {
-            Err(reason) => StepResult::Skipped {
-                reason: reason.clone(),
-            },
+        let seen = approved
+            .iter()
+            .find(|approved| approved.id == id)
+            .and_then(|approved| approved.identity.as_deref());
+        let (result, backup) = match &mut history {
+            Err(reason) => (
+                StepResult::Skipped {
+                    reason: reason.clone(),
+                },
+                None,
+            ),
             Ok(file) => {
-                let measurement = match off_limits(&item.path, platform) {
+                let measurement = match off_limits_for(&cleaning.action, &item.path, platform) {
                     None => measure_whole(&item.path),
                     Some(_) => Measurement::default(),
                 };
-                let step = step(item, action, measurement.size);
-                let (result, stop) = match run(platform, &step, &measurement) {
-                    Ok(result) => (result, None),
+                let step = step(item, cleaning, measurement.size);
+                let (result, backup, stop) = match run(platform, &step, seen, &measurement) {
+                    Ok((result, backup)) => (result, backup, None),
                     Err(reason) => (
                         StepResult::Skipped {
                             reason: reason.clone(),
                         },
+                        None,
                         Some(reason),
                     ),
                 };
-                if let Err(error) = file.record(&step, &result) {
+                if let Err(error) = file.record(&step, &result, backup.as_ref()) {
                     history = Err(format!(
                         "Reclaim stopped because it could not write the history file: {error}"
                     ));
@@ -312,66 +398,42 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
                     outcome.estimated.0 += step.size.0;
                     outcome.freed.0 += freed.0;
                 }
-                result
+                (result, backup)
             }
         };
-        outcome.steps.push(StepOutcome { id, result });
+        outcome.steps.push(StepOutcome { id, result, backup });
     }
     Ok(outcome)
 }
 
-/// Checks the step again and runs it.
+/// Checks the step again and runs it. Returns what it did and the backup it
+/// made, if any. `seen` is the item's identity in the plan the user approved.
 ///
 /// Fails, touching nothing, when it cannot tell what is open: the next steps
 /// could not be checked either.
 fn run(
     platform: &dyn Platform,
     step: &PlanStep,
+    seen: Option<&str>,
     measurement: &Measurement,
-) -> Result<StepResult, String> {
-    let skipped = |reason: &str| {
-        Ok(StepResult::Skipped {
-            reason: reason.to_owned(),
-        })
-    };
-    if let Some(reason) = off_limits(&step.path, platform) {
+) -> Result<(StepResult, Option<Backup>), String> {
+    let skipped = |reason: String| Ok((StepResult::Skipped { reason }, None));
+    let git = Git::find(platform);
+    if let Some(reason) = recheck(platform, git.as_ref(), step, seen, measurement)? {
         return skipped(reason);
     }
-    if measurement.other_volumes > 0 {
-        return skipped(
-            "It holds another disk or volume mounted inside it, which Reclaim never deletes.",
-        );
-    }
-    if let StepAction::RunTool {
-        command, locate, ..
-    } = &step.action
-        && !locate.still_reports(&step.path, platform)
-    {
-        return skipped(&format!(
-            "{} no longer says its cache is this folder, so Reclaim did not run {command}.",
-            command.program()
-        ));
-    }
-    let open_files = platform
-        .open_files()
-        .map_err(|error| format!("Could not check whether it is in use: {error}"))?;
-    if let Some(file) = open_files.iter().find(|file| file.may_be_in(&step.path)) {
-        return skipped(&match file {
-            OpenFile::Path(path) => format!("It is in use: {} is open.", path.display()),
-            OpenFile::StartsWith(start) => format!(
-                "It may be in use: a file whose path starts with {} is open.",
-                Path::new(start).display()
-            ),
-        });
-    }
-    let volume = step.path.parent().unwrap_or(&step.path);
-    let Ok(before) = platform.free_space(volume) else {
-        return skipped("Could not read the free space on its disk.");
+    let volume = match &step.action {
+        StepAction::PruneWorktree { repo } => repo.as_path(),
+        _ => step.path.parent().unwrap_or(&step.path),
     };
-    if let Some(reason) = off_limits(&step.path, platform) {
+    let Ok(before) = platform.free_space(volume) else {
+        return skipped("Could not read the free space on its disk.".to_owned());
+    };
+    if let Some(reason) = off_limits_for(&step.action, &step.path, platform) {
         return skipped(reason);
     }
 
+    let mut backup = None;
     let cleaned = match &step.action {
         StepAction::Delete => delete(&step.path).map_err(|error| error.to_string()),
         StepAction::RunTool {
@@ -381,14 +443,104 @@ fn run(
         } => command
             .run(executable, platform, CLEAN_TIME_LIMIT)
             .map(|_| ()),
+        StepAction::RemoveWorktree {
+            repo,
+            backup: backs_up,
+        } => {
+            let Some(git) = &git else {
+                return skipped(NO_GIT.to_owned());
+            };
+            if *backs_up {
+                match removal::back_up(git, repo, &step.path) {
+                    Ok(made) => backup = Some(made),
+                    Err(error) => {
+                        return skipped(format!(
+                            "Reclaim could not back it up, so it kept it. {error}"
+                        ));
+                    }
+                }
+            }
+            removal::remove(git, repo, &step.path, *backs_up)
+        }
+        StepAction::PruneWorktree { repo } => match &git {
+            Some(git) => removal::remove(git, repo, &step.path, false),
+            None => return skipped(NO_GIT.to_owned()),
+        },
     };
 
     let after = platform.free_space(volume).unwrap_or(before);
     let freed = Bytes(after.0.saturating_sub(before.0));
-    Ok(match cleaned {
+    let result = match cleaned {
         Ok(()) => StepResult::Done { freed },
         Err(error) => StepResult::Failed { error, freed },
-    })
+    };
+    Ok((result, backup))
+}
+
+/// Why the step must not run now, if it must not: its item is no longer what
+/// the user approved, its folder may not be cleaned, or it is in use.
+///
+/// Fails when it cannot tell what is open.
+fn recheck(
+    platform: &dyn Platform,
+    git: Option<&Git>,
+    step: &PlanStep,
+    seen: Option<&str>,
+    measurement: &Measurement,
+) -> Result<Option<String>, String> {
+    if step.identity.as_deref() != seen {
+        return Ok(Some(changed_since(seen, step.identity.as_deref())));
+    }
+    if let Some(reason) = off_limits_for(&step.action, &step.path, platform) {
+        return Ok(Some(reason));
+    }
+    if let StepAction::PruneWorktree { .. } = step.action {
+        // Its folder is gone, so nothing in it can be open.
+        return Ok(None);
+    }
+    if measurement.other_volumes > 0 {
+        return Ok(Some(
+            "It holds another disk or volume mounted inside it, which Reclaim never deletes."
+                .to_owned(),
+        ));
+    }
+    if let StepAction::RunTool {
+        command, locate, ..
+    } = &step.action
+        && !locate.still_reports(&step.path, platform)
+    {
+        return Ok(Some(format!(
+            "{} no longer says its cache is this folder, so Reclaim did not run {command}.",
+            command.program()
+        )));
+    }
+    let open_files = platform
+        .open_files()
+        .map_err(|error| format!("Could not check whether it is in use: {error}"))?;
+    if let Some(file) = open_files.iter().find(|file| file.may_be_in(&step.path)) {
+        return Ok(Some(match file {
+            OpenFile::Path(path) => format!("It is in use: {} is open.", path.display()),
+            OpenFile::StartsWith(start) => format!(
+                "It may be in use: a file whose path starts with {} is open.",
+                Path::new(start).display()
+            ),
+        }));
+    }
+    if let StepAction::RemoveWorktree { .. } = step.action {
+        let now = git.and_then(|git| removal::identity(git, &step.path));
+        if now != step.identity {
+            return Ok(Some(changed_since(seen, now.as_deref())));
+        }
+    }
+    Ok(None)
+}
+
+fn changed_since(seen: Option<&str>, now: Option<&str>) -> String {
+    format!(
+        "It changed since you reviewed the plan. Then: {}. Now: {}. Review it again.",
+        seen.unwrap_or("unknown"),
+        now.unwrap_or("unknown")
+    )
 }
 
 /// Deletes the folder at `path` and everything in it. When it or a folder
@@ -455,6 +607,16 @@ fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
         mounted_at(path)
             .then_some("Another disk or volume is mounted at it, which Reclaim never deletes.")
     })
+}
+
+/// Why Reclaim may not clean the item at `path` with `action` now, if it may
+/// not. Dropping a worktree's record touches no folder, so it is checked
+/// only for one that may still hold files.
+fn off_limits_for(action: &StepAction, path: &Path, platform: &dyn Platform) -> Option<String> {
+    match action {
+        StepAction::PruneWorktree { .. } => removal::folder_left(path),
+        _ => off_limits(path, platform).map(str::to_owned),
+    }
 }
 
 /// Folders that hold the user's files or the system's, or that other apps
@@ -624,7 +786,7 @@ mod tests {
         let (platform, folder, id) = platform_with_cache(300);
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
         assert_eq!((outcome.estimated, outcome.freed), (Bytes(300), Bytes(300)));
@@ -641,7 +803,7 @@ mod tests {
         set_mode(&folder.join("data"), 0o555);
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
         assert!(!folder.exists());
@@ -653,7 +815,7 @@ mod tests {
         set_mode(&folder, 0o555);
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
         assert!(!folder.exists());
@@ -670,7 +832,7 @@ mod tests {
         set_mode(&folder.join("data"), 0o555);
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         let mode = fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
         set_mode(&outside, 0o755);
@@ -685,7 +847,7 @@ mod tests {
         fs::hard_link(folder.join("data/blob"), platform.root.join("kept")).unwrap();
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(0) }]);
         assert_eq!((outcome.estimated, outcome.freed), (Bytes(1000), Bytes(0)));
@@ -701,7 +863,7 @@ mod tests {
 
         fs::remove_dir_all(&folder).unwrap();
         symlink(elsewhere.path(), &folder).unwrap();
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert!(elsewhere.path().join("precious").exists());
@@ -715,7 +877,7 @@ mod tests {
         plan(&registry, std::slice::from_ref(&id)).unwrap();
 
         fs::remove_dir_all(&folder).unwrap();
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert_eq!(outcome.freed, Bytes(0));
@@ -734,7 +896,7 @@ mod tests {
         .unwrap();
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
         assert!(!folder.exists());
@@ -747,7 +909,7 @@ mod tests {
         platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("data/blob"))])];
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert!(folder.join("data/blob").exists());
@@ -761,7 +923,7 @@ mod tests {
         )])];
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
         assert!(!folder.exists());
@@ -773,7 +935,7 @@ mod tests {
         platform.open_files = vec![None];
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert!(folder.exists());
@@ -798,7 +960,7 @@ mod tests {
         platform.open_files = vec![Some(Vec::new()), Some(vec![OpenFile::Path(b.join("blob"))])];
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids.map(Approved::from)).unwrap();
 
         assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
         assert!(is_skipped(results(&outcome)[1]));
@@ -811,7 +973,7 @@ mod tests {
         platform.open_files = vec![None, Some(Vec::new())];
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids.map(Approved::from)).unwrap();
 
         let reason = "Could not check whether it is in use: lsof is missing".to_owned();
         let skipped = StepResult::Skipped { reason };
@@ -827,7 +989,7 @@ mod tests {
         platform.open_files = vec![Some(vec![OpenFile::StartsWith(start)])];
         let registry = registry(platform);
 
-        let outcome = execute(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids.map(Approved::from)).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert!(matches!(results(&outcome)[1], StepResult::Done { .. }));
@@ -842,7 +1004,7 @@ mod tests {
         let ids = [id.clone(), id];
 
         let plan = plan(&registry, &ids).unwrap();
-        let outcome = execute(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids.map(Approved::from)).unwrap();
 
         assert_eq!((plan.steps.len(), plan.total), (1, Bytes(300)));
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
@@ -857,7 +1019,7 @@ mod tests {
         let registry = registry(platform);
 
         let plan = plan(&registry, std::slice::from_ref(&temp_id)).unwrap();
-        let outcome = execute(&registry, &[temp_id]).unwrap();
+        let outcome = execute(&registry, &[temp_id.into()]).unwrap();
 
         assert!(plan.steps.is_empty());
         assert_eq!(plan.left_out.len(), 1);
@@ -871,7 +1033,7 @@ mod tests {
         let history = platform.data.join(HISTORY_FILE);
         let registry = registry(platform);
 
-        execute(&registry, std::slice::from_ref(&id)).unwrap();
+        execute(&registry, &[id.clone().into()]).unwrap();
 
         let text = fs::read_to_string(history).unwrap();
         let lines: Vec<serde_json::Value> = text
@@ -961,7 +1123,7 @@ mod tests {
         let ids = [inner.id.clone(), outer.id.clone(), inner.id.clone()];
 
         let plan = plan(&registry, &ids).unwrap();
-        let outcome = execute(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids.map(Approved::from)).unwrap();
 
         let planned: Vec<&ItemId> = plan.steps.iter().map(|step| &step.id).collect();
         let left_out: Vec<&ItemId> = plan.left_out.iter().map(|left| &left.id).collect();
@@ -990,7 +1152,7 @@ mod tests {
             Discovery::none(),
         );
 
-        let outcome = execute(&registry, &[outer.id, inner.id]).unwrap();
+        let outcome = execute(&registry, &[outer.id.into(), inner.id.into()]).unwrap();
 
         assert!(
             matches!(
@@ -1075,7 +1237,7 @@ mod tests {
             );
 
             let plan = plan(&registry, std::slice::from_ref(&item.id)).unwrap();
-            let outcome = execute(&registry, &[item.id]).unwrap();
+            let outcome = execute(&registry, &[item.id.into()]).unwrap();
 
             assert!(plan.steps.is_empty(), "{folder:?}");
             assert!(
@@ -1136,7 +1298,7 @@ mod tests {
 
         let item = registry.find(&id).unwrap();
         let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert_eq!(item.parent, Some(ItemId::new("git-repo", &app)));
         assert_eq!((plan.steps.len(), plan.total), (1, Bytes(500)));
@@ -1150,7 +1312,7 @@ mod tests {
         for open in ["node_modules/dep/addon.node", "node_modules"] {
             let (registry, app, id) = repo_with_node_modules(&[open]);
 
-            let outcome = execute(&registry, &[id]).unwrap();
+            let outcome = execute(&registry, &[id.into()]).unwrap();
 
             assert!(is_skipped(results(&outcome)[0]), "{open}");
             assert!(app.join("node_modules/dep/addon.node").exists());
@@ -1231,7 +1393,7 @@ mod tests {
         let registry = tool_registry(platform);
 
         let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         let StepAction::RunTool { executable, .. } = &plan.steps[0].action else {
             panic!("plans the clean command, not a delete");
@@ -1249,7 +1411,7 @@ mod tests {
         let registry = tool_registry(platform);
 
         let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert_eq!(plan.steps[0].action, StepAction::Delete);
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(500) }]);
@@ -1266,7 +1428,7 @@ mod tests {
         let registry = tool_registry(platform);
 
         let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         let reason = "cleaner did not say where its cache is, so Reclaim will not run \
                       cleaner --all on a folder it only guessed.";
@@ -1293,7 +1455,7 @@ mod tests {
 
         for answer in [moved.to_str().unwrap(), "off"] {
             fs::write(home.join("answer"), answer).unwrap();
-            let outcome = execute(&registry, std::slice::from_ref(&id)).unwrap();
+            let outcome = execute(&registry, &[id.clone().into()]).unwrap();
 
             let reason = "cleaner no longer says its cache is this folder, so Reclaim did \
                           not run cleaner --all."
@@ -1310,7 +1472,7 @@ mod tests {
         install_cleaner(&platform, "echo 'disk on fire' >&2; exit 4");
         let registry = tool_registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         let StepResult::Failed { error, freed } = results(&outcome)[0] else {
             panic!("the step fails");
@@ -1328,7 +1490,7 @@ mod tests {
         platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("kept"))])];
         let registry = tool_registry(platform);
 
-        let outcome = execute(&registry, &[id]).unwrap();
+        let outcome = execute(&registry, &[id.into()]).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert!(folder.join("blob").exists());

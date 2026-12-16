@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Mutex, RwLock, TryLockError};
 
+use crate::action::Cleaning;
 use crate::platform;
 use crate::{
     AppCaches, CatalogCaches, Discovery, Item, ItemId, Platform, PlatformError, Provider,
@@ -88,6 +89,13 @@ impl Registry {
         self.discovery.inspect(self.platform(), &self.items())
     }
 
+    /// How to remove each worktree among `items` right now, from a verdict
+    /// made again for those items only, or why Reclaim keeps it. Other
+    /// items are not in the map.
+    pub(crate) fn removals(&self, items: &[Item]) -> HashMap<ItemId, Result<Cleaning, String>> {
+        self.discovery.removals(self.platform(), items)
+    }
+
     /// Items from every provider and from the last search, one per folder:
     /// when two list the same folder, the one that comes first wins.
     ///
@@ -99,7 +107,8 @@ impl Registry {
     }
 
     /// The item with this id, if a provider still lists it, or if the search
-    /// found it and its folder is still what the search found there.
+    /// found it and its folder is still what the search found there. A
+    /// worktree whose folder is gone stays while its repo still lists it.
     pub fn find(&self, id: &ItemId) -> Option<Item> {
         let provided = self.provided();
         let is_provided = provided.iter().any(|listed| &listed.id == id);

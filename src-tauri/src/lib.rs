@@ -4,7 +4,8 @@ use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use reclaim_core::{
-    ActionKind, Item, ItemId, Outcome, Plan, PlanError, Registry, ScanEvent, execute, plan, scan,
+    ActionKind, Approved, Item, ItemId, Outcome, Plan, PlanError, Registry, ScanEvent, execute,
+    plan, scan,
 };
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -89,7 +90,8 @@ fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Plan,
 /// Never trusts a plan from the page: it only takes ids.
 #[tauri::command(async)]
 fn execute_plan(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Outcome, PlanError> {
-    execute(&registry, &ids)
+    let approved: Vec<Approved> = ids.into_iter().map(Approved::from).collect();
+    execute(&registry, &approved)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

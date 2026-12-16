@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::{PlanStep, StepResult};
+use crate::{Backup, PlanStep, StepResult};
 
 /// The file in the platform's data folder that keeps one JSON line per step.
 pub(crate) const HISTORY_FILE: &str = "history.jsonl";
@@ -23,6 +23,8 @@ struct Entry<'a> {
     #[serde(flatten)]
     step: &'a PlanStep,
     result: &'a StepResult,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backup: Option<&'a Backup>,
 }
 
 impl History {
@@ -36,11 +38,21 @@ impl History {
         Ok(Self { file })
     }
 
-    pub(crate) fn record(&mut self, step: &PlanStep, result: &StepResult) -> io::Result<()> {
+    pub(crate) fn record(
+        &mut self,
+        step: &PlanStep,
+        result: &StepResult,
+        backup: Option<&Backup>,
+    ) -> io::Result<()> {
         let at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        let mut line = serde_json::to_vec(&Entry { at, step, result })?;
+        let mut line = serde_json::to_vec(&Entry {
+            at,
+            step,
+            result,
+            backup,
+        })?;
         line.push(b'\n');
         self.file.write_all(&line)
     }

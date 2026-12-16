@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rayon::prelude::*;
 use serde::Deserialize;
 
+use crate::action::Cleaning;
 use crate::catalog::expand;
 use crate::detect::{
     BuildJunk, Detection, Detector, DirView, Entry, EntryKind, GitRepos, JunkEntry, Marker,
@@ -18,8 +19,8 @@ use crate::detect::{
 };
 use crate::forge::{self, Forge};
 use crate::git::{self, Git};
-use crate::{Fact, FactValue, Item, Platform, Timestamp};
-use crate::{verdict, worktree};
+use crate::{Fact, FactValue, Item, ItemId, Platform, Timestamp};
+use crate::{removal, verdict, worktree};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
@@ -57,6 +58,9 @@ pub struct Discovery {
     skip: Skip,
     worktrees: worktree::Catalog,
     forges: Vec<Box<dyn Forge>>,
+    /// Names of what tools make again, such as `node_modules`, which the
+    /// warning about the ignored files of a worktree leaves out.
+    regenerated: Vec<NamePattern>,
 }
 
 /// A folder in which at least one detector recognized something.
@@ -99,6 +103,13 @@ impl Discovery {
 
     pub(crate) fn parse(text: &str) -> Result<Self, toml::de::Error> {
         let file: CatalogFile = toml::from_str(text)?;
+        let regenerated = file
+            .junk
+            .iter()
+            .flat_map(|junk| junk.names())
+            .chain(&file.worktrees.ignore_changes)
+            .cloned()
+            .collect();
         Ok(Self {
             detectors: vec![
                 Box::new(GitRepos),
@@ -108,6 +119,7 @@ impl Discovery {
             skip: file.skip,
             worktrees: file.worktrees,
             forges: forge::builtin(),
+            regenerated,
         })
     }
 
@@ -185,6 +197,7 @@ impl Discovery {
             });
             let elsewhere = worktrees.listed_elsewhere(&items);
             items.extend(elsewhere);
+            worktree::find_moved_repos(&mut items);
             items
         })
     }
@@ -207,11 +220,37 @@ impl Discovery {
         verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items)
     }
 
+    /// How to remove each worktree among `items` right now, from a verdict
+    /// made again, or why Reclaim keeps it. Other items are not in the map.
+    ///
+    /// Slow for the same reasons as [`Discovery::inspect`].
+    pub(crate) fn removals(
+        &self,
+        platform: &dyn Platform,
+        items: &[Item],
+    ) -> HashMap<ItemId, Result<Cleaning, String>> {
+        if !items
+            .iter()
+            .any(|item| worktree::State::of(&item.kind).is_some())
+        {
+            return HashMap::new();
+        }
+        let git = Git::find(platform);
+        let working = platform.working_folders().ok();
+        let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
+        let judged = verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items);
+        removal::plan(&facts, git.as_ref(), &self.regenerated, &judged)
+    }
+
     /// Whether the item's folder is still what the last search found there,
-    /// looking at the folder and at the folder that holds it.
+    /// looking at the folder and at the folder that holds it. A worktree
+    /// whose folder is gone is confirmed while its repo still lists it.
     ///
     /// Its facts are as of that search.
     pub(crate) fn confirm(&self, platform: &dyn Platform, item: &Item) -> bool {
+        if worktree::State::of(&item.kind) == Some(worktree::State::Prunable) {
+            return Git::find(platform).is_some_and(|git| worktree::still_prunable(&git, item));
+        }
         let is_folder = fs::symlink_metadata(&item.path).is_ok_and(|metadata| metadata.is_dir());
         is_folder
             && [Some(item.path.as_path()), item.path.parent()]
@@ -1089,7 +1128,7 @@ mod tests {
     }
 
     #[test]
-    fn confirms_a_worktree_while_it_stays_one_and_never_one_whose_folder_is_gone() {
+    fn confirms_a_worktree_while_it_stays_one_and_a_gone_one_while_its_repo_lists_it() {
         let platform = FakePlatform::with_git();
         let discovery = Discovery::parse(CATALOG).unwrap();
         let app = repo(&platform, "code/app");
@@ -1105,10 +1144,12 @@ mod tests {
         };
 
         assert!(discovery.confirm(&platform, find("git-worktree", &worktree)));
-        assert!(!discovery.confirm(&platform, find("prunable-worktree", &vanished)));
+        assert!(discovery.confirm(&platform, find("prunable-worktree", &vanished)));
 
         fs::remove_dir_all(app.join(".git/worktrees/feature")).unwrap();
+        git(&app, &["worktree", "prune"]);
         assert!(!discovery.confirm(&platform, find("git-worktree", &worktree)));
+        assert!(!discovery.confirm(&platform, find("prunable-worktree", &vanished)));
     }
 
     #[test]

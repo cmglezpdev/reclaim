@@ -204,6 +204,10 @@ impl Detector for BuildJunk {
 }
 
 impl JunkEntry {
+    pub(crate) fn names(&self) -> &[NamePattern] {
+        &self.names
+    }
+
     fn item(&self, project: &Path, folder: &OsStr) -> Item {
         let fact = |label: &str, value: &str| Fact {
             label: label.to_owned(),

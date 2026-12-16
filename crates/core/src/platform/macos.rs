@@ -272,7 +272,11 @@ mod tests {
     }
 
     fn execute_all(registry: &Registry) -> Vec<StepResult> {
-        let ids: Vec<_> = registry.items().into_iter().map(|item| item.id).collect();
+        let ids: Vec<_> = registry
+            .items()
+            .into_iter()
+            .map(|item| item.id.into())
+            .collect();
         let outcome = execute(registry, &ids).unwrap();
         outcome.steps.into_iter().map(|step| step.result).collect()
     }
