@@ -1,4 +1,4 @@
-import { FolderOpenIcon, InfoIcon, SparklesIcon } from "lucide-react";
+import { FolderOpenIcon, InfoIcon, PlayIcon, SparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { commands, type Item, type ItemId } from "@/bindings";
 import { RiskBadge } from "@/components/risk-badge";
@@ -14,9 +14,11 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Spinner } from "@/components/ui/spinner";
 import { VerdictBadge, VerdictChecks } from "@/components/verdict";
 import type { Measurement } from "@/hooks/use-scan";
 import { formatAge, formatCount, formatDate, formatFact } from "@/lib/format";
+import { cleanable } from "@/lib/items";
 
 function Row({
   label,
@@ -39,29 +41,46 @@ export function ItemDetails({
   open,
   onClose,
   onClean,
+  onStarted,
 }: {
   item: Item | undefined;
   measurement: Measurement | undefined;
   open: boolean;
   onClose: () => void;
   onClean: (item: Item) => void;
+  onStarted: () => void;
 }) {
   // One sheet shows every item, so the error remembers which item it belongs to.
-  const [revealError, setRevealError] = useState<{
+  const [error, setError] = useState<{
     id: ItemId;
     message: string;
   } | null>(null);
+  const [starting, setStarting] = useState<ItemId | null>(null);
 
   const unavailable = item?.actions.find(
     (action) => action.type === "unavailable",
   );
+  const start = item?.actions.find((action) => action.type === "start");
 
   async function reveal(target: Item) {
-    setRevealError(null);
+    setError(null);
     try {
       await commands.revealItem(target.id);
-    } catch (error) {
-      setRevealError({ id: target.id, message: String(error) });
+    } catch (caught) {
+      setError({ id: target.id, message: String(caught) });
+    }
+  }
+
+  async function startEngine(target: Item) {
+    setError(null);
+    setStarting(target.id);
+    try {
+      await commands.startEngine(target.id);
+      onStarted();
+    } catch (caught) {
+      setError({ id: target.id, message: String(caught) });
+    } finally {
+      setStarting(null);
     }
   }
 
@@ -70,7 +89,7 @@ export function ItemDetails({
       open={open && item !== undefined}
       onOpenChange={(next) => {
         if (next) return;
-        setRevealError(null);
+        setError(null);
         onClose();
       }}
     >
@@ -87,10 +106,12 @@ export function ItemDetails({
               <Row label="Size">
                 <SizeCell measurement={measurement} />
               </Row>
-              {measurement && measurement.status !== "pending" && (
-                <Row label="Files">{formatCount(measurement.files)}</Row>
-              )}
-              {measurement?.status === "done" && (
+              {item.size === null &&
+                measurement &&
+                measurement.status !== "pending" && (
+                  <Row label="Files">{formatCount(measurement.files)}</Row>
+                )}
+              {item.size === null && measurement?.status === "done" && (
                 <Row label="Unreadable">
                   {formatCount(measurement.unreadable)}
                 </Row>
@@ -128,17 +149,30 @@ export function ItemDetails({
                 Some folders need Full Disk Access in System Settings.
               </p>
             )}
-            <p className="px-4 text-xs text-muted-foreground">
-              Sizes add up file lengths. Cloned files share space on disk, so
-              removing them may free less.
-            </p>
+            {item.size === null && (
+              <p className="px-4 text-xs text-muted-foreground">
+                Sizes add up file lengths. Cloned files share space on disk, so
+                removing them may free less.
+              </p>
+            )}
+            {start && (
+              <p className="px-4 text-xs text-muted-foreground">
+                Reclaim never starts it on its own. Start runs{" "}
+                <code className="font-mono">{start.command.join(" ")}</code> and
+                waits until Docker answers, which can take a minute.
+              </p>
+            )}
             <SheetFooter>
-              {item.actions.some(
-                (action) =>
-                  action.type === "delete" ||
-                  action.type === "runTool" ||
-                  action.type === "removeWorktree",
-              ) && (
+              {start && (
+                <Button
+                  disabled={starting !== null}
+                  onClick={() => startEngine(item)}
+                >
+                  {starting === item.id ? <Spinner /> : <PlayIcon />}
+                  {starting === item.id ? "Starting…" : "Start"}
+                </Button>
+              )}
+              {cleanable(item) && (
                 <Button onClick={() => onClean(item)}>
                   <SparklesIcon />
                   Clean
@@ -157,10 +191,8 @@ export function ItemDetails({
                   Show in Finder
                 </Button>
               )}
-              {revealError?.id === item.id && (
-                <p className="text-xs text-destructive">
-                  {revealError.message}
-                </p>
+              {error?.id === item.id && (
+                <p className="text-xs text-destructive">{error.message}</p>
               )}
             </SheetFooter>
           </>

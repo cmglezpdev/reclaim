@@ -77,6 +77,14 @@ fn reveal_item(registry: State<'_, Registry>, id: ItemId) -> Result<(), String> 
     tauri_plugin_opener::reveal_item_in_dir(&item.path).map_err(|error| error.to_string())
 }
 
+/// Starts the Docker engine of the item and waits until Docker answers.
+///
+/// Runs only when the user clicks Start: listing never starts an engine.
+#[tauri::command(async)]
+fn start_engine(registry: State<'_, Registry>, id: ItemId) -> Result<(), String> {
+    registry.start(&id)
+}
+
 /// Plans cleaning the items: what would go, how much it could free, at what risk.
 ///
 /// Touches nothing. Runs off the main thread because it measures each item.
@@ -103,6 +111,7 @@ pub fn run() {
             inspect_items,
             measure_items,
             reveal_item,
+            start_engine,
             plan_actions,
             execute_plan
         ])

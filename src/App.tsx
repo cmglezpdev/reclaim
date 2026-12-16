@@ -30,8 +30,8 @@ const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
     text: "Reclaim found no git worktrees in your home folder or in the repos there.",
   },
   docker: {
-    title: "Coming soon",
-    text: "Reclaim will show Docker images, containers and volumes.",
+    title: "No Docker engine found",
+    text: "Reclaim found neither OrbStack nor Docker Desktop on this Mac.",
   },
 };
 
@@ -197,6 +197,10 @@ export default function App() {
           onClean={(item) => {
             setDetails((current) => current && { ...current, open: false });
             startReview([item.id]);
+          }}
+          onStarted={() => {
+            setDetails((current) => current && { ...current, open: false });
+            void rescan();
           }}
         />
         {review && (

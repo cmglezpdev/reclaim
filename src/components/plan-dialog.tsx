@@ -154,6 +154,7 @@ export function PlanDialog({
         )}
         {stage.step === "done" && (
           <DoneView
+            plan={stage.plan}
             outcome={stage.outcome}
             nameOf={(id) => nameOf(id, stage.plan)}
             onClose={onClose}
@@ -211,6 +212,7 @@ function PlannedView({
       step.action.type === "delete" || step.action.type === "removeWorktree",
   );
   const runsTools = plan.steps.some((step) => step.action.type === "runTool");
+  const usesDocker = plan.steps.some((step) => step.action.type === "docker");
   const planned = new Set(plan.steps.map((step) => step.id));
   // Two steps may share a name and a note, so each step's notes stay apart.
   const stepNotes = plan.steps.flatMap((step) =>
@@ -242,6 +244,8 @@ function PlannedView({
                   "Deleted folders skip the Trash, so the space comes back at once.",
                 runsTools &&
                   "A tool's own command may keep part of its folder, so it can free less.",
+                usesDocker &&
+                  "Docker refuses to remove what a container still uses.",
               ]
                 .filter(Boolean)
                 .join(" ")}
@@ -353,10 +357,12 @@ function ActionCell({ action }: { action: StepAction }) {
 }
 
 function DoneView({
+  plan,
   outcome,
   nameOf,
   onClose,
 }: {
+  plan: Plan;
   outcome: Outcome;
   nameOf: (id: ItemId) => string;
   onClose: () => void;
@@ -376,6 +382,8 @@ function DoneView({
           <DialogDescription>
             Measured from the free space on your disk. The items Reclaim cleaned
             or tried to clean held {formatBytes(outcome.estimated)}.
+            {plan.steps.some((step) => step.action.type === "docker") &&
+              " Docker frees space inside its VM disk first, so your Mac may get it back only after a few minutes."}
           </DialogDescription>
         )}
       </DialogHeader>
