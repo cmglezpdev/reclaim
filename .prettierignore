@@ -4,3 +4,6 @@ crates
 target
 src/bindings.ts
 pnpm-lock.yaml
+# release-please writes these in its own format.
+CHANGELOG.md
+.release-please-manifest.json
