@@ -15,16 +15,18 @@ fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
 }
 
 /// Numbers each scan. Only the newest scan should run: an older one sees a
-/// newer number at its next progress check, within about a tenth of a second,
-/// and stops. One last event from it can still go out as a newer scan starts,
-/// so the page also drops events from scans it has replaced.
+/// newer number at its next progress check and stops. That check comes between
+/// entries, so a folder that is slow to read delays it. One last event from the
+/// older scan can still go out as a newer one starts, so the page also drops
+/// events from scans it has replaced.
 #[derive(Default)]
 struct LatestScan(AtomicU64);
 
 /// Measures every item on a background thread and streams what it finds.
 ///
 /// Returns at once; the last event on `on_event` is `finished`. The scan stops
-/// early, without `finished`, when the page goes away or a newer scan starts.
+/// early, without `finished`, when a newer scan starts or the window closes.
+/// The page starts a scan each time it loads, so a reload stops the old one.
 #[tauri::command]
 fn measure_items(app: AppHandle, latest: State<'_, LatestScan>, on_event: Channel<ScanEvent>) {
     // `fetch_add` returns the old value, so this scan's number is one more.

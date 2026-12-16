@@ -81,6 +81,15 @@ pub fn measure(
     root: &Path,
     on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
 ) -> ControlFlow<(), Measurement> {
+    measure_every(root, PROGRESS_INTERVAL, on_progress)
+}
+
+/// [`measure`] with its own interval, so tests can report on every entry.
+fn measure_every(
+    root: &Path,
+    interval: Duration,
+    on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
+) -> ControlFlow<(), Measurement> {
     let mut total = Measurement::default();
     let Ok(root_metadata) = fs::metadata(root) else {
         total.unreadable = 1;
@@ -109,7 +118,7 @@ pub fn measure(
     for entry in walk {
         // Checked before each entry of any kind, so a walk through folders or
         // unreadable entries alone still reports, and can still be stopped.
-        if last_report.elapsed() >= PROGRESS_INTERVAL {
+        if last_report.elapsed() >= interval {
             // Returning drops `walk`, which stops its worker threads.
             on_progress(total.size, total.files)?;
             last_report = Instant::now();
@@ -319,6 +328,23 @@ mod tests {
                 ..
             }]
         ));
+    }
+
+    #[test]
+    fn measure_stops_partway_when_told_to() {
+        let root = TempDir::new().unwrap();
+        write_bytes(&root.path().join("a/file"), 10);
+        write_bytes(&root.path().join("b/file"), 20);
+        let reports = RefCell::new(0);
+
+        // With no interval, the first check comes before the first entry.
+        let flow = measure_every(root.path(), Duration::ZERO, |_, _| {
+            *reports.borrow_mut() += 1;
+            ControlFlow::Break(())
+        });
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_eq!(reports.into_inner(), 1);
     }
 
     #[test]
