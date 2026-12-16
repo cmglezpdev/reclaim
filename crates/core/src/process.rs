@@ -10,6 +10,9 @@ use rustix::process::{Pid, Signal, kill_process_group, setsid};
 /// How long a stopped command gets to exit after `SIGTERM` before `SIGKILL`.
 const GRACE: Duration = Duration::from_secs(5);
 
+/// How long each output pipe may stay open after the command exits.
+const OUTPUT_GRACE: Duration = Duration::from_secs(2);
+
 /// What a command left behind when it exited on its own.
 pub(crate) struct Finished {
     pub status: ExitStatus,
@@ -54,10 +57,9 @@ impl Drop for Reaped {
 /// running in that group is killed once it exits. Fails with `TimedOut` when
 /// it had to be stopped: it gets `SIGTERM` first, then `SIGKILL` if it is
 /// still running after a grace period. Also fails with `TimedOut` when
-/// something it started outside its group still holds its output open at the
-/// time limit; that output is lost.
+/// something it started outside its group still holds its output open two
+/// seconds after it exited; that output is lost.
 pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Finished> {
-    let deadline = Instant::now() + limit;
     let mut child = Reaped::spawn(
         command
             .stdin(Stdio::null())
@@ -66,23 +68,23 @@ pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Finished
     )?;
     let stdout = read_all(child.0.stdout.take().expect("stdout is piped"));
     let stderr = read_all(child.0.stderr.take().expect("stderr is piped"));
-    let timed_out = |what: &str| {
+    let timed_out = |what: &str, time: Duration| {
         io::Error::new(
             io::ErrorKind::TimedOut,
-            format!("{what} longer than {} seconds", limit.as_secs()),
+            format!("{what} longer than {} seconds", time.as_secs()),
         )
     };
 
     let Some(status) = wait(&mut child.0, limit)? else {
         child.signal(Signal::TERM);
         wait(&mut child.0, GRACE)?;
-        return Err(timed_out("it ran"));
+        return Err(timed_out("it ran", limit));
     };
     drop(child);
     let output = |reader: Receiver<io::Result<Vec<u8>>>| {
         reader
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| timed_out("its output stayed open"))?
+            .recv_timeout(OUTPUT_GRACE)
+            .map_err(|_| timed_out("its output stayed open after it exited", OUTPUT_GRACE))?
     };
     Ok(Finished {
         status,
@@ -154,7 +156,21 @@ mod tests {
     }
 
     #[test]
-    fn returns_by_the_time_limit_when_something_outside_its_group_holds_its_output() {
+    fn keeps_output_that_closes_soon_after_a_command_that_exits_near_its_limit() {
+        let script = "use POSIX; if (fork) { sleep 1; print qq(done\\n) } \
+                      else { POSIX::setsid(); select undef, undef, undef, 2.5; print qq(late\\n) }";
+
+        let finished = run(
+            Command::new("/usr/bin/perl").args(["-e", script]),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+
+        assert_eq!(finished.stdout, b"done\nlate\n");
+    }
+
+    #[test]
+    fn returns_soon_after_it_exits_when_something_outside_its_group_holds_its_output() {
         let dir = TempDir::new().unwrap();
         let pid_file = dir.path().join("pid");
         let script = format!(
