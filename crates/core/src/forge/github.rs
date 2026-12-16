@@ -45,8 +45,9 @@ impl Forge for GitHub {
             &[
                 "pr",
                 "list",
+                // With its host, so `GH_HOST` cannot send it elsewhere.
                 "--repo",
-                &repo.0.join("/"),
+                &format!("github.com/{}", repo.0.join("/")),
                 &format!("--head={branch}"),
                 "--state=all",
                 "--limit=20",

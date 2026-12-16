@@ -3,6 +3,7 @@
 //! works in it. Anything Reclaim cannot check keeps the worktree.
 
 use std::collections::HashMap;
+use std::fs;
 use std::path::Path;
 
 use rayon::prelude::*;
@@ -12,7 +13,8 @@ use crate::git::{self, Answer, Git, Head};
 use crate::worktree::{self, Facts, InUse, State};
 use crate::{Check, Item, Platform, Safety, Verdict};
 
-/// How many questions to forges run at once. Each waits on the network.
+/// How many worktrees or questions to forges Reclaim checks at once. Each
+/// waits on git or the network.
 const ASKS_AT_ONCE: usize = 8;
 
 /// A worktree as Reclaim finds it on this computer.
@@ -32,6 +34,9 @@ struct Local<'a> {
     ask: Result<Ask, String>,
     changes: Option<u64>,
     in_use: Option<InUse<'a>>,
+    /// Why the user locked it with `git worktree lock`, if they did. Empty
+    /// when they gave no reason.
+    locked: Option<String>,
 }
 
 /// One question to a forge: the pull request of `branch` in `repo`.
@@ -54,8 +59,23 @@ enum Pr {
 /// The worktrees among `items`, each with its verdict.
 ///
 /// Asks git about each worktree, then each forge once per branch, a few at a
-/// time and never more than once for the same branch.
+/// time and never more than once for the same branch. Runs on threads of its
+/// own, so it never holds up the threads that measure.
 pub(crate) fn inspect(
+    facts: &Facts,
+    git: Option<&Git>,
+    forges: &[Box<dyn Forge>],
+    platform: &dyn Platform,
+    items: &[Item],
+) -> Vec<Item> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(ASKS_AT_ONCE)
+        .build()
+        .expect("threads to check worktrees start")
+        .install(|| inspect_here(facts, git, forges, platform, items))
+}
+
+fn inspect_here(
     facts: &Facts,
     git: Option<&Git>,
     forges: &[Box<dyn Forge>],
@@ -99,7 +119,12 @@ pub(crate) fn inspect(
                         }
                         _ => None,
                     };
-                    checks(local.changes, local.in_use.as_ref(), &pr, contained)
+                    let mut checks = checks(local.changes, local.in_use.as_ref(), &pr, contained);
+                    checks.extend(local.locked.as_ref().map(|reason| match reason.as_str() {
+                        "" => Check::new(Safety::NotSafe, "It is locked with git worktree lock"),
+                        reason => Check::new(Safety::NotSafe, format!("It is locked: {reason}")),
+                    }));
+                    checks
                 }
                 Worktree::Prunable(None) => vec![Check::new(
                     Safety::Safe,
@@ -146,65 +171,69 @@ fn local<'a>(
         // or `origin`, and talks to no one.
         let url = ask_git(&["ls-remote", "--get-url"]).ok_or("Git cannot tell its remote")?;
         let (forge, repo) = forge::locate(forges, platform, &url)?;
+        // The pull request is of the branch it tracks, which may have
+        // another name on the remote.
+        let tracked = ask_git(&["config", "--get", &format!("branch.{branch}.merge")]);
+        let branch = match tracked
+            .as_deref()
+            .and_then(|tracked| tracked.strip_prefix("refs/heads/"))
+        {
+            Some(tracked) => tracked.to_owned(),
+            None => branch,
+        };
         Ok(Ask {
             forge,
             repo,
             branch,
         })
     });
+    let locked = worktree::link(path)
+        .and_then(|link| fs::read_to_string(link.record.join("locked")).ok())
+        .map(|reason| reason.trim().to_owned());
     Local {
         commit: ask_git(&["rev-parse", "--verify", "--quiet", "HEAD"]),
         ask,
         changes: facts.changes(path),
         in_use: facts.in_use(path, repo),
+        locked,
     }
 }
 
-/// Asks each forge whether it is available, then asks each question, a few
-/// at a time on threads of their own, so they never hold up the threads
-/// that measure.
+/// Asks each forge whether it is available, then asks each question.
 fn answer(asks: &[&Ask], forges: &[Box<dyn Forge>], platform: &dyn Platform) -> HashMap<Ask, Pr> {
     let mut used: Vec<usize> = asks.iter().map(|ask| ask.forge).collect();
     used.sort();
     used.dedup();
-    let threads = rayon::ThreadPoolBuilder::new()
-        .num_threads(ASKS_AT_ONCE)
-        .build()
-        .expect("threads to ask forges start");
-    threads.install(|| {
-        let availability: HashMap<usize, Availability> = used
-            .par_iter()
-            .map(|&index| (index, forges[index].availability(platform)))
-            .collect();
-        asks.par_iter()
-            .map(|&ask| {
-                let forge = &forges[ask.forge];
-                let pr = match &availability[&ask.forge] {
-                    Availability::Ready(cli) => {
-                        match forge.pull_request(cli, &ask.repo, &ask.branch) {
-                            Ok(Some(pr)) => Pr::Found(pr),
-                            Ok(None) => Pr::Missing,
-                            Err(error) => Pr::Unknown(format!(
-                                "Reclaim asked {} for its pull request, but {error}",
-                                forge.program()
-                            )),
-                        }
-                    }
-                    Availability::NotInstalled => Pr::Unknown(format!(
-                        "Install {} to check its pull request on {}",
-                        forge.program(),
-                        forge.name()
+    let availability: HashMap<usize, Availability> = used
+        .par_iter()
+        .map(|&index| (index, forges[index].availability(platform)))
+        .collect();
+    asks.par_iter()
+        .map(|&ask| {
+            let forge = &forges[ask.forge];
+            let pr = match &availability[&ask.forge] {
+                Availability::Ready(cli) => match forge.pull_request(cli, &ask.repo, &ask.branch) {
+                    Ok(Some(pr)) => Pr::Found(pr),
+                    Ok(None) => Pr::Missing,
+                    Err(error) => Pr::Unknown(format!(
+                        "Reclaim asked {} for its pull request, but {error}",
+                        forge.program()
                     )),
-                    Availability::SignedOut => Pr::Unknown(format!(
-                        "Run {} to check its pull request on {}",
-                        forge.sign_in(),
-                        forge.name()
-                    )),
-                };
-                (ask.clone(), pr)
-            })
-            .collect()
-    })
+                },
+                Availability::NotInstalled => Pr::Unknown(format!(
+                    "Install {} to check its pull request on {}",
+                    forge.program(),
+                    forge.name()
+                )),
+                Availability::SignedOut => Pr::Unknown(format!(
+                    "Run {} to check its pull request on {}",
+                    forge.sign_in(),
+                    forge.name()
+                )),
+            };
+            (ask.clone(), pr)
+        })
+        .collect()
 }
 
 /// Whether every commit of the worktree is in the pull request: the commit
@@ -539,7 +568,45 @@ esac"#,
                 .count(),
             5
         );
-        assert!(calls.contains("pr list --repo me/app --head=merged --state=all"));
+        assert!(calls.contains("pr list --repo github.com/me/app --head=merged --state=all"));
+    }
+
+    #[test]
+    fn asks_about_the_branch_a_worktree_tracks_and_keeps_a_locked_one() {
+        let platform = FakePlatform::with_git();
+        let [renamed, locked] = repo_with_worktrees(&platform, &["renamed", "locked"])
+            .try_into()
+            .unwrap();
+        git(
+            &renamed,
+            &["config", "branch.renamed.merge", "refs/heads/me/renamed"],
+        );
+        git(
+            &locked,
+            &["worktree", "lock", "--reason", "on a USB drive", "."],
+        );
+        let answers = [
+            ("me/renamed", pr(1, "MERGED", &rev_parse(&renamed))),
+            ("locked", pr(2, "MERGED", &rev_parse(&locked))),
+        ];
+        install_gh(&platform, true, &answers);
+        let registry = Registry::new(Box::new(platform), Vec::new(), Discovery::builtin());
+        registry.discover();
+
+        let worktrees = registry.inspect();
+
+        let verdict = |name: &str| {
+            let worktree = worktrees.iter().find(|item| item.name == name).unwrap();
+            worktree.verdict.clone().unwrap()
+        };
+        assert_eq!(verdict("wt-renamed").safety(), Safety::Safe);
+        let locked = verdict("wt-locked");
+        assert_eq!(locked.safety(), Safety::NotSafe);
+        assert!(
+            locked
+                .checks()
+                .contains(&Check::new(Safety::NotSafe, "It is locked: on a USB drive"))
+        );
     }
 
     #[test]
