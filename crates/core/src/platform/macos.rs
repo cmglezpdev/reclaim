@@ -36,7 +36,7 @@ impl MacOs {
         let home = real(home);
         Self {
             cache: real(&home.join("Library/Caches")),
-            temp: std::env::temp_dir(),
+            temp: real(&std::env::temp_dir()),
             data: home.join("Library/Application Support").join(APP_ID),
             home,
         }

@@ -305,8 +305,8 @@ function DoneView({
       <DialogHeader>
         <DialogTitle>Freed {formatBytes(outcome.freed)}</DialogTitle>
         <DialogDescription>
-          Measured from the free space on your disk. The deleted items held{" "}
-          {formatBytes(outcome.estimated)}.
+          Measured from the free space on your disk. The items Reclaim deleted
+          or tried to delete held {formatBytes(outcome.estimated)}.
         </DialogDescription>
       </DialogHeader>
       {notDone.length > 0 && (

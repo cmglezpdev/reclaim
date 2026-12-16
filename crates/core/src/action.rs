@@ -183,7 +183,10 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
                 reason: reason.clone(),
             },
             Ok(file) => {
-                let measurement = measure_whole(&item.path);
+                let measurement = match moved(&item.path) {
+                    None => measure_whole(&item.path),
+                    Some(_) => Measurement::default(),
+                };
                 let step = step(item, measurement.size);
                 let (result, stop) = match run(platform, &step, &measurement) {
                     Ok(result) => (result, None),
@@ -227,11 +230,8 @@ fn run(
             reason: reason.to_owned(),
         })
     };
-    if let Some(reason) = changed(&step.path) {
+    if let Some(reason) = moved(&step.path) {
         return skipped(reason);
-    }
-    if mounted_at(&step.path) {
-        return skipped("Another disk or volume is mounted at it, which Reclaim never deletes.");
     }
     if measurement.other_volumes > 0 {
         return skipped(
@@ -254,6 +254,9 @@ fn run(
     let Ok(before) = platform.free_space(volume) else {
         return skipped("Could not read the free space on its disk.");
     };
+    if let Some(reason) = moved(&step.path) {
+        return skipped(reason);
+    }
 
     let removed = match step.action {
         ActionKind::Delete => fs::remove_dir_all(&step.path),
@@ -268,6 +271,14 @@ fn run(
             error: error.to_string(),
             freed,
         },
+    })
+}
+
+/// Why the folder at `path` is no longer one Reclaim may delete, if it is not.
+fn moved(path: &Path) -> Option<&'static str> {
+    changed(path).or_else(|| {
+        mounted_at(path)
+            .then_some("Another disk or volume is mounted at it, which Reclaim never deletes.")
     })
 }
 
@@ -291,10 +302,13 @@ fn changed(path: &Path) -> Option<&'static str> {
     if !metadata.is_dir() {
         return Some("It is no longer a folder; it may have become a link.");
     }
-    if fs::canonicalize(path).ok().as_deref() != Some(path) {
-        return Some("Its real location changed; a folder above it may have become a link.");
+    match fs::canonicalize(path) {
+        Err(_) => Some("Could not find its real location."),
+        Ok(real) if real != path => {
+            Some("Its real location changed; a folder above it may have become a link.")
+        }
+        Ok(_) => None,
     }
-    None
 }
 
 #[cfg(test)]
