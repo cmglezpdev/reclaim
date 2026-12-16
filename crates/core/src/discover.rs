@@ -123,7 +123,7 @@ impl Discovery {
             let mut items = resolve(found);
             let git = Git::find(platform);
             items.par_iter_mut().for_each(|item| {
-                if fs::symlink_metadata(item.path.join(".git")).is_ok() {
+                if item.kind == "git-repo" {
                     let mut facts = git::facts(git.as_ref(), &item.path);
                     facts.append(&mut item.facts);
                     item.facts = facts;
@@ -543,6 +543,27 @@ mod tests {
         });
 
         assert_eq!((measurement.files, measurement.unreadable), (1, 0));
+    }
+
+    #[test]
+    fn a_project_whose_git_folder_is_a_link_gets_no_git_facts() {
+        let platform = FakePlatform::new();
+        let elsewhere = TempDir::new().unwrap();
+        fs::create_dir(elsewhere.path().join("app.git")).unwrap();
+        touch(&platform, "app/package.json");
+        symlink(
+            elsewhere.path().join("app.git"),
+            platform.root.join("app/.git"),
+        )
+        .unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(
+            kinds_and_paths(&items),
+            [("project", platform.root.join("app").as_path())]
+        );
+        assert_eq!(fact(&items[0], "Last commit"), None);
     }
 
     #[test]
