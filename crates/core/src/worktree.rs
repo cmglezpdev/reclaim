@@ -180,10 +180,19 @@ impl Place {
 
 /// How many commits of a worktree are on no remote yet.
 struct Unpushed {
-    /// Whether its branch tracks a remote branch. Without one, the count is
-    /// of commits on no remote branch at all.
-    upstream: bool,
+    upstream: Upstream,
     commits: u64,
+}
+
+/// The remote branch a worktree's branch tracks. Without one, the count of
+/// unpushed commits is of commits on no remote branch at all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Upstream {
+    Tracked,
+    /// The branch tracked one, but it is gone, as after its pull request
+    /// was merged and the remote branch deleted.
+    Gone,
+    None,
 }
 
 /// What describing worktrees needs, gathered once per search.
@@ -386,10 +395,13 @@ impl<'a> Facts<'a> {
 
     fn unpushed(&self, path: &Path) -> Option<Unpushed> {
         let git = self.git?;
-        let (upstream, range): (bool, &[&str]) =
+        let (upstream, range): (Upstream, &[&str]) =
             match git.ask(path, &["rev-parse", "--verify", "--quiet", "@{upstream}"])? {
-                Answer::Yes(_) => (true, &["@{upstream}..HEAD"]),
-                Answer::No => (false, &["HEAD", "--not", "--remotes"]),
+                Answer::Yes(_) => (Upstream::Tracked, &["@{upstream}..HEAD"]),
+                Answer::No => (
+                    self.lost_upstream(path).unwrap_or(Upstream::None),
+                    &["HEAD", "--not", "--remotes"],
+                ),
             };
         let args: Vec<&str> = ["rev-list", "--count"]
             .iter()
@@ -402,6 +414,24 @@ impl<'a> Facts<'a> {
         Some(Unpushed {
             upstream,
             commits: commits.parse().ok()?,
+        })
+    }
+
+    /// [`Upstream::Gone`] if the branch checked out at `path` names an
+    /// upstream that does not exist, [`Upstream::None`] if it names none.
+    fn lost_upstream(&self, path: &Path) -> Option<Upstream> {
+        let Answer::Yes(branches) = self.git?.ask(
+            path,
+            &["for-each-ref", "--format=%(HEAD)%(upstream)", "refs/heads"],
+        )?
+        else {
+            return None;
+        };
+        let current = branches.lines().find_map(|line| line.strip_prefix('*'))?;
+        Some(if current.is_empty() {
+            Upstream::None
+        } else {
+            Upstream::Gone
         })
     }
 
@@ -435,11 +465,14 @@ impl<'a> Facts<'a> {
 
 impl Unpushed {
     fn text(&self) -> String {
-        match (self.upstream, self.commits) {
-            (true, 0) => "None".to_owned(),
-            (true, commits) => commits.to_string(),
-            (false, 0) => "None, but its branch has no upstream".to_owned(),
-            (false, commits) => format!("{commits} on no remote, and its branch has no upstream"),
+        let why = match self.upstream {
+            Upstream::Tracked => return count(self.commits),
+            Upstream::Gone => "the remote branch it tracked is gone",
+            Upstream::None => "its branch has no upstream",
+        };
+        match self.commits {
+            0 => format!("None, but {why}"),
+            commits => format!("{commits} on no remote, and {why}"),
         }
     }
 }
@@ -676,10 +709,19 @@ mod tests {
             &local,
             &["commit", "--quiet", "--allow-empty", "-m", "mine"],
         );
+        let merged = platform.root.join("merged");
+        let merged_item = worktree(&app, &merged, &["-b", "merged"]);
+        git(
+            &merged,
+            &["commit", "--quiet", "--allow-empty", "-m", "merged"],
+        );
+        git(&merged, &["push", "--quiet", "-u", "origin", "merged"]);
+        git(&app, &["push", "--quiet", "origin", "--delete", "merged"]);
 
         let clean = described(&platform, clean_item);
         let dirty = described(&platform, dirty_item);
         let local = described(&platform, local_item);
+        let merged = described(&platform, merged_item);
 
         let summary = |item: &Item| {
             (
@@ -700,6 +742,10 @@ mod tests {
                 "None".into(),
                 "1 on no remote, and its branch has no upstream".into()
             )
+        );
+        assert_eq!(
+            fact(&merged, "Unpushed commits"),
+            "1 on no remote, and the remote branch it tracked is gone"
         );
         assert_eq!(fact(&clean, "Branch"), "clean");
         assert_eq!(fact(&clean, "Repo"), app.to_str().unwrap());
