@@ -7,34 +7,33 @@ Status: early development. macOS first.
 
 ## Stack
 
-- [Tauri v2](https://tauri.app) app with a Rust core (`crates/core`) and a React + TypeScript + Tailwind UI (`app/`).
+- [Tauri v2](https://tauri.app) app with a Rust core (`crates/core`) and a React + TypeScript + Tailwind UI (`src/`).
 - The UI shows and asks. The Rust core measures, decides and deletes.
 
 ## Layout
 
-| Path | What |
-|---|---|
+| Path          | What                                                |
+| ------------- | --------------------------------------------------- |
 | `crates/core` | Engine: scanning, detection, cleanup actions. No UI |
-| `app/src-tauri` | Tauri commands, a thin layer over `crates/core` |
-| `app/src` | React UI |
+| `src-tauri`   | Tauri commands, a thin layer over `crates/core`     |
+| `src`         | React UI                                            |
 
 ## Develop
 
 Requires Rust, Node and pnpm.
 
 ```sh
-cd app
 pnpm install
 pnpm tauri dev
 ```
 
 To run the app without it taking focus, for example while an agent checks it, build a debug app with the
 frontend inside and start it with `RECLAIM_BACKGROUND=1`. It gets no Dock icon and opens behind the app in front.
-It needs no dev server, and its own target folder keeps the `pnpm tauri dev` build cache intact. From `app/`:
+It needs no dev server, and its own target folder keeps the `pnpm tauri dev` build cache intact:
 
 ```sh
-CARGO_TARGET_DIR="$PWD/../target/background" pnpm tauri build --debug --no-bundle
-RECLAIM_BACKGROUND=1 ../target/background/debug/reclaim
+CARGO_TARGET_DIR="$PWD/target/background" pnpm tauri build --debug --no-bundle
+RECLAIM_BACKGROUND=1 target/background/debug/reclaim
 ```
 
 macOS stops painting a window that other windows cover completely, so a screenshot of a hidden window can come out
@@ -46,7 +45,7 @@ To time a full scan of this Mac:
 cargo run --release -p reclaim-core --example scan
 ```
 
-Checks for the frontend, run from `app/`:
+Checks for the frontend:
 
 ```sh
 pnpm lint          # Oxlint
