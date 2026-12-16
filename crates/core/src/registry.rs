@@ -378,7 +378,7 @@ mod tests {
         let platform = FakePlatform::new();
         let outer = platform.root.join("outer");
         let middle = outer.join("libs/middle");
-        let inner = middle.join("vendor/inner");
+        let inner = middle.join("packages/inner");
         let beside = platform.root.join("outer-2");
         for repo in [&outer, &middle, &inner, &beside] {
             fs::create_dir_all(repo.join(".git")).unwrap();

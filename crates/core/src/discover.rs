@@ -491,6 +491,30 @@ mod tests {
     }
 
     #[test]
+    fn the_builtin_catalog_skips_the_clones_inside_dependency_folders() {
+        let platform = FakePlatform::new();
+        for dependency in [
+            "node_modules/dep",
+            ".venv/src/dep",
+            "vendor/dep",
+            "Pods/Dep",
+            ".build/checkouts/dep",
+            ".terraform/modules/vpc",
+            "target/package/dep",
+        ] {
+            mkdir(&platform, &format!("app/{dependency}/.git"));
+        }
+        mkdir(&platform, "app/.git");
+
+        let items = Discovery::builtin().discover(&platform, &[]);
+
+        assert_eq!(
+            kinds_and_paths(&items),
+            [("git-repo", platform.root.join("app").as_path())]
+        );
+    }
+
+    #[test]
     fn the_home_folder_itself_is_never_an_item() {
         let platform = FakePlatform::new();
         mkdir(&platform, ".git");

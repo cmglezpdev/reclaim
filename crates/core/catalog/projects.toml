@@ -53,5 +53,9 @@ kind = "PHP"
 names = ["composer.json"]
 
 [skip]
-names = ["node_modules", ".git", "*.app", "*.photoslibrary", "*.musiclibrary", "*.tvlibrary"]
+# Dependency and build folders hold other people's code, often as git clones.
+names = [
+  "node_modules", ".venv", "vendor", "Pods", ".build", ".terraform", "target",
+  ".git", "*.app", "*.photoslibrary", "*.musiclibrary", "*.tvlibrary",
+]
 paths.macos = ["~/Library", "~/.Trash"]
