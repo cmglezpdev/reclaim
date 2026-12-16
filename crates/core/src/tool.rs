@@ -51,9 +51,13 @@ impl ToolCommand {
     }
 
     /// The program's executable in the user's `PATH`, if it is installed.
+    ///
+    /// Only absolute folders count: a relative one, such as `.` or
+    /// `node_modules/.bin`, would point into whatever folder Reclaim started in.
     pub(crate) fn find(&self, platform: &dyn Platform) -> Option<PathBuf> {
         let path = platform.user_env().get(std::ffi::OsStr::new("PATH"))?;
         env::split_paths(path)
+            .filter(|dir| dir.is_absolute())
             .map(|dir| dir.join(self.program()))
             .find(|candidate| is_executable(candidate))
     }
@@ -106,7 +110,10 @@ fn tail(text: &str, max: usize) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Component;
+
     use super::*;
+    use crate::platform::fake::FakePlatform;
 
     fn command(words: &[&str]) -> Result<ToolCommand, &'static str> {
         ToolCommand::try_from(
@@ -126,6 +133,25 @@ mod tests {
             command(&["npm", "cache", "clean"]).unwrap().to_string(),
             "npm cache clean"
         );
+    }
+
+    #[test]
+    fn finds_a_program_only_in_absolute_path_folders() {
+        let mut platform = FakePlatform::new();
+        platform.install_tool("tool", "true");
+        let from_here: PathBuf = env::current_dir()
+            .unwrap()
+            .components()
+            .skip(1)
+            .map(|_| Component::ParentDir)
+            .chain(platform.bin.components().skip(1))
+            .collect();
+        let tool = command(&["tool"]).unwrap();
+        assert_eq!(tool.find(&platform), Some(platform.bin.join("tool")));
+
+        platform.env.insert("PATH".into(), from_here.into());
+
+        assert_eq!(tool.find(&platform), None);
     }
 
     #[test]

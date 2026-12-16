@@ -35,8 +35,9 @@ impl Registry {
         self.platform.as_ref()
     }
 
-    /// Items from every provider, one per folder: when two providers list the
-    /// same folder, the one that comes first wins, so no size counts twice.
+    /// Items from every provider, none inside another: when two providers
+    /// list the same folder, or one folder holds the other, the item that
+    /// comes first wins, so no size counts twice.
     pub fn items(&self) -> Vec<Item> {
         let mut items: Vec<Item> = Vec::new();
         for item in self
@@ -44,7 +45,10 @@ impl Registry {
             .iter()
             .flat_map(|provider| provider.items(self.platform.as_ref()))
         {
-            if items.iter().all(|kept| kept.path != item.path) {
+            let overlaps = |kept: &Item| {
+                kept.path.starts_with(&item.path) || item.path.starts_with(&kept.path)
+            };
+            if !items.iter().any(overlaps) {
                 items.push(item);
             }
         }
@@ -67,6 +71,7 @@ mod tests {
 
     use super::*;
     use crate::platform::fake::FakePlatform;
+    use crate::{Risk, Section};
 
     fn registry(platform: FakePlatform) -> Registry {
         Registry::new(
@@ -159,6 +164,58 @@ mod tests {
             [
                 ("tool".to_owned(), folder.clone()),
                 ("app-cache".to_owned(), folder.with_file_name("other")),
+            ]
+        );
+    }
+
+    struct Listed(Vec<PathBuf>);
+
+    impl Provider for Listed {
+        fn id(&self) -> &'static str {
+            "listed"
+        }
+
+        fn items(&self, _platform: &dyn Platform) -> Vec<Item> {
+            self.0
+                .iter()
+                .map(|path| Item {
+                    id: ItemId::new("listed", path),
+                    kind: "listed".to_owned(),
+                    name: "Listed".to_owned(),
+                    path: path.clone(),
+                    section: Section::Caches,
+                    risk: Risk::Low,
+                    facts: Vec::new(),
+                    actions: Vec::new(),
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn leaves_out_a_folder_inside_or_around_one_already_listed() {
+        let first = Listed(vec![
+            PathBuf::from("/caches/npm/_cacache"),
+            PathBuf::from("/caches/pnpm"),
+        ]);
+        let second = Listed(vec![
+            PathBuf::from("/caches/npm"),
+            PathBuf::from("/caches/pnpm/v10"),
+            PathBuf::from("/caches/npm-other"),
+        ]);
+        let registry = Registry::new(
+            Box::new(FakePlatform::new()),
+            vec![Box::new(first), Box::new(second)],
+        );
+
+        let paths: Vec<PathBuf> = registry.items().into_iter().map(|item| item.path).collect();
+
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from("/caches/npm/_cacache"),
+                PathBuf::from("/caches/pnpm"),
+                PathBuf::from("/caches/npm-other"),
             ]
         );
     }
