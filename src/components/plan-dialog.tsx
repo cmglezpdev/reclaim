@@ -97,7 +97,7 @@ export function PlanDialog({
     setStage({ step: "cleaning", plan });
     try {
       const outcome = await commands.executePlan(
-        plan.steps.map((step) => step.id),
+        plan.steps.map(({ id, identity }) => ({ id, identity })),
       );
       setStage({ step: "done", plan, outcome });
       onCleaned(
@@ -215,17 +215,23 @@ function PlannedView({
   onClean: () => void;
 }) {
   const risky = plan.steps.some((step) => step.risk !== "low");
-  const deletes = plan.steps.some((step) => step.action.type === "delete");
+  const deletes = plan.steps.some(
+    (step) =>
+      step.action.type === "delete" || step.action.type === "removeWorktree",
+  );
   const runsTools = plan.steps.some((step) => step.action.type === "runTool");
   const planned = new Set(plan.steps.map((step) => step.id));
   const notes = [
-    ...new Set(
-      items
+    ...new Set([
+      ...plan.steps.flatMap((step) =>
+        step.notes.map((note) => `${step.name}: ${note}`),
+      ),
+      ...items
         .filter((item) => planned.has(item.id))
         .flatMap((item) => item.facts)
         .filter((fact) => fact.label === "Note")
-        .map(formatFact),
-    ),
+        .map((fact) => `${formatFact(fact)}.`),
+    ]),
   ];
   return (
     <>
@@ -281,7 +287,7 @@ function PlannedView({
           <AlertDescription>
             <ul>
               {notes.map((note) => (
-                <li key={note}>{note}.</li>
+                <li key={note}>{note}</li>
               ))}
             </ul>
           </AlertDescription>
@@ -330,6 +336,16 @@ function ActionCell({ action }: { action: StepAction }) {
   if (action.type === "delete") {
     return <TableCell>Delete folder</TableCell>;
   }
+  if (action.type === "removeWorktree") {
+    return (
+      <TableCell title={action.repo}>
+        {action.backup ? "Back up, then remove worktree" : "Remove worktree"}
+      </TableCell>
+    );
+  }
+  if (action.type === "pruneWorktree") {
+    return <TableCell title={action.repo}>Drop git's record</TableCell>;
+  }
   return (
     <TableCell
       className="max-w-48 truncate font-mono text-xs"
@@ -351,6 +367,9 @@ function DoneView({
 }) {
   const notDone = outcome.steps.filter((step) => step.result.type !== "done");
   const ran = outcome.steps.some((step) => step.result.type !== "skipped");
+  const backedUp = outcome.steps.flatMap(({ id, backup }) =>
+    backup ? [{ id, backup }] : [],
+  );
   return (
     <>
       <DialogHeader>
@@ -379,6 +398,24 @@ function DoneView({
                     : result.type === "failed"
                       ? `Failed. ${result.error}`
                       : null}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      )}
+      {backedUp.length > 0 && (
+        <Alert>
+          <AlertTitle>Backed up first</AlertTitle>
+          <AlertDescription>
+            <ul className="flex flex-col gap-2">
+              {backedUp.map(({ id, backup }) => (
+                <li key={id}>
+                  {nameOf(id)}: saved under {backup.reference} in {backup.repo}.
+                  To restore it, run:
+                  <code className="mt-1 block rounded bg-muted p-2 font-mono text-xs break-all select-all">
+                    {backup.restore}
+                  </code>
                 </li>
               ))}
             </ul>

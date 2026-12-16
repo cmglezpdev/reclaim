@@ -39,11 +39,13 @@ export const commands = {
 	 */
 	planActions: (ids: ItemId[], options?: InvokeOptions) => __TAURI_INVOKE<Plan>("plan_actions", { ids }, options),
 	/**
-	 * Plans the items again from their ids, re-checks each one and cleans it.
+	 * Plans the approved items again from their ids, re-checks each one and
+	 * cleans it.
 	 * 
-	 * Never trusts a plan from the page: it only takes ids.
+	 * Never trusts a plan from the page: it takes only ids, and what each item
+	 * was when the user reviewed the plan, to skip items that changed since.
 	 */
-	executePlan: (ids: ItemId[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { ids }, options),
+	executePlan: (steps: Approved[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { steps }, options),
 };
 
 /** Built-in Tauri events */
@@ -92,7 +94,31 @@ export type ActionKind =
 /**  How to ask the tool which folder the command cleans. */
 locate: Locate } | 
 /**  It cannot be cleaned now, for this reason. A plan leaves it out with it. */
-{ type: "unavailable"; reason: string };
+{ type: "unavailable"; reason: string } | 
+/**  Remove a git worktree with git, so its repo forgets it too. */
+{ type: "removeWorktree" };
+
+/**
+ *  A step of a plan the user approved: its item, and what the plan said
+ *  the item was.
+ */
+export type Approved = {
+	id: ItemId,
+	identity?: string | null,
+};
+
+/**
+ *  What a worktree held, saved in its repo before Reclaim removed it: its
+ *  uncommitted changes and new files on top of the commit it had checked out.
+ */
+export type Backup = {
+	/**  The repo that keeps it. */
+	repo: string,
+	/**  Its ref, such as `refs/reclaim/backups/feature/2026-12-15-101500`. */
+	reference: string,
+	/**  Commands that bring the worktree back as it was. */
+	restore: string,
+};
 
 /**  A size on disk, in bytes. */
 export type Bytes = number;
@@ -208,6 +234,16 @@ export type PlanStep = {
 	action: StepAction,
 	size: Bytes,
 	risk: Risk,
+	/**
+	 *  What the item was when the plan was made, such as the branch and
+	 *  commit of a worktree. Running the plan skips the step when it changed.
+	 */
+	identity?: string | null,
+	/**
+	 *  What the user should know before the step runs, such as which files
+	 *  are lost for good.
+	 */
+	notes: string[],
 };
 
 /**  How much the user could lose by removing an item. */
@@ -240,11 +276,25 @@ executable: string;
  *  How to ask the tool, right before the command runs, whether the
  *  folder is still its cache.
  */
-locate: Locate };
+locate: Locate } | 
+/**
+ *  Remove a worktree and the repo's record of it with
+ *  `git worktree remove`. With `backup`, save what it holds in the repo
+ *  first, then remove it even with changes.
+ */
+{ type: "removeWorktree"; repo: string; backup: boolean } | 
+/**
+ *  Drop the repo's record of a worktree whose folder is gone, with
+ *  `git worktree remove`, which drops only this record where
+ *  `git worktree prune` would drop every stale one.
+ */
+{ type: "pruneWorktree"; repo: string };
 
 export type StepOutcome = {
 	id: ItemId,
 	result: StepResult,
+	/**  Where the step saved what the item held before it removed it. */
+	backup?: Backup | null,
 };
 
 export type StepResult = 
