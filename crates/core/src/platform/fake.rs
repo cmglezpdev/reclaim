@@ -4,6 +4,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tempfile::TempDir;
@@ -32,6 +33,8 @@ pub struct FakePlatform {
     /// once they run out; `None` makes that call fail.
     pub open_files: Vec<Option<Vec<OpenFile>>>,
     open_files_calls: AtomicUsize,
+    /// What `working_folders` reports; `None` makes it fail.
+    pub working_folders: Option<Vec<OpenFile>>,
 }
 
 impl FakePlatform {
@@ -58,7 +61,16 @@ impl FakePlatform {
             env,
             open_files: vec![Some(Vec::new())],
             open_files_calls: AtomicUsize::new(0),
+            working_folders: Some(Vec::new()),
         }
+    }
+
+    /// A platform whose `PATH` holds the real `git`.
+    pub fn with_git() -> Self {
+        let mut platform = Self::new();
+        let path = std::env::var_os("PATH").unwrap();
+        platform.env.insert("PATH".into(), path);
+        platform
     }
 
     /// Puts a shell script named `name` in the fake `PATH`.
@@ -101,7 +113,28 @@ impl Platform for FakePlatform {
             .ok_or_else(|| io::Error::other("lsof is missing"))
     }
 
+    fn working_folders(&self) -> io::Result<Vec<OpenFile>> {
+        self.working_folders
+            .clone()
+            .ok_or_else(|| io::Error::other("lsof is missing"))
+    }
+
     fn user_env(&self) -> &HashMap<OsString, OsString> {
         &self.env
     }
+}
+
+/// Runs the real `git` in `dir` as a test user, with fixed commit dates.
+pub fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args(args)
+        .env("GIT_COMMITTER_DATE", "2026-11-02T10:00:00Z")
+        .env("GIT_AUTHOR_DATE", "2026-11-02T10:00:00Z")
+        .output()
+        .unwrap()
+        .status;
+    assert!(status.success(), "git {args:?}");
 }

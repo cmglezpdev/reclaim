@@ -1,11 +1,12 @@
-//! Searches this Mac's home folder for repos and projects and lists them,
-//! with how long the search took. Touches nothing: git is only asked questions.
+//! Searches this Mac's home folder for repos, worktrees and projects and lists
+//! them, with how long the search took. Touches nothing: git is only asked
+//! questions.
 //!
 //! Run with `cargo run --release -p reclaim-core --example discover`.
 
 use std::time::Instant;
 
-use reclaim_core::{FactValue, Registry};
+use reclaim_core::{FactValue, Registry, Section};
 
 fn main() {
     let registry = Registry::with_defaults().expect("failed to start the Reclaim engine");
@@ -19,7 +20,9 @@ fn main() {
     let items: Vec<_> = registry
         .items()
         .into_iter()
-        .filter(|item| item.kind == "git-repo" || item.kind == "project")
+        .filter(|item| {
+            item.kind == "git-repo" || item.kind == "project" || item.kind.ends_with("worktree")
+        })
         .collect();
 
     for item in &items {
@@ -36,16 +39,25 @@ fn main() {
         } else {
             ""
         };
+        let group = item
+            .group
+            .as_ref()
+            .map_or(String::new(), |group| format!(" in {group}"));
         println!(
-            "{:<9} {}{nested}\n          {}",
+            "{:<9} {}{nested}{group}\n          {:?} · {}",
             item.kind,
             item.path.display(),
+            item.risk,
             facts.join(" · ")
         );
     }
     let repos = items.iter().filter(|item| item.kind == "git-repo").count();
+    let worktrees = items
+        .iter()
+        .filter(|item| item.section == Section::Worktrees)
+        .count();
     println!(
-        "{repos} repos and {} projects found in {searched:.2?}",
-        items.len() - repos
+        "{repos} repos, {worktrees} worktrees and {} projects found in {searched:.2?}",
+        items.len() - repos - worktrees
     );
 }

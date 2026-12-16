@@ -70,3 +70,20 @@ export function tree(
   add(null, 0);
   return rows;
 }
+
+/**
+ * The items of `list` split by their group, groups in name order. Items
+ * without a group come first, under `null`.
+ */
+export function groups(list: Item[]) {
+  const byGroup = new Map<string | null, Item[]>();
+  for (const item of list) {
+    const group = item.group ?? null;
+    const items = byGroup.get(group);
+    if (items) items.push(item);
+    else byGroup.set(group, [item]);
+  }
+  return [...byGroup].sort(([a], [b]) =>
+    a === null ? -1 : b === null ? 1 : a.localeCompare(b),
+  );
+}

@@ -5,6 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
@@ -16,6 +17,7 @@ use crate::detect::{
     NamePattern, ProjectMarkers, folder_item,
 };
 use crate::git::{self, Git};
+use crate::worktree;
 use crate::{Fact, FactValue, Item, Platform, Timestamp};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
@@ -28,6 +30,8 @@ struct CatalogFile {
     #[serde(default)]
     junk: Vec<JunkEntry>,
     skip: Skip,
+    #[serde(default)]
+    worktrees: worktree::Catalog,
 }
 
 /// The `[skip]` table of `catalog/projects.toml`.
@@ -40,12 +44,14 @@ struct Skip {
     paths: HashMap<String, Vec<String>>,
 }
 
-/// Finds the user's repos and projects wherever they keep them, by searching
-/// the home folder once and showing each folder to every detector.
+/// Finds the user's repos, worktrees and projects wherever they keep them,
+/// by searching the home folder once and showing each folder to every
+/// detector, then asking each repo found for the worktrees it knows.
 #[derive(Default)]
 pub struct Discovery {
     detectors: Vec<Box<dyn Detector>>,
     skip: Skip,
+    worktrees: worktree::Catalog,
 }
 
 /// A folder in which at least one detector recognized something.
@@ -95,10 +101,12 @@ impl Discovery {
                 Box::new(BuildJunk::new(file.junk)),
             ],
             skip: file.skip,
+            worktrees: file.worktrees,
         })
     }
 
-    /// Every repo and project under the home folder, with its facts.
+    /// Every repo, worktree and project under the home folder, with its
+    /// facts, and the worktrees elsewhere that those repos list.
     ///
     /// Never enters the folders in `listed`, which other parts of Reclaim
     /// already list, the folders the catalog skips, links or other disks.
@@ -133,7 +141,15 @@ impl Discovery {
             return Vec::new();
         };
         pool.install(|| {
-            rayon::scope(|scope| search.visit(scope, home.to_owned(), Vec::new()));
+            // Which folders processes work in is only needed for worktrees,
+            // so it is asked while the search reads the disk.
+            let working = thread::scope(|threads| {
+                let working = threads.spawn(|| platform.working_folders().ok());
+                rayon::scope(|scope| search.visit(scope, home.to_owned(), Vec::new(), false));
+                working
+                    .join()
+                    .expect("listing working folders never panics")
+            });
             let found = search
                 .found
                 .into_inner()
@@ -151,13 +167,18 @@ impl Discovery {
 
             let mut items = resolve(found);
             let git = Git::find(platform);
+            let worktrees = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
             items.par_iter_mut().for_each(|item| {
-                if item.kind == "git-repo" {
+                if worktree::State::of(&item.kind).is_some() {
+                    worktrees.describe_found(item);
+                } else if item.kind == "git-repo" {
                     let mut facts = git::facts(git.as_ref(), &item.path);
                     facts.append(&mut item.facts);
                     item.facts = facts;
                 }
             });
+            let elsewhere = worktrees.listed_elsewhere(&items);
+            items.extend(elsewhere);
             items
         })
     }
@@ -179,7 +200,8 @@ impl Discovery {
                         &DirView {
                             path: dir,
                             entries: &entries,
-                            in_tool_folder: in_tool_folder(platform.home_dir(), dir),
+                            in_tool_folder: in_tool_folder(platform.home_dir(), dir)
+                                && !in_worktree(platform.home_dir(), dir),
                         },
                     );
                     Some(Found {
@@ -198,10 +220,22 @@ impl<'a> Search<'a> {
     /// `owners` hold the newest change of each folder around `dir` where a
     /// detector found something. Reads the times of files only inside such a
     /// folder, since only those times become facts, and adds them to each.
-    fn visit(&'a self, scope: &rayon::Scope<'a>, dir: PathBuf, mut owners: Vec<Arc<AtomicU64>>) {
+    /// `in_worktree` says whether a folder around `dir` is a worktree.
+    fn visit(
+        &'a self,
+        scope: &rayon::Scope<'a>,
+        dir: PathBuf,
+        mut owners: Vec<Arc<AtomicU64>>,
+        in_worktree: bool,
+    ) {
         let Some(entries) = read_entries(&dir) else {
             return;
         };
+        let in_worktree = in_worktree
+            || (entries
+                .iter()
+                .any(|entry| entry.name == ".git" && entry.kind == EntryKind::File)
+                && worktree::link(&dir).is_some());
         let detections = if dir == self.home {
             Vec::new()
         } else {
@@ -210,7 +244,7 @@ impl<'a> Search<'a> {
                 &DirView {
                     path: &dir,
                     entries: &entries,
-                    in_tool_folder: in_tool_folder(self.home, &dir),
+                    in_tool_folder: !in_worktree && in_tool_folder(self.home, &dir),
                 },
             )
         };
@@ -243,7 +277,7 @@ impl<'a> Search<'a> {
                 newest = newest.max(seconds_since_1970(metadata.modified().ok()));
             } else if metadata.dev() == self.device {
                 let owners = owners.clone();
-                scope.spawn(move |scope| self.visit(scope, path, owners));
+                scope.spawn(move |scope| self.visit(scope, path, owners, in_worktree));
             }
         }
         for owner in &owners {
@@ -258,6 +292,15 @@ impl<'a> Search<'a> {
             });
         }
     }
+}
+
+/// Whether `dir` or a folder around it below `home` is a worktree. Tools such
+/// as T3 Code keep worktrees in their hidden folders, but what a worktree
+/// holds is the user's project all the same.
+fn in_worktree(home: &Path, dir: &Path) -> bool {
+    dir.ancestors()
+        .take_while(|above| *above != home && above.starts_with(home))
+        .any(|above| worktree::link(above).is_some())
 }
 
 /// Whether `path` is inside a hidden folder of `home`, such as `~/.vscode`.
@@ -304,13 +347,14 @@ fn detect(detectors: &[Box<dyn Detector>], dir: &DirView) -> Vec<Detection> {
 /// An item owns the folders below its own: the project kinds found there
 /// become its facts. Project kinds that no item owns make a project item at
 /// the outermost folder that has them. Items found inside a folder, such as
-/// its `node_modules`, take their last change from the nearest owner.
+/// its `node_modules`, take their last change, section and group from the
+/// nearest owner, so a worktree's `node_modules` is listed with it.
 fn resolve(mut found: Vec<Found>) -> Vec<Item> {
     found.sort_by(|a, b| a.path.cmp(&b.path));
     let mut items: Vec<(Item, Vec<String>)> = Vec::new();
     // The folders that own what is found below them, outermost first, each
-    // with the index of its item, if it has one, and its newest change.
-    let mut owners: Vec<(PathBuf, Option<usize>, Option<Timestamp>)> = Vec::new();
+    // with the index of its item and its newest change.
+    let mut owners: Vec<(PathBuf, usize, Option<Timestamp>)> = Vec::new();
     for folder in found {
         while owners
             .last()
@@ -324,33 +368,35 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
             match detection {
                 Detection::Item(mut item) if item.path == folder.path => {
                     item.last_change = folder.newest;
-                    owners.push((folder.path.clone(), Some(items.len()), folder.newest));
+                    owners.push((folder.path.clone(), items.len(), folder.newest));
                     items.push((item, Vec::new()));
                 }
                 Detection::Item(item) => inside.push(item),
-                Detection::LinkedCheckout => {
-                    owners.push((folder.path.clone(), None, folder.newest));
-                }
                 Detection::ProjectKind(kind) => kinds.push(kind),
             }
         }
         if !kinds.is_empty() {
             match owners.last() {
-                Some((_, Some(owner), _)) => items[*owner].1.append(&mut kinds),
-                Some((_, None, _)) => {}
+                Some((_, owner, _)) => items[*owner].1.append(&mut kinds),
                 None => {
                     let mut project = folder_item("project", &folder.path, Vec::new());
                     project.last_change = folder.newest;
-                    owners.push((folder.path.clone(), Some(items.len()), folder.newest));
+                    owners.push((folder.path.clone(), items.len(), folder.newest));
                     items.push((project, kinds));
                 }
             }
         }
-        let newest = owners
-            .last()
-            .map_or(folder.newest, |(_, _, newest)| *newest);
+        let owner = owners.last().map(|(_, owner, newest)| {
+            let owner = &items[*owner].0;
+            (owner.section, owner.group.clone(), *newest)
+        });
         for mut item in inside {
-            item.last_change = newest;
+            item.last_change = folder.newest;
+            if let Some((section, group, newest)) = &owner {
+                item.last_change = *newest;
+                item.section = *section;
+                item.group = group.clone();
+            }
             items.push((item, Vec::new()));
         }
     }
@@ -384,9 +430,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::Section;
     use crate::measure::measure_whole;
-    use crate::platform::fake::FakePlatform;
+    use crate::platform::fake::{FakePlatform, git};
+    use crate::{ItemId, Section};
 
     const CATALOG: &str = r#"
         [[marker]]
@@ -414,6 +460,14 @@ mod tests {
         [skip]
         names = ["node_modules", ".git", ".DS_Store", "*.app"]
         paths.fake = ["~/Library"]
+
+        [[worktrees.creator]]
+        name = "T3 Code"
+        paths = ["~/.t3/worktrees"]
+
+        [[worktrees.creator]]
+        name = "Claude Code"
+        paths = ["*/.claude/worktrees"]
         "#;
 
     fn mkdir(platform: &FakePlatform, path: &str) -> PathBuf {
@@ -629,19 +683,235 @@ mod tests {
         assert_eq!(fact(&items[1], "Project types"), Some("Node"));
     }
 
+    /// A repo at `path` with one commit.
+    fn repo(platform: &FakePlatform, path: &str) -> PathBuf {
+        let repo = mkdir(platform, path);
+        git(&repo, &["init", "--quiet", "--initial-branch=main"]);
+        git(
+            &repo,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
+        repo
+    }
+
+    fn add_worktree(repo: &Path, path: &Path, branch: &str) {
+        let path = path.to_str().unwrap();
+        git(repo, &["worktree", "add", "--quiet", "-b", branch, path]);
+    }
+
     #[test]
-    fn a_linked_checkout_is_not_listed_but_repos_inside_it_are() {
-        let platform = FakePlatform::new();
-        touch(&platform, "worktree/.git");
-        touch(&platform, "worktree/package.json");
-        let nested = mkdir(&platform, "worktree/libs/clone/.git")
-            .parent()
-            .unwrap()
-            .to_owned();
+    fn lists_each_worktree_of_a_repo_wherever_it_is_under_its_repo() {
+        let platform = FakePlatform::with_git();
+        let app = repo(&platform, "code/app");
+        let nested = app.join(".claude/worktrees/agent-1");
+        let t3 = platform.root.join(".t3/worktrees/app/t3-1");
+        let elsewhere = TempDir::new().unwrap();
+        let outside = fs::canonicalize(elsewhere.path()).unwrap().join("review");
+        let vanished = platform.root.join("code/app-vanished");
+        for (path, branch) in [
+            (&nested, "a"),
+            (&t3, "b"),
+            (&outside, "c"),
+            (&vanished, "d"),
+        ] {
+            add_worktree(&app, path, branch);
+        }
+        fs::remove_dir_all(&vanished).unwrap();
+        for worktree in [&nested, &t3] {
+            fs::write(worktree.join("package.json"), "{}").unwrap();
+            fs::create_dir(worktree.join("node_modules")).unwrap();
+        }
 
         let items = discover(&platform, &[]);
 
-        assert_eq!(kinds_and_paths(&items), [("git-repo", nested.as_path())]);
+        let mut worktrees: Vec<(&Path, &str, Option<&str>, Option<&str>)> = items
+            .iter()
+            .filter(|item| item.section == Section::Worktrees)
+            .map(|item| {
+                let group = item.group.as_deref();
+                (
+                    item.path.as_path(),
+                    item.kind.as_str(),
+                    group,
+                    fact(item, "Created by"),
+                )
+            })
+            .collect();
+        worktrees.sort();
+        let group = Some(app.to_str().unwrap());
+        let node_modules = nested.join("node_modules");
+        let t3_node_modules = t3.join("node_modules");
+        let mut expected = [
+            (t3.as_path(), "git-worktree", group, Some("T3 Code")),
+            (t3_node_modules.as_path(), "node-modules", group, None),
+            (nested.as_path(), "git-worktree", group, Some("Claude Code")),
+            (node_modules.as_path(), "node-modules", group, None),
+            (
+                vanished.as_path(),
+                "prunable-worktree",
+                group,
+                Some("By hand"),
+            ),
+            (outside.as_path(), "git-worktree", group, Some("By hand")),
+        ];
+        expected.sort();
+        assert_eq!(worktrees, expected);
+        for worktree in [&nested, &t3] {
+            let item = items.iter().find(|item| item.path == *worktree).unwrap();
+            assert_eq!(fact(item, "Project types"), Some("Node"));
+        }
+        let discovery = Discovery::parse(CATALOG).unwrap();
+        let junk = items
+            .iter()
+            .find(|item| item.path == t3_node_modules)
+            .unwrap();
+        assert!(discovery.confirm(&platform, junk));
+        let nested_item = items.iter().find(|item| item.path == nested).unwrap();
+        assert_eq!(fact(nested_item, "Branch"), Some("a"));
+    }
+
+    #[test]
+    fn a_prunable_worktree_whose_folder_is_still_there_or_on_a_missing_disk_is_high_risk() {
+        let platform = FakePlatform::with_git();
+        let app = repo(&platform, "code/app");
+        let (gone, kept, external) = ["gone", "kept", "external"]
+            .map(|name| platform.root.join("code").join(name))
+            .into();
+        for (path, branch) in [(&gone, "gone"), (&kept, "kept"), (&external, "external")] {
+            add_worktree(&app, path, branch);
+        }
+        fs::remove_dir_all(&gone).unwrap();
+        fs::remove_file(kept.join(".git")).unwrap();
+        fs::remove_dir_all(&external).unwrap();
+        let on_disk = Path::new("/Volumes/reclaim-test-missing-disk/external");
+        fs::write(
+            app.join(".git/worktrees/external/gitdir"),
+            format!("{}\n", on_disk.join(".git").display()),
+        )
+        .unwrap();
+
+        let items = discover(&platform, &[]);
+
+        let prunable = |path: &Path| {
+            let item = items.iter().find(|item| item.path == path).unwrap();
+            assert_eq!(item.kind, "prunable-worktree");
+            (item.risk, fact(item, "Folder").unwrap().to_owned())
+        };
+        assert_eq!(
+            prunable(&gone),
+            (
+                crate::Risk::Low,
+                "Gone, only the repo's record of it is left".to_owned()
+            )
+        );
+        assert_eq!(
+            prunable(&kept),
+            (
+                crate::Risk::High,
+                "Still there, but without the .git file that links it to the repo".to_owned()
+            )
+        );
+        assert_eq!(
+            prunable(on_disk),
+            (
+                crate::Risk::High,
+                "On a disk that is not connected".to_owned()
+            )
+        );
+    }
+
+    #[test]
+    fn lists_a_worktree_moved_by_hand_once_where_it_is_now() {
+        let platform = FakePlatform::with_git();
+        let app = repo(&platform, "code/app");
+        let before = platform.root.join("code/feature");
+        let after = platform.root.join("code/moved");
+        add_worktree(&app, &before, "feature");
+        fs::rename(&before, &after).unwrap();
+        let relative_before = platform.root.join("code/relative");
+        let relative_after = platform.root.join("code/relative-moved");
+        git(
+            &app,
+            &[
+                "-c",
+                "worktree.useRelativePaths=true",
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "relative",
+                relative_before.to_str().unwrap(),
+            ],
+        );
+        fs::rename(&relative_before, &relative_after).unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(
+            kinds_and_paths(&items),
+            [
+                ("git-repo", app.as_path()),
+                ("git-worktree", after.as_path()),
+                ("git-worktree", relative_after.as_path())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_worktree_whose_repo_is_gone_is_an_orphan_and_a_submodule_is_part_of_its_repo() {
+        let platform = FakePlatform::with_git();
+        let gone = repo(&platform, "code/gone");
+        let orphan = platform.root.join("code/orphan");
+        add_worktree(&gone, &orphan, "work");
+        fs::remove_dir_all(&gone).unwrap();
+        let app = mkdir(&platform, "code/app/.git")
+            .parent()
+            .unwrap()
+            .to_owned();
+        mkdir(&platform, "code/app/.git/modules/lib");
+        fs::create_dir(app.join("lib")).unwrap();
+        fs::write(app.join("lib/.git"), "gitdir: ../.git/modules/lib\n").unwrap();
+        fs::write(app.join("lib/package.json"), "{}").unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(
+            kinds_and_paths(&items),
+            [
+                ("git-repo", app.as_path()),
+                ("orphan-worktree", orphan.as_path())
+            ]
+        );
+        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
+        assert_eq!(items[1].risk, crate::Risk::High);
+        assert_eq!(
+            fact(&items[1], "Repo"),
+            Some(format!("{}, which is gone", gone.display()).as_str())
+        );
+    }
+
+    #[test]
+    fn a_folder_whose_git_folder_is_kept_elsewhere_is_a_repo() {
+        let platform = FakePlatform::with_git();
+        let app = mkdir(&platform, "code/app");
+        let git_dir = mkdir(&platform, "modules").join("app.git");
+        git(
+            &app,
+            &[
+                "init",
+                "--quiet",
+                "--initial-branch=main",
+                "--separate-git-dir",
+                git_dir.to_str().unwrap(),
+            ],
+        );
+        fs::write(app.join("package.json"), "{}").unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(kinds_and_paths(&items), [("git-repo", app.as_path())]);
+        assert_eq!(fact(&items[0], "Branch"), Some("main"));
+        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
     }
 
     #[test]
@@ -765,6 +1035,29 @@ mod tests {
         touch(&platform, "package.json");
 
         assert!(discover(&platform, &[]).is_empty());
+    }
+
+    #[test]
+    fn confirms_a_worktree_while_it_stays_one_and_never_one_whose_folder_is_gone() {
+        let platform = FakePlatform::with_git();
+        let discovery = Discovery::parse(CATALOG).unwrap();
+        let app = repo(&platform, "code/app");
+        let worktree = platform.root.join("code/feature");
+        let vanished = platform.root.join("code/vanished");
+        add_worktree(&app, &worktree, "feature");
+        add_worktree(&app, &vanished, "vanished");
+        fs::remove_dir_all(&vanished).unwrap();
+        let items = discovery.discover(&platform, &[]);
+        let find = |kind: &str, path: &Path| {
+            let id = ItemId::new(kind, path);
+            items.iter().find(|item| item.id == id).unwrap()
+        };
+
+        assert!(discovery.confirm(&platform, find("git-worktree", &worktree)));
+        assert!(!discovery.confirm(&platform, find("prunable-worktree", &vanished)));
+
+        fs::remove_dir_all(app.join(".git/worktrees/feature")).unwrap();
+        assert!(!discovery.confirm(&platform, find("git-worktree", &worktree)));
     }
 
     #[test]

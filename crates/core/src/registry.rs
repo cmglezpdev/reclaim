@@ -55,12 +55,12 @@ impl Registry {
         self.platform.as_ref()
     }
 
-    /// Searches the home folder again for repos and projects, and keeps what
-    /// it finds for [`Registry::items`].
+    /// Searches the home folder again for repos, worktrees and projects, and
+    /// keeps what it finds for [`Registry::items`].
     ///
     /// Slow: it reads every folder the search does not skip and asks `git`
-    /// about each repo. When a search is already running, waits for it and
-    /// keeps what it finds instead of starting another.
+    /// about each repo and worktree. When a search is already running, waits
+    /// for it and keeps what it finds instead of starting another.
     pub fn discover(&self) {
         let _searching = match self.searching.try_lock() {
             Ok(guard) => guard,
@@ -276,6 +276,7 @@ mod tests {
                     actions: Vec::new(),
                     parent: None,
                     last_change: None,
+                    group: None,
                 })
                 .collect()
         }

@@ -4,10 +4,12 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::worktree;
 use crate::{ActionKind, Fact, FactValue, Item, ItemId, Risk, Section};
 
 /// Recognizes what a folder is from what it holds, while the search of the
-/// home folder passes through it. It only looks at names, so it is cheap.
+/// home folder passes through it. It looks at names and reads at most a
+/// `.git` file, so it is cheap.
 pub trait Detector: Send + Sync {
     /// Short name of the detector, such as `git-repos`.
     fn id(&self) -> &'static str;
@@ -21,7 +23,8 @@ pub struct DirView<'a> {
     pub path: &'a Path,
     pub entries: &'a [Entry],
     /// Whether the folder is inside a hidden folder of the home folder, such
-    /// as `~/.vscode`, where tools keep their own files and clones.
+    /// as `~/.vscode`, where tools keep their own files and clones, and not
+    /// inside a worktree a tool keeps there.
     pub in_tool_folder: bool,
 }
 
@@ -62,14 +65,13 @@ pub enum Detection {
     /// becomes a fact of the item the folder belongs to. A folder that
     /// belongs to no item becomes a project item of its own.
     ProjectKind(String),
-    /// The folder is a git checkout whose history lives in another repo, such
-    /// as a worktree or a submodule. Reclaim does not list it yet, and the
-    /// project kinds inside it belong to it.
-    LinkedCheckout,
 }
 
 /// A folder with a `.git` folder is a repo, unless a tool keeps it in its
-/// own folder. One with a `.git` file is a checkout of another repo.
+/// own folder, and so is one whose `.git` file points to its git folder kept
+/// elsewhere. One with a `.git` file that points into a repo's
+/// `.git/worktrees` is a worktree, wherever it is. Any other `.git` file,
+/// such as a submodule's, makes the folder part of the repo around it.
 pub struct GitRepos;
 
 impl Detector for GitRepos {
@@ -85,7 +87,17 @@ impl Detector for GitRepos {
                 dir.path,
                 Vec::new(),
             ))],
-            Some(EntryKind::File) => vec![Detection::LinkedCheckout],
+            Some(EntryKind::File) => match worktree::detect(dir.path) {
+                Some(worktree) => vec![Detection::Item(worktree)],
+                None if !dir.in_tool_folder && worktree::has_separate_git_dir(dir.path) => {
+                    vec![Detection::Item(folder_item(
+                        "git-repo",
+                        dir.path,
+                        Vec::new(),
+                    ))]
+                }
+                None => Vec::new(),
+            },
             Some(EntryKind::Link) | None => Vec::new(),
         }
     }
@@ -212,6 +224,7 @@ impl JunkEntry {
             actions: vec![ActionKind::Reveal, ActionKind::Delete],
             parent: None,
             last_change: None,
+            group: None,
         }
     }
 }
@@ -228,16 +241,20 @@ fn matching<'a>(
 }
 
 /// A folder or file name from the catalog. A leading `*` matches any start,
-/// so `*.csproj` matches `App.csproj`.
+/// so `*.csproj` matches `App.csproj`, and a trailing `*` any end.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct NamePattern(String);
 
 impl NamePattern {
     pub(crate) fn matches(&self, name: &OsStr) -> bool {
-        match self.0.strip_prefix('*') {
-            Some(end) => name.as_bytes().ends_with(end.as_bytes()),
-            None => name == self.0.as_str(),
+        let name = name.as_bytes();
+        if let Some(end) = self.0.strip_prefix('*') {
+            name.ends_with(end.as_bytes())
+        } else if let Some(start) = self.0.strip_suffix('*') {
+            name.starts_with(start.as_bytes())
+        } else {
+            name == self.0.as_bytes()
         }
     }
 }
@@ -258,6 +275,7 @@ pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
         actions: vec![ActionKind::Reveal],
         parent: None,
         last_change: None,
+        group: None,
     }
 }
 
@@ -431,13 +449,18 @@ mod tests {
     }
 
     #[test]
-    fn a_git_file_is_a_linked_checkout_and_a_git_link_is_nothing() {
-        assert_eq!(
-            detect(&GitRepos, &[(".git", EntryKind::File)]),
-            [Detection::LinkedCheckout]
-        );
+    fn a_git_link_or_a_git_file_that_cannot_be_read_is_nothing() {
         assert!(detect(&GitRepos, &[(".git", EntryKind::Link)]).is_empty());
+        assert!(detect(&GitRepos, &[(".git", EntryKind::File)]).is_empty());
         assert!(detect(&GitRepos, &[("git", EntryKind::Folder)]).is_empty());
+    }
+
+    #[test]
+    fn a_pattern_with_a_trailing_star_matches_any_end() {
+        let pattern = NamePattern(".watchman-cookie-*".to_owned());
+
+        assert!(pattern.matches(OsStr::new(".watchman-cookie-mac-123")));
+        assert!(!pattern.matches(OsStr::new("watchman-cookie-mac")));
     }
 
     #[test]
@@ -483,9 +506,5 @@ mod tests {
 
         assert!(detect_in_tool_folder(&GitRepos, &names).is_empty());
         assert!(detect_in_tool_folder(&markers(), &names).is_empty());
-        assert_eq!(
-            detect_in_tool_folder(&GitRepos, &[(".git", EntryKind::File)]),
-            [Detection::LinkedCheckout]
-        );
     }
 }

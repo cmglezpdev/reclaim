@@ -27,6 +27,8 @@ pub trait Platform: Send + Sync {
     /// Every file and folder the user's processes have open right now,
     /// including each process's working folder.
     fn open_files(&self) -> io::Result<Vec<OpenFile>>;
+    /// The working folder of each of the user's processes right now.
+    fn working_folders(&self) -> io::Result<Vec<OpenFile>>;
     /// The environment the user's tools run with, `PATH` included, as a
     /// terminal would have it, even when the app was opened from the Finder.
     fn user_env(&self) -> &HashMap<OsString, OsString>;
