@@ -86,11 +86,11 @@ impl ToolCommand {
             return Ok(finished.stdout);
         }
         let stderr = String::from_utf8_lossy(&finished.stderr);
-        Err(format!(
-            "{self} failed with {}. {}",
-            finished.status,
-            tail(stderr.trim(), 500)
-        ))
+        let failed = format!("{self} failed with {}.", finished.status);
+        Err(match stderr.trim() {
+            "" => failed,
+            stderr => format!("{failed} {}", tail(stderr, 500)),
+        })
     }
 }
 
@@ -152,6 +152,29 @@ mod tests {
         platform.env.insert("PATH".into(), from_here.into());
 
         assert_eq!(tool.find(&platform), None);
+    }
+
+    #[test]
+    fn reports_a_failed_run_with_what_it_printed_to_stderr() {
+        let platform = FakePlatform::new();
+        platform.install_tool("quiet", "exit 1");
+        platform.install_tool("loud", "echo 'out of disk' >&2; exit 1");
+        let error = |program: &str| {
+            command(&[program, "now"])
+                .unwrap()
+                .run(
+                    &platform.bin.join(program),
+                    &platform,
+                    Duration::from_secs(10),
+                )
+                .unwrap_err()
+        };
+
+        assert_eq!(error("quiet"), "quiet now failed with exit status: 1.");
+        assert_eq!(
+            error("loud"),
+            "loud now failed with exit status: 1. out of disk"
+        );
     }
 
     #[test]
