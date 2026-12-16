@@ -99,12 +99,15 @@ export function ItemDetails({
                 <RiskBadge risk={item.risk} />
               </Row>
               {item.verdict && (
-                <>
-                  <Row label="Verdict">
+                <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-2">
+                  <dt className="text-muted-foreground">Verdict</dt>
+                  <dd className="text-right">
                     <VerdictBadge verdict={item.verdict} />
-                  </Row>
-                  <VerdictChecks verdict={item.verdict} />
-                </>
+                  </dd>
+                  <dd className="col-span-2">
+                    <VerdictChecks verdict={item.verdict} />
+                  </dd>
+                </div>
               )}
               <Row label="Kind">{item.kind}</Row>
               {item.lastChange != null && (
