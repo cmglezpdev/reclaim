@@ -335,16 +335,23 @@ mod tests {
         let root = TempDir::new().unwrap();
         write_bytes(&root.path().join("a/file"), 10);
         write_bytes(&root.path().join("b/file"), 20);
-        let reports = RefCell::new(0);
+        let reports = RefCell::new(Vec::new());
 
-        // With no interval, the first check comes before the first entry.
-        let flow = measure_every(root.path(), Duration::ZERO, |_, _| {
-            *reports.borrow_mut() += 1;
-            ControlFlow::Break(())
+        // With no interval, every entry reports. Stop once one file is counted.
+        let flow = measure_every(root.path(), Duration::ZERO, |_, files| {
+            reports.borrow_mut().push(files);
+            if files > 0 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
         });
 
         assert_eq!(flow, ControlFlow::Break(()));
-        assert_eq!(reports.into_inner(), 1);
+        let reports = reports.into_inner();
+        // Some entries were walked first, and nothing came after the stop.
+        assert!(reports.len() > 1);
+        assert_eq!(reports.last(), Some(&1));
     }
 
     #[test]

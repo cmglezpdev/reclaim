@@ -25,8 +25,8 @@ struct LatestScan(AtomicU64);
 /// Measures every item on a background thread and streams what it finds.
 ///
 /// Returns at once; the last event on `on_event` is `finished`. The scan stops
-/// early, without `finished`, when a newer scan starts or the window closes.
-/// The page starts a scan each time it loads, so a reload stops the old one.
+/// early, without `finished`, when a newer scan starts. The page starts a scan
+/// each time it loads, so a reload stops the old one.
 #[tauri::command]
 fn measure_items(app: AppHandle, latest: State<'_, LatestScan>, on_event: Channel<ScanEvent>) {
     // `fetch_add` returns the old value, so this scan's number is one more.
@@ -38,7 +38,7 @@ fn measure_items(app: AppHandle, latest: State<'_, LatestScan>, on_event: Channe
             if latest.0.load(Ordering::SeqCst) != this_scan {
                 return ControlFlow::Break(());
             }
-            // Sending fails only when the page that asked has gone away.
+            // Sending fails only once the app is shutting down.
             match on_event.send(event) {
                 Ok(()) => ControlFlow::Continue(()),
                 Err(_) => ControlFlow::Break(()),
