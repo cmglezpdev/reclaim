@@ -1,8 +1,9 @@
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::ops::ControlFlow;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use jwalk::WalkDirGeneric;
@@ -50,24 +51,40 @@ pub enum ScanEvent {
 /// Measures each item in turn and ends with [`ScanEvent::Finished`].
 ///
 /// Items run one at a time because [`measure`] already reads folders in parallel.
+/// Items inside another run first, and the outer one adds their sizes instead
+/// of reading them again.
 /// When `on_event` returns [`ControlFlow::Break`], the scan stops at once and
 /// sends nothing more, not even `Finished`.
 pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
-    for item in items {
+    let mut order: Vec<&Item> = items.iter().collect();
+    order.sort_by_key(|item| Reverse(item.path.components().count()));
+    // The measured folders that no other measured folder holds.
+    let mut outermost: Vec<(PathBuf, Measurement)> = Vec::new();
+    for item in order {
+        let (inner, rest) = outermost
+            .drain(..)
+            .partition(|(path, _)| *path != item.path && path.starts_with(&item.path));
+        outermost = rest;
         // `?` on a `ControlFlow` returns the `Break` at once and unwraps a `Continue`.
-        let measurement = measure(&item.path, |size, files| {
-            on_event(ScanEvent::Progress {
-                id: item.id.clone(),
-                size,
-                files,
-            })
-        })?;
+        let (measurement, hard_links) =
+            measure_every(&item.path, &inner, PROGRESS_INTERVAL, |size, files| {
+                on_event(ScanEvent::Progress {
+                    id: item.id.clone(),
+                    size,
+                    files,
+                })
+            })?;
         on_event(ScanEvent::Measured {
             id: item.id.clone(),
             size: measurement.size,
             files: measurement.files,
             unreadable: measurement.unreadable,
         })?;
+        // A file with several links counts once in an outer walk, which
+        // needs to see this folder's links again.
+        if !hard_links {
+            outermost.push((item.path.clone(), measurement));
+        }
     }
     on_event(ScanEvent::Finished)
 }
@@ -84,7 +101,8 @@ pub fn measure(
     root: &Path,
     on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
 ) -> ControlFlow<(), Measurement> {
-    measure_every(root, PROGRESS_INTERVAL, on_progress)
+    let (measurement, _) = measure_every(root, &[], PROGRESS_INTERVAL, on_progress)?;
+    ControlFlow::Continue(measurement)
 }
 
 /// [`measure`] to the end, with no progress reports.
@@ -95,16 +113,26 @@ pub(crate) fn measure_whole(root: &Path) -> Measurement {
     }
 }
 
-/// [`measure`] with its own interval, so tests can report on every entry.
+/// [`measure`] with its own interval, so tests can report on every entry,
+/// adding the folders in `inner`, measured already, instead of reading them.
+/// Also says whether it read a file with more than one link.
 fn measure_every(
     root: &Path,
+    inner: &[(PathBuf, Measurement)],
     interval: Duration,
     on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
-) -> ControlFlow<(), Measurement> {
+) -> ControlFlow<(), (Measurement, bool)> {
     let mut total = Measurement::default();
+    for (_, measurement) in inner {
+        total.size.0 += measurement.size.0;
+        total.files += measurement.files;
+        total.unreadable += measurement.unreadable;
+        total.other_volumes += measurement.other_volumes;
+    }
+    let skip: HashSet<PathBuf> = inner.iter().map(|(path, _)| path.clone()).collect();
     let Ok(root_metadata) = fs::metadata(root) else {
-        total.unreadable = 1;
-        return ControlFlow::Continue(total);
+        total.unreadable += 1;
+        return ControlFlow::Continue((total, false));
     };
     let root_device = root_metadata.dev();
 
@@ -113,6 +141,13 @@ fn measure_every(
         .skip_hidden(false)
         .follow_links(false)
         .process_read_dir(move |_, _, _, children| {
+            if !skip.is_empty() {
+                children.retain(|entry| {
+                    entry
+                        .as_ref()
+                        .map_or(true, |entry| !skip.contains(&entry.path()))
+                });
+            }
             for entry in children.iter_mut().flatten() {
                 let Ok(metadata) = entry.metadata() else {
                     continue;
@@ -162,7 +197,7 @@ fn measure_every(
         total.size.0 += metadata.len();
         total.files += 1;
     }
-    ControlFlow::Continue(total)
+    ControlFlow::Continue((total, !seen_links.is_empty()))
 }
 
 #[cfg(test)]
@@ -312,6 +347,73 @@ mod tests {
     }
 
     #[test]
+    fn scan_measures_items_inside_another_first_and_adds_them_to_it() {
+        let root = TempDir::new().unwrap();
+        write_bytes(&root.path().join("app/package.json"), 50);
+        write_bytes(&root.path().join("app/node_modules/dep/index.js"), 700);
+        write_bytes(&root.path().join("app/lib/inner/main.rs"), 30);
+        write_bytes(&root.path().join("app/lib/inner/target/out"), 200);
+        write_bytes(&root.path().join("app-other/file"), 5);
+        let items = [
+            folder_item(&root.path().join("app")),
+            folder_item(&root.path().join("app-other")),
+            folder_item(&root.path().join("app/lib/inner")),
+            folder_item(&root.path().join("app/node_modules")),
+            folder_item(&root.path().join("app/lib/inner/target")),
+        ];
+        let measured = RefCell::new(Vec::new());
+
+        let _ = scan(&items, |event| {
+            if let ScanEvent::Measured {
+                id, size, files, ..
+            } = event
+            {
+                measured.borrow_mut().push((id, size.0, files));
+            }
+            ControlFlow::Continue(())
+        });
+
+        assert_eq!(
+            measured.into_inner(),
+            [
+                (items[4].id.clone(), 200, 1),
+                (items[2].id.clone(), 230, 2),
+                (items[3].id.clone(), 700, 1),
+                (items[0].id.clone(), 980, 4),
+                (items[1].id.clone(), 5, 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn scan_counts_a_file_linked_from_two_items_once_in_the_item_around_them() {
+        let root = TempDir::new().unwrap();
+        let app = root.path().join("app");
+        write_bytes(&app.join("a/node_modules/dep.js"), 300);
+        fs::create_dir_all(app.join("b/node_modules")).unwrap();
+        fs::hard_link(
+            app.join("a/node_modules/dep.js"),
+            app.join("b/node_modules/dep.js"),
+        )
+        .unwrap();
+        let items = [
+            folder_item(&app),
+            folder_item(&app.join("a/node_modules")),
+            folder_item(&app.join("b/node_modules")),
+        ];
+        let sizes = RefCell::new(Vec::new());
+
+        let _ = scan(&items, |event| {
+            if let ScanEvent::Measured { size, .. } = event {
+                sizes.borrow_mut().push(size.0);
+            }
+            ControlFlow::Continue(())
+        });
+
+        assert_eq!(sizes.into_inner(), [300, 300, 300]);
+    }
+
+    #[test]
     fn scan_stops_when_told_to() {
         let root = TempDir::new().unwrap();
         write_bytes(&root.path().join("a/file"), 10);
@@ -350,7 +452,7 @@ mod tests {
         let reports = RefCell::new(Vec::new());
 
         // With no interval, every entry reports. Stop once one file is counted.
-        let flow = measure_every(root.path(), Duration::ZERO, |_, files| {
+        let flow = measure_every(root.path(), &[], Duration::ZERO, |_, files| {
             reports.borrow_mut().push(files);
             if files > 0 {
                 ControlFlow::Break(())
