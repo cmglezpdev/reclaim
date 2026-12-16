@@ -111,9 +111,13 @@ export function useScan() {
       const items = await commands.listItems();
       if (!isLatest()) return;
       dispatch({ type: "listed", items });
-      void commands.inspectItems().then((inspected) => {
-        if (isLatest()) dispatch({ type: "inspected", items: inspected });
-      });
+      // A failed check leaves the items without verdicts.
+      commands
+        .inspectItems()
+        .then((inspected) => {
+          if (isLatest()) dispatch({ type: "inspected", items: inspected });
+        })
+        .catch(() => {});
       const channel = new Channel<ScanEvent>();
       channel.onmessage = (event) => {
         if (isLatest()) dispatch(event);
