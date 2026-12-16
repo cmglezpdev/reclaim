@@ -54,12 +54,18 @@ pub(crate) struct Link {
 /// The link in the `.git` file of `dir`, or `None` if `dir` is not a linked
 /// worktree, such as a submodule, whose `.git` file points into
 /// `.git/modules`, or a file that cannot be read.
+///
+/// A worktree's record sits in a `worktrees` folder and names the repo's
+/// `.git` in its `commondir` file. A record that is gone counts too, since
+/// that is how an orphan worktree looks.
 pub(crate) fn link(dir: &Path) -> Option<Link> {
     let text = fs::read_to_string(dir.join(".git")).ok()?;
     let target = text.lines().next()?.strip_prefix("gitdir: ")?;
     let record = normalize(&dir.join(target.trim_end()));
     let records = record.parent()?;
-    if records.file_name()? != "worktrees" {
+    if records.file_name()? != "worktrees"
+        || (record.is_dir() && !record.join("commondir").is_file())
+    {
         return None;
     }
     let common = records.parent()?;
@@ -558,6 +564,13 @@ mod tests {
 
         write_git_file(&dir, "gitdir: ../.git/modules/lib\n");
         assert_eq!(link(&dir), None);
+        let nested = home.path().join("tools/worktrees/lib");
+        fs::create_dir_all(home.path().join(".git/modules/tools/worktrees/lib")).unwrap();
+        write_git_file(
+            &nested,
+            "gitdir: ../../../.git/modules/tools/worktrees/lib\n",
+        );
+        assert_eq!(link(&nested), None);
         write_git_file(&dir, "");
         assert_eq!(link(&dir), None);
         assert_eq!(link(home.path()), None);
