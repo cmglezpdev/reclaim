@@ -4,11 +4,13 @@
 //! The UI only shows and asks; every decision and every deletion happens here.
 
 mod item;
+mod measure;
 mod platform;
 mod provider;
 mod registry;
 
 pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
+pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};
 pub use registry::Registry;

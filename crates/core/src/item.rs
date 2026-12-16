@@ -33,7 +33,7 @@ impl ItemId {
 }
 
 /// A size on disk, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
 pub struct Bytes(pub u64);
 
 /// Where the UI lists an item. A section is a filter over items, not a screen.
