@@ -92,7 +92,8 @@ impl Forge for AzureDevOps {
 struct Listed {
     pull_request_id: u64,
     status: Status,
-    last_merge_source_commit: Commit,
+    /// Missing on some pull requests, such as very old ones.
+    last_merge_source_commit: Option<Commit>,
     /// Set when the branch is in a fork.
     fork_source: Option<serde_json::Value>,
 }
@@ -103,6 +104,9 @@ enum Status {
     Active,
     Completed,
     Abandoned,
+    /// Such as `notSet`, which says nothing about the pull request.
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize)]
@@ -112,7 +116,7 @@ struct Commit {
 }
 
 /// The pull request that decides the branch among those `az` listed,
-/// leaving out those from forks.
+/// leaving out those from forks and those `az` says too little about.
 fn parse(json: &[u8]) -> Result<Option<PullRequest>, String> {
     let listed: Vec<Listed> = serde_json::from_slice(json)
         .map_err(|error| format!("Reclaim cannot read what it printed: {error}"))?;
@@ -120,14 +124,17 @@ fn parse(json: &[u8]) -> Result<Option<PullRequest>, String> {
         listed
             .into_iter()
             .filter(|pr| pr.fork_source.is_none())
-            .map(|pr| PullRequest {
-                number: pr.pull_request_id,
-                state: match pr.status {
-                    Status::Active => PrState::Open,
-                    Status::Completed => PrState::Merged,
-                    Status::Abandoned => PrState::Closed,
-                },
-                head: pr.last_merge_source_commit.commit_id,
+            .filter_map(|pr| {
+                Some(PullRequest {
+                    number: pr.pull_request_id,
+                    state: match pr.status {
+                        Status::Active => PrState::Open,
+                        Status::Completed => PrState::Merged,
+                        Status::Abandoned => PrState::Closed,
+                        Status::Other => return None,
+                    },
+                    head: pr.last_merge_source_commit?.commit_id,
+                })
             }),
     ))
 }
@@ -188,7 +195,9 @@ mod tests {
         let json = br#"[
             {"pullRequestId": 41, "status": "abandoned", "lastMergeSourceCommit": {"commitId": "aaa"}, "forkSource": null},
             {"pullRequestId": 57, "status": "completed", "lastMergeSourceCommit": {"commitId": "bbb"}},
-            {"pullRequestId": 60, "status": "active", "lastMergeSourceCommit": {"commitId": "ccc"}, "forkSource": {"name": "refs/heads/x"}}
+            {"pullRequestId": 60, "status": "active", "lastMergeSourceCommit": {"commitId": "ccc"}, "forkSource": {"name": "refs/heads/x"}},
+            {"pullRequestId": 61, "status": "active", "lastMergeSourceCommit": null},
+            {"pullRequestId": 62, "status": "notSet", "lastMergeSourceCommit": {"commitId": "ddd"}}
         ]"#;
 
         assert_eq!(
