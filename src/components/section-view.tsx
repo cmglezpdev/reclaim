@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Item, ItemId } from "@/bindings";
 import { ItemsTable, SelectBox } from "@/components/items-table";
 import {
@@ -47,13 +47,16 @@ export function SectionView({
   onOpen: (id: ItemId) => void;
 }) {
   const [unchanged, setUnchanged] = useState({ days: 0, before: 0 });
-  const shown =
-    unchanged.days === 0
-      ? items
-      : items.filter(
-          (item) =>
-            item.lastChange != null && item.lastChange < unchanged.before,
-        );
+  const isShown = (item: Item) =>
+    unchanged.days === 0 ||
+    (item.lastChange != null && item.lastChange < unchanged.before);
+  const shown = items.filter(isShown);
+  const hiddenSelected = items
+    .filter((item) => selected.has(item.id) && !isShown(item))
+    .map((item) => item.id);
+  useEffect(() => {
+    if (hiddenSelected.length > 0) onSelect(hiddenSelected, false);
+  });
   const parents = parentsOf(all);
   const kinds = new Map<string, Item[]>();
   for (const item of shown.filter(cleanable)) {
