@@ -96,8 +96,9 @@ pub fn run() {
         });
     }
 
-    app.plugin(tauri_plugin_opener::init())
-        .manage(registry)
+    // `reveal_item` calls the opener crate directly, so its plugin is not
+    // registered: the plugin would add a link handler the webview may not use.
+    app.manage(registry)
         .manage(LatestScan::default())
         .invoke_handler(builder.invoke_handler())
         .run(context)

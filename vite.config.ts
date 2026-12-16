@@ -14,6 +14,11 @@ export default defineConfig(() => ({
     },
   },
 
+  build: {
+    // Keep every asset a file: the release CSP allows no `data:` images.
+    assetsInlineLimit: 0,
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors
