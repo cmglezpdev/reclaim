@@ -70,6 +70,7 @@ names = ["node_modules"]
 next_to = ["package.json"]
 regenerates = "Yes, your package manager's install brings it back"
 risk = "low"
+note = "With pnpm its files are hard links to pnpm's store, so deleting it can free far less than its size"
 
 [[junk]]
 kind = "pnpm-store-in-project"
