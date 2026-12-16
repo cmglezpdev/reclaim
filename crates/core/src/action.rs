@@ -11,7 +11,8 @@ use specta::Type;
 use crate::history::History;
 use crate::measure::measure_whole;
 use crate::{
-    ActionKind, Bytes, Item, ItemId, Measurement, OpenFile, Platform, Registry, Risk, ToolCommand,
+    ActionKind, Bytes, Item, ItemId, Locate, Measurement, OpenFile, Platform, Registry, Risk,
+    ToolCommand,
 };
 
 /// The longest a tool's clean command may run before Reclaim stops it.
@@ -56,6 +57,9 @@ pub enum StepAction {
         command: ToolCommand,
         /// Where the plan found the program.
         executable: PathBuf,
+        /// How to ask the tool, right before the command runs, whether the
+        /// folder is still its cache.
+        locate: Locate,
     },
 }
 
@@ -188,10 +192,11 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> 
         .find_map(|action| match action {
             ActionKind::Reveal => None,
             ActionKind::Delete => Some(Ok(StepAction::Delete)),
-            ActionKind::RunTool { command } => Some(match command.find(platform) {
+            ActionKind::RunTool { command, locate } => Some(match command.find(platform) {
                 Some(executable) => Ok(StepAction::RunTool {
                     command: command.clone(),
                     executable,
+                    locate: locate.clone(),
                 }),
                 None => Err(format!(
                     "Reclaim did not find {} in your PATH, so it cannot run {command}.",
@@ -225,7 +230,9 @@ fn step(item: Item, action: StepAction, size: Bytes) -> PlanStep {
 /// gets as far as these checks is recorded in the history.
 ///
 /// A step that runs a tool's clean command gets the same checks, since the
-/// command removes files inside that same folder.
+/// command removes files inside that same folder. Then the tool is asked
+/// again where its cache is, and the step is skipped unless it names that
+/// folder, since the user may have moved the cache after Reclaim listed it.
 pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
     let (items, left_out) = select(registry, ids)?;
     let platform = registry.platform();
@@ -326,12 +333,23 @@ fn run(
     if let Some(reason) = off_limits(&step.path, platform) {
         return skipped(reason);
     }
+    if let StepAction::RunTool {
+        command, locate, ..
+    } = &step.action
+        && !locate.still_reports(&step.path, platform)
+    {
+        return skipped(&format!(
+            "{} no longer says its cache is this folder, so Reclaim did not run {command}.",
+            command.program()
+        ));
+    }
 
     let cleaned = match &step.action {
         StepAction::Delete => fs::remove_dir_all(&step.path).map_err(|error| error.to_string()),
         StepAction::RunTool {
             command,
             executable,
+            ..
         } => command
             .run(executable, platform, CLEAN_TIME_LIMIT)
             .map(|_| ()),
@@ -817,6 +835,10 @@ mod tests {
             write_bytes(&folder.join("blob"), 10);
             platform.install_tool("cleaner", &format!("/bin/rm {}/blob", folder.display()));
             let command = ToolCommand::try_from(vec!["cleaner".to_owned()]).unwrap();
+            let locate = Locate {
+                command: command.clone(),
+                subfolder: None,
+            };
             let item = Item {
                 id: ItemId::new("fixed", &folder),
                 kind: "fixed".to_owned(),
@@ -826,7 +848,7 @@ mod tests {
                 risk: Risk::Low,
                 facts: Vec::new(),
                 actions: vec![if runs_tool {
-                    ActionKind::RunTool { command }
+                    ActionKind::RunTool { command, locate }
                 } else {
                     ActionKind::Delete
                 }],
@@ -965,6 +987,34 @@ mod tests {
         assert!(plan.steps.is_empty());
         assert_eq!(plan.left_out[0].reason, reason);
         assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    fn never_runs_a_clean_command_once_its_tool_names_another_folder() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        let home = platform.root.clone();
+        let moved = home.join("moved-cache");
+        fs::create_dir(&moved).unwrap();
+        fs::write(home.join("answer"), folder.to_str().unwrap()).unwrap();
+        platform.install_tool(
+            "cleaner",
+            "if [ \"$1\" = where ]; then /bin/cat \"$HOME/answer\"; exit; fi\n/usr/bin/touch \"$HOME/cleaned\"",
+        );
+        let registry = tool_registry(platform);
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        assert!(matches!(plan.steps[0].action, StepAction::RunTool { .. }));
+
+        for answer in [moved.to_str().unwrap(), "off"] {
+            fs::write(home.join("answer"), answer).unwrap();
+            let outcome = execute(&registry, std::slice::from_ref(&id)).unwrap();
+
+            let reason = "cleaner no longer says its cache is this folder, so Reclaim did \
+                          not run cleaner --all."
+                .to_owned();
+            assert_eq!(results(&outcome), [&StepResult::Skipped { reason }]);
+        }
+        assert!(!home.join("cleaned").exists());
         assert!(folder.join("blob").exists());
     }
 

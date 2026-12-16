@@ -22,6 +22,7 @@ fn main() {
                 StepAction::RunTool {
                     command,
                     executable,
+                    ..
                 } => format!(
                     "run {} ({}) up to {} B",
                     command,

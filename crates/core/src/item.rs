@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::ToolCommand;
+use crate::{Locate, ToolCommand};
 
 /// Something the app shows: a folder, a cache, a repo, an app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -86,6 +86,8 @@ pub enum ActionKind {
     /// Run the tool's own clean command, which may clean only part of the folder.
     RunTool {
         command: ToolCommand,
+        /// How to ask the tool which folder the command cleans.
+        locate: Locate,
     },
     /// It cannot be cleaned now, for this reason. A plan leaves it out with it.
     Unavailable {

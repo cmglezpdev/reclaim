@@ -17,7 +17,7 @@ mod tool;
 pub use action::{
     LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult, execute, plan,
 };
-pub use catalog::CatalogCaches;
+pub use catalog::{CatalogCaches, Locate};
 pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
 pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{OpenFile, Platform, PlatformError};

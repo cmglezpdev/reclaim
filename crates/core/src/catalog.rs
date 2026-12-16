@@ -7,7 +7,8 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use specta::Type;
 
 use crate::action::holds_shared_folder;
 use crate::{
@@ -42,11 +43,13 @@ struct CacheEntry {
     clean: Option<ToolCommand>,
 }
 
-#[derive(Debug, Deserialize)]
+/// How to ask a tool where its cache is: run `command` and take the folder
+/// it prints, or `subfolder` inside it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
 #[serde(deny_unknown_fields)]
-struct Locate {
-    command: ToolCommand,
-    subfolder: Option<String>,
+pub struct Locate {
+    pub(crate) command: ToolCommand,
+    pub(crate) subfolder: Option<String>,
 }
 
 /// What asking an entry's tool where its cache is found out.
@@ -102,7 +105,12 @@ impl CatalogCaches {
                 let asking: Vec<_> = self
                     .entries
                     .iter()
-                    .map(|entry| scope.spawn(move || entry.locate(platform)))
+                    .map(|entry| {
+                        scope.spawn(move || match &entry.locate {
+                            Some(locate) => locate.ask(platform),
+                            None => Located::NotAsked,
+                        })
+                    })
                     .collect();
                 asking
                     .into_iter()
@@ -140,17 +148,14 @@ impl Provider for CatalogCaches {
     }
 }
 
-impl CacheEntry {
+impl Locate {
     /// Asks the tool where the cache is. The last line it prints that is an
     /// absolute path is the answer, since a notice may follow it.
-    fn locate(&self, platform: &dyn Platform) -> Located {
-        let Some(locate) = &self.locate else {
-            return Located::NotAsked;
-        };
-        let Some(executable) = locate.command.find(platform) else {
+    fn ask(&self, platform: &dyn Platform) -> Located {
+        let Some(executable) = self.command.find(platform) else {
             return Located::Missing;
         };
-        let Ok(printed) = locate.command.run(&executable, platform, LOCATE_TIME_LIMIT) else {
+        let Ok(printed) = self.command.run(&executable, platform, LOCATE_TIME_LIMIT) else {
             return Located::Failed;
         };
         let Some(path) = printed
@@ -160,27 +165,39 @@ impl CacheEntry {
         else {
             return Located::Nowhere;
         };
-        Located::At(match &locate.subfolder {
+        Located::At(match &self.subfolder {
             Some(subfolder) => path.join(subfolder),
             None => path.to_owned(),
         })
     }
 
+    /// Whether the tool, asked again now, still says its cache is the folder
+    /// at `path`, which is a real location.
+    pub(crate) fn still_reports(&self, path: &Path, platform: &dyn Platform) -> bool {
+        match self.ask(platform) {
+            Located::At(found) => real_folder(found).as_deref() == Some(path),
+            Located::NotAsked | Located::Nowhere | Located::Missing | Located::Failed => false,
+        }
+    }
+}
+
+impl CacheEntry {
     /// The item for the cache at `path`. Its clean command may run only on
     /// the folder its tool reported. When the tool is not installed, what it
     /// left behind is deleted like a folder with no clean command.
     fn item(&self, path: PathBuf, located: &Located) -> Item {
-        let (cleaning, action) = match (&self.clean, located) {
-            (None, _) | (Some(_), Located::Missing) => {
+        let (cleaning, action) = match (&self.clean, &self.locate, located) {
+            (None, _, _) | (Some(_), _, Located::Missing) => {
                 ("Deletes the folder".to_owned(), ActionKind::Delete)
             }
-            (Some(command), Located::At(_)) => (
+            (Some(command), Some(locate), Located::At(_)) => (
                 format!("Runs {command}"),
                 ActionKind::RunTool {
                     command: command.clone(),
+                    locate: locate.clone(),
                 },
             ),
-            (Some(command), Located::NotAsked | Located::Nowhere | Located::Failed) => (
+            (Some(command), _, _) => (
                 "Cannot be cleaned now".to_owned(),
                 ActionKind::Unavailable {
                     reason: format!(

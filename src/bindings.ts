@@ -79,7 +79,9 @@ export type ActionKind =
 /**  Show the item in Finder. */
 { type: "reveal" } | { type: "delete" } | 
 /**  Run the tool's own clean command, which may clean only part of the folder. */
-{ type: "runTool"; command: ToolCommand } | 
+{ type: "runTool"; command: ToolCommand; 
+/**  How to ask the tool which folder the command cleans. */
+locate: Locate } | 
 /**  It cannot be cleaned now, for this reason. A plan leaves it out with it. */
 { type: "unavailable"; reason: string };
 
@@ -119,6 +121,15 @@ export type ItemId = string;
 export type LeftOut = {
 	id: ItemId,
 	reason: string,
+};
+
+/**
+ *  How to ask a tool where its cache is: run `command` and take the folder
+ *  it prints, or `subfolder` inside it.
+ */
+export type Locate = {
+	command: ToolCommand,
+	subfolder?: string | null,
 };
 
 /**  What running a plan did. */
@@ -175,7 +186,12 @@ export type StepAction =
 /**  Run the tool's clean command. It may leave part of the folder. */
 { type: "runTool"; command: ToolCommand; 
 /**  Where the plan found the program. */
-executable: string };
+executable: string; 
+/**
+ *  How to ask the tool, right before the command runs, whether the
+ *  folder is still its cache.
+ */
+locate: Locate };
 
 export type StepOutcome = {
 	id: ItemId,
