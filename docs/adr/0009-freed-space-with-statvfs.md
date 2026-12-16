@@ -1,4 +1,4 @@
-# 0009. Report freed space from the disk's free space, read with `statvfs`
+# 0009. Report freed space from the disk's free space, read with `statfs`
 
 ## Status
 
@@ -16,7 +16,7 @@ The freed space of a step is the growth in the volume's free space around that s
 
 ## How it works
 
-- `MacOs::free_space` in `crates/core/src/platform/macos.rs` calls `rustix::fs::statvfs(path)` and returns `f_bavail * f_frsize`, the bytes an unprivileged user can still write.
+- `MacOs::free_space` in `crates/core/src/platform/macos.rs` calls `rustix::fs::statfs(path)` and returns `f_bavail * f_bsize`, the bytes an unprivileged user can still write.
 - `run` in `crates/core/src/action.rs` reads free space on the step folder's parent before the step and again after it. `freed` is `after - before`, and `saturating_sub` makes it 0 when the disk lost space in between.
 - `Outcome.freed` adds up the `freed` of every step that ran. `Outcome.estimated` adds up those steps' planned sizes, so the UI can show both.
 - A step that failed partway still reports what it freed (`StepResult::Failed { error, freed }`).
@@ -24,7 +24,8 @@ The freed space of a step is the growth in the volume's free space around that s
 ## Alternatives considered
 
 - **Report the planned size.** Rejected. It is the apparent size, which overstates what APFS gives back.
-- **Run `df`.** Not needed. `statvfs` is the system call behind `df`, and its result matched `df` to within 4 KB (PR #6). Calling it directly costs no child process.
+- **Run `df`.** Not needed. `statfs` is the system call behind `df`, and its result matched `df` to within 4 KB (PR #6). Calling it directly costs no child process.
+- **`statvfs`.** The first version of PR #6. On macOS its block counts are 32-bit, and libc scales them on volumes over about 16 TiB, which makes the before and after reads coarse. `statfs` has 64-bit block counts.
 
 ## Consequences
 

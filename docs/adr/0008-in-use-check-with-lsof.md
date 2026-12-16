@@ -26,6 +26,7 @@ Right before each step, `run` lists every open file of the user's processes with
 - The list includes each process's working folder and the libraries it maps. A dev server that maps a native addon from `node_modules`, such as `fsevents.node`, keeps that `node_modules` from being deleted.
 - `run` in `crates/core/src/action.rs` skips a step with "It is in use: <file> is open." when an open path starts with the step's path, and with "It may be in use: a file whose path starts with <start> is open." for an `OpenFile::StartsWith`.
 - If `lsof` fails or runs past the limit, that step and every later step are skipped with the same reason. A hung `lsof` costs the limit once, not once per folder.
+- Files that Reclaim's own process holds open are left out (the `p<pid>` lines of the `-F` output). A scan still walking a cache holds its folders open, and would otherwise block deleting it.
 - A drop guard kills and reaps the `lsof` child on every early return, so an error never leaves it running.
 - PR #10 adds `Platform::working_folders`, which runs `lsof -a -d cwd -n -P -w -F n`. `-a -d cwd` keeps only each process's working folder. Worktrees use it (see [ADR 0022](0022-worktree-in-use-and-creator.md)).
 
