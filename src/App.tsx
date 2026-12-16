@@ -73,6 +73,14 @@ export default function App() {
     setDetails({ id, open: true });
   }
 
+  function startReview(ids: ItemId[]) {
+    setReview((current) => ({
+      key: (current?.key ?? 0) + 1,
+      ids,
+      open: true,
+    }));
+  }
+
   function renderView() {
     if (view === "overview") {
       return (
@@ -153,13 +161,7 @@ export default function App() {
             count={selectedItems.length}
             size={selectedSize}
             onClear={() => setSelected(new Set())}
-            onReview={() =>
-              setReview((current) => ({
-                key: (current?.key ?? 0) + 1,
-                ids: selectedItems.map((item) => item.id),
-                open: true,
-              }))
-            }
+            onReview={() => startReview(selectedItems.map((item) => item.id))}
           />
         </SidebarInset>
         <ItemDetails
@@ -169,6 +171,10 @@ export default function App() {
           onClose={() =>
             setDetails((current) => current && { ...current, open: false })
           }
+          onClean={(item) => {
+            setDetails((current) => current && { ...current, open: false });
+            startReview([item.id]);
+          }}
         />
         {review && (
           <PlanDialog
@@ -179,7 +185,7 @@ export default function App() {
             onClose={() =>
               setReview((current) => current && { ...current, open: false })
             }
-            onDeleted={(gone) => {
+            onCleaned={(gone) => {
               select(gone, false);
               void rescan();
             }}

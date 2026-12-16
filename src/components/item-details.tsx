@@ -1,4 +1,4 @@
-import { FolderOpenIcon } from "lucide-react";
+import { FolderOpenIcon, SparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { commands, type Item, type ItemId } from "@/bindings";
 import { RiskBadge } from "@/components/risk-badge";
@@ -36,11 +36,13 @@ export function ItemDetails({
   measurement,
   open,
   onClose,
+  onClean,
 }: {
   item: Item | undefined;
   measurement: Measurement | undefined;
   open: boolean;
   onClose: () => void;
+  onClean: (item: Item) => void;
 }) {
   // One sheet shows every item, so the error remembers which item it belongs to.
   const [revealError, setRevealError] = useState<{
@@ -109,7 +111,13 @@ export function ItemDetails({
               removing them may free less.
             </p>
             <SheetFooter>
-              {item.actions.includes("reveal") && (
+              {item.actions.some((action) => action.type !== "reveal") && (
+                <Button onClick={() => onClean(item)}>
+                  <SparklesIcon />
+                  Clean
+                </Button>
+              )}
+              {item.actions.some((action) => action.type === "reveal") && (
                 <Button variant="outline" onClick={() => reveal(item)}>
                   <FolderOpenIcon />
                   Show in Finder

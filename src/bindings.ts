@@ -6,7 +6,12 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/** Every item the engine knows about. */
+	/**
+	 * Every item the engine knows about.
+	 * 
+	 * Runs off the main thread: the first call asks the user's shell and tools
+	 * where their caches are.
+	 */
 	listItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("list_items", undefined, options),
 	/**
 	 * Measures every item on a background thread and streams what it finds.
@@ -72,7 +77,9 @@ export const tauriEvents = {
 /**  An action the UI may offer for an item. */
 export type ActionKind = 
 /**  Show the item in Finder. */
-"reveal" | "delete";
+{ type: "reveal" } | { type: "delete" } | 
+/**  Run the tool's own clean command, which may clean only part of the folder. */
+{ type: "runTool"; command: ToolCommand };
 
 /**  A size on disk, in bytes. */
 export type Bytes = number;
@@ -141,7 +148,7 @@ export type PlanStep = {
 	kind: string,
 	name: string,
 	path: string,
-	action: ActionKind,
+	action: StepAction,
 	size: Bytes,
 	risk: Risk,
 };
@@ -159,6 +166,15 @@ export type ScanEvent =
 /**  Where the UI lists an item. A section is a filter over items, not a screen. */
 export type Section = "caches" | "projects" | "worktrees" | "docker";
 
+/**  How a step frees space. */
+export type StepAction = 
+/**  Delete the folder for good, without the Trash. */
+{ type: "delete" } | 
+/**  Run the tool's clean command. It may leave part of the folder. */
+{ type: "runTool"; command: ToolCommand; 
+/**  Where the plan found the program. */
+executable: string };
+
 export type StepOutcome = {
 	id: ItemId,
 	result: StepResult,
@@ -171,6 +187,14 @@ export type StepResult =
 { type: "skipped"; reason: string } | 
 /**  The step stopped partway after freeing `freed`. */
 { type: "failed"; error: string; freed: Bytes };
+
+/**
+ *  A command-line tool and its arguments, such as `npm cache clean --force`.
+ * 
+ *  It names the program, never a path: Reclaim finds it in the user's `PATH`.
+ *  Commands run directly, never through a shell.
+ */
+export type ToolCommand = string[];
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
