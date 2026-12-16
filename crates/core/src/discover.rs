@@ -145,7 +145,7 @@ impl Discovery {
             // so it is asked while the search reads the disk.
             let working = thread::scope(|threads| {
                 let working = threads.spawn(|| platform.working_folders().ok());
-                rayon::scope(|scope| search.visit(scope, home.to_owned(), Vec::new()));
+                rayon::scope(|scope| search.visit(scope, home.to_owned(), Vec::new(), false));
                 working
                     .join()
                     .expect("listing working folders never panics")
@@ -200,7 +200,8 @@ impl Discovery {
                         &DirView {
                             path: dir,
                             entries: &entries,
-                            in_tool_folder: in_tool_folder(platform.home_dir(), dir),
+                            in_tool_folder: in_tool_folder(platform.home_dir(), dir)
+                                && !in_worktree(platform.home_dir(), dir),
                         },
                     );
                     Some(Found {
@@ -219,10 +220,22 @@ impl<'a> Search<'a> {
     /// `owners` hold the newest change of each folder around `dir` where a
     /// detector found something. Reads the times of files only inside such a
     /// folder, since only those times become facts, and adds them to each.
-    fn visit(&'a self, scope: &rayon::Scope<'a>, dir: PathBuf, mut owners: Vec<Arc<AtomicU64>>) {
+    /// `in_worktree` says whether a folder around `dir` is a worktree.
+    fn visit(
+        &'a self,
+        scope: &rayon::Scope<'a>,
+        dir: PathBuf,
+        mut owners: Vec<Arc<AtomicU64>>,
+        in_worktree: bool,
+    ) {
         let Some(entries) = read_entries(&dir) else {
             return;
         };
+        let in_worktree = in_worktree
+            || (entries
+                .iter()
+                .any(|entry| entry.name == ".git" && entry.kind == EntryKind::File)
+                && worktree::link(&dir).is_some());
         let detections = if dir == self.home {
             Vec::new()
         } else {
@@ -231,7 +244,7 @@ impl<'a> Search<'a> {
                 &DirView {
                     path: &dir,
                     entries: &entries,
-                    in_tool_folder: in_tool_folder(self.home, &dir),
+                    in_tool_folder: !in_worktree && in_tool_folder(self.home, &dir),
                 },
             )
         };
@@ -264,7 +277,7 @@ impl<'a> Search<'a> {
                 newest = newest.max(seconds_since_1970(metadata.modified().ok()));
             } else if metadata.dev() == self.device {
                 let owners = owners.clone();
-                scope.spawn(move |scope| self.visit(scope, path, owners));
+                scope.spawn(move |scope| self.visit(scope, path, owners, in_worktree));
             }
         }
         for owner in &owners {
@@ -279,6 +292,15 @@ impl<'a> Search<'a> {
             });
         }
     }
+}
+
+/// Whether `dir` or a folder around it below `home` is a worktree. Tools such
+/// as T3 Code keep worktrees in their hidden folders, but what a worktree
+/// holds is the user's project all the same.
+fn in_worktree(home: &Path, dir: &Path) -> bool {
+    dir.ancestors()
+        .take_while(|above| *above != home && above.starts_with(home))
+        .any(|above| worktree::link(above).is_some())
 }
 
 /// Whether `path` is inside a hidden folder of `home`, such as `~/.vscode`.
@@ -695,8 +717,10 @@ mod tests {
             add_worktree(&app, path, branch);
         }
         fs::remove_dir_all(&vanished).unwrap();
-        fs::write(nested.join("package.json"), "{}").unwrap();
-        fs::create_dir(nested.join("node_modules")).unwrap();
+        for worktree in [&nested, &t3] {
+            fs::write(worktree.join("package.json"), "{}").unwrap();
+            fs::create_dir(worktree.join("node_modules")).unwrap();
+        }
 
         let items = discover(&platform, &[]);
 
@@ -716,8 +740,10 @@ mod tests {
         worktrees.sort();
         let group = Some(app.to_str().unwrap());
         let node_modules = nested.join("node_modules");
+        let t3_node_modules = t3.join("node_modules");
         let mut expected = [
             (t3.as_path(), "git-worktree", group, Some("T3 Code")),
+            (t3_node_modules.as_path(), "node-modules", group, None),
             (nested.as_path(), "git-worktree", group, Some("Claude Code")),
             (node_modules.as_path(), "node-modules", group, None),
             (
@@ -730,8 +756,17 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(worktrees, expected);
+        for worktree in [&nested, &t3] {
+            let item = items.iter().find(|item| item.path == *worktree).unwrap();
+            assert_eq!(fact(item, "Project types"), Some("Node"));
+        }
+        let discovery = Discovery::parse(CATALOG).unwrap();
+        let junk = items
+            .iter()
+            .find(|item| item.path == t3_node_modules)
+            .unwrap();
+        assert!(discovery.confirm(&platform, junk));
         let nested_item = items.iter().find(|item| item.path == nested).unwrap();
-        assert_eq!(fact(nested_item, "Project types"), Some("Node"));
         assert_eq!(fact(nested_item, "Branch"), Some("a"));
     }
 

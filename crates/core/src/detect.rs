@@ -23,7 +23,8 @@ pub struct DirView<'a> {
     pub path: &'a Path,
     pub entries: &'a [Entry],
     /// Whether the folder is inside a hidden folder of the home folder, such
-    /// as `~/.vscode`, where tools keep their own files and clones.
+    /// as `~/.vscode`, where tools keep their own files and clones, and not
+    /// inside a worktree a tool keeps there.
     pub in_tool_folder: bool,
 }
 
