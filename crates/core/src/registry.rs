@@ -35,9 +35,10 @@ impl Registry {
         self.platform.as_ref()
     }
 
-    /// Items from every provider, none inside another: when two providers
-    /// list the same folder, or one folder holds the other, the item that
-    /// comes first wins, so no size counts twice.
+    /// Items from every provider, in order, leaving out an item whose folder
+    /// is the same as, or inside, the folder of an item listed before it. A
+    /// later item whose folder holds an earlier one stays listed, so the bytes
+    /// of the inner folder count in both.
     pub fn items(&self) -> Vec<Item> {
         let mut items: Vec<Item> = Vec::new();
         for item in self
@@ -45,10 +46,7 @@ impl Registry {
             .iter()
             .flat_map(|provider| provider.items(self.platform.as_ref()))
         {
-            let overlaps = |kept: &Item| {
-                kept.path.starts_with(&item.path) || item.path.starts_with(&kept.path)
-            };
-            if !items.iter().any(overlaps) {
+            if !items.iter().any(|kept| item.path.starts_with(&kept.path)) {
                 items.push(item);
             }
         }
@@ -193,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn leaves_out_a_folder_inside_or_around_one_already_listed() {
+    fn leaves_out_a_folder_inside_one_already_listed_but_keeps_one_around_it() {
         let first = Listed(vec![
             PathBuf::from("/caches/npm/_cacache"),
             PathBuf::from("/caches/pnpm"),
@@ -201,6 +199,7 @@ mod tests {
         let second = Listed(vec![
             PathBuf::from("/caches/npm"),
             PathBuf::from("/caches/pnpm/v10"),
+            PathBuf::from("/caches/pnpm"),
             PathBuf::from("/caches/npm-other"),
         ]);
         let registry = Registry::new(
@@ -215,8 +214,44 @@ mod tests {
             [
                 PathBuf::from("/caches/npm/_cacache"),
                 PathBuf::from("/caches/pnpm"),
+                PathBuf::from("/caches/npm"),
                 PathBuf::from("/caches/npm-other"),
             ]
+        );
+    }
+
+    #[test]
+    fn keeps_the_temp_files_item_when_a_tool_cache_lives_inside_it() {
+        let platform = FakePlatform::new();
+        let folder = platform.temp.join("tool");
+        fs::create_dir(&folder).unwrap();
+        let temp = platform.temp.clone();
+        let catalog = CatalogCaches::parse(
+            r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["~/tmp/tool"]
+            "#,
+        )
+        .unwrap();
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(catalog), Box::new(SystemFolders)],
+        );
+
+        let kinds: Vec<(String, PathBuf)> = registry
+            .items()
+            .into_iter()
+            .map(|item| (item.kind, item.path))
+            .collect();
+
+        assert_eq!(
+            kinds,
+            [("tool".to_owned(), folder), ("temp-files".to_owned(), temp),]
         );
     }
 
