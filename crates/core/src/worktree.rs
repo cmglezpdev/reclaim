@@ -367,8 +367,38 @@ impl<'a> Facts<'a> {
 
     /// How many files and folders have changes git has not committed,
     /// leaving out the ones the catalog ignores. `None` if git cannot tell.
+    ///
+    /// `git status` runs the clean filters the repo's config names on files
+    /// whose times changed, so each one is set to nothing first. A filter
+    /// whose name holds `=` cannot be set that way, so git is not asked.
     fn changes(&self, path: &Path) -> Option<u64> {
-        let Answer::Yes(status) = self.git?.ask(path, &["status", "--porcelain=v1", "-z"])? else {
+        let git = self.git?;
+        let filters = match git.ask(
+            path,
+            &[
+                "config",
+                "--name-only",
+                "--get-regexp",
+                r"^filter\..*\.(clean|process|required)$",
+            ],
+        )? {
+            Answer::Yes(names) => names,
+            Answer::No => String::new(),
+        };
+        let mut args = Vec::new();
+        for name in filters.lines() {
+            let (_, setting) = name.rsplit_once('.')?;
+            if name.contains('=') {
+                return None;
+            }
+            let value = if setting == "required" { "false" } else { "" };
+            args.extend(["-c".to_owned(), format!("{name}={value}")]);
+        }
+        args.extend(
+            ["status", "--porcelain=v1", "-z", "--untracked-files=normal"].map(str::to_owned),
+        );
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let Answer::Yes(status) = git.ask(path, &args)? else {
             return None;
         };
         let mut count = 0;
@@ -750,6 +780,34 @@ mod tests {
         assert_eq!(fact(&clean, "Branch"), "clean");
         assert_eq!(fact(&clean, "Repo"), app.to_str().unwrap());
         assert_eq!(clean.group.as_deref(), app.to_str());
+    }
+
+    #[test]
+    fn counts_new_files_without_running_the_filters_the_repo_config_names() {
+        let platform = FakePlatform::with_git();
+        let app = platform.root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join(".gitattributes"), "a filter=x\n").unwrap();
+        fs::write(app.join("a"), "a").unwrap();
+        git(&app, &["init", "--quiet", "--initial-branch=main"]);
+        git(&app, &["add", "."]);
+        git(&app, &["commit", "--quiet", "-m", "first"]);
+        let ran = platform.root.join("ran");
+        let touch = format!("touch '{}'; cat", ran.display());
+        git(&app, &["config", "filter.x.clean", &touch]);
+        git(&app, &["config", "filter.x.process", &touch]);
+        git(&app, &["config", "status.showUntrackedFiles", "no"]);
+        let wt = platform.root.join("wt");
+        let item = worktree(&app, &wt, &["-b", "wt"]);
+        fs::write(wt.join("a"), "a").unwrap();
+        fs::write(wt.join("new.txt"), "").unwrap();
+        // Making the worktree ran the filter, as it should.
+        let _ = fs::remove_file(&ran);
+
+        let item = described(&platform, item);
+
+        assert!(!ran.exists(), "git ran the repo's clean filter");
+        assert_eq!(fact(&item, "Uncommitted changes"), "1");
     }
 
     #[test]
