@@ -81,6 +81,13 @@ pub(crate) fn link(dir: &Path) -> Option<Link> {
     })
 }
 
+/// The worktree folder that the record at `record` names, which is where the
+/// worktree was when git last looked.
+fn recorded_path(record: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(record.join("gitdir")).ok()?;
+    Some(Path::new(text.trim_end()).parent()?.to_owned())
+}
+
 /// `path` with each `..` taking away the name before it, without asking the disk.
 fn normalize(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
@@ -244,7 +251,15 @@ impl<'a> Facts<'a> {
         let Some(git) = self.git else {
             return Vec::new();
         };
-        let found: HashSet<&Path> = items.iter().map(|item| item.path.as_path()).collect();
+        let mut found: HashSet<&Path> = items.iter().map(|item| item.path.as_path()).collect();
+        // A worktree moved by hand keeps its old path in its record, which
+        // git then lists as prunable. Pruning it would cut the worktree off.
+        let moved_from: Vec<PathBuf> = items
+            .iter()
+            .filter(|item| State::of(&item.kind) == Some(State::Linked))
+            .filter_map(|item| recorded_path(&link(&item.path)?.record))
+            .collect();
+        found.extend(moved_from.iter().map(PathBuf::as_path));
         let mut repos: Vec<PathBuf> = items
             .iter()
             .filter_map(|item| match State::of(&item.kind) {

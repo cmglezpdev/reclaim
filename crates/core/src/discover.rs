@@ -736,6 +736,26 @@ mod tests {
     }
 
     #[test]
+    fn lists_a_worktree_moved_by_hand_once_where_it_is_now() {
+        let platform = FakePlatform::with_git();
+        let app = repo(&platform, "code/app");
+        let before = platform.root.join("code/feature");
+        let after = platform.root.join("code/moved");
+        add_worktree(&app, &before, "feature");
+        fs::rename(&before, &after).unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(
+            kinds_and_paths(&items),
+            [
+                ("git-repo", app.as_path()),
+                ("git-worktree", after.as_path())
+            ]
+        );
+    }
+
+    #[test]
     fn a_worktree_whose_repo_is_gone_is_an_orphan_and_a_submodule_is_part_of_its_repo() {
         let platform = FakePlatform::with_git();
         let gone = repo(&platform, "code/gone");
