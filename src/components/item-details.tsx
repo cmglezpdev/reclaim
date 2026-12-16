@@ -1,8 +1,9 @@
-import { FolderOpenIcon, SparklesIcon } from "lucide-react";
+import { FolderOpenIcon, InfoIcon, SparklesIcon } from "lucide-react";
 import { useState } from "react";
 import { commands, type Item, type ItemId } from "@/bindings";
 import { RiskBadge } from "@/components/risk-badge";
 import { SizeCell } from "@/components/size-cell";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -49,6 +50,10 @@ export function ItemDetails({
     id: ItemId;
     message: string;
   } | null>(null);
+
+  const unavailable = item?.actions.find(
+    (action) => action.type === "unavailable",
+  );
 
   async function reveal(target: Item) {
     setRevealError(null);
@@ -111,11 +116,21 @@ export function ItemDetails({
               removing them may free less.
             </p>
             <SheetFooter>
-              {item.actions.some((action) => action.type !== "reveal") && (
+              {item.actions.some(
+                (action) =>
+                  action.type === "delete" || action.type === "runTool",
+              ) && (
                 <Button onClick={() => onClean(item)}>
                   <SparklesIcon />
                   Clean
                 </Button>
+              )}
+              {unavailable && (
+                <Alert>
+                  <InfoIcon />
+                  <AlertTitle>Reclaim cannot clean this</AlertTitle>
+                  <AlertDescription>{unavailable.reason}</AlertDescription>
+                </Alert>
               )}
               {item.actions.some((action) => action.type === "reveal") && (
                 <Button variant="outline" onClick={() => reveal(item)}>
