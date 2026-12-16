@@ -76,16 +76,26 @@ export function useScan() {
     error: null,
   });
 
+  // Numbers each rescan. A scan that a newer one replaced may still send
+  // events for a moment; they are dropped so they cannot mix with the new ones.
+  const latestScan = useRef(0);
+
   // Never rejects: a failure ends the scan and lands in `error`, so Rescan works again.
   const rescan = useCallback(async () => {
+    const thisScan = ++latestScan.current;
+    const isLatest = () => latestScan.current === thisScan;
     dispatch({ type: "requested" });
     try {
-      dispatch({ type: "listed", items: await commands.listItems() });
+      const items = await commands.listItems();
+      if (!isLatest()) return;
+      dispatch({ type: "listed", items });
       const channel = new Channel<ScanEvent>();
-      channel.onmessage = dispatch;
+      channel.onmessage = (event) => {
+        if (isLatest()) dispatch(event);
+      };
       await commands.measureItems(channel);
     } catch (error) {
-      dispatch({ type: "failed", error: String(error) });
+      if (isLatest()) dispatch({ type: "failed", error: String(error) });
     }
   }, []);
 

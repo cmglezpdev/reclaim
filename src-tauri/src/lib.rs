@@ -1,5 +1,8 @@
 //! Thin layer: each command calls into `reclaim_core` and returns the result.
 
+use std::ops::ControlFlow;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use reclaim_core::{ActionKind, Item, ItemId, Registry, ScanEvent, scan};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
@@ -11,16 +14,35 @@ fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
     registry.items()
 }
 
+/// Numbers each scan. Only the newest scan should run: an older one sees a
+/// newer number at its next progress check and stops. That check comes between
+/// entries, so a folder that is slow to read delays it. One last event from the
+/// older scan can still go out as a newer one starts, so the page also drops
+/// events from scans it has replaced.
+#[derive(Default)]
+struct LatestScan(AtomicU64);
+
 /// Measures every item on a background thread and streams what it finds.
 ///
-/// Returns at once; the last event on `on_event` is `finished`.
+/// Returns at once; the last event on `on_event` is `finished`. The scan stops
+/// early, without `finished`, when a newer scan starts. The page starts a scan
+/// each time it loads, so a reload stops the old one.
 #[tauri::command]
-fn measure_items(app: AppHandle, on_event: Channel<ScanEvent>) {
+fn measure_items(app: AppHandle, latest: State<'_, LatestScan>, on_event: Channel<ScanEvent>) {
+    // `fetch_add` returns the old value, so this scan's number is one more.
+    let this_scan = latest.0.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
+        let latest = app.state::<LatestScan>();
         let items = app.state::<Registry>().items();
-        scan(&items, |event| {
-            // Sending fails only when the page that asked has gone away.
-            let _ = on_event.send(event);
+        let _ = scan(&items, |event| {
+            if latest.0.load(Ordering::SeqCst) != this_scan {
+                return ControlFlow::Break(());
+            }
+            // Sending fails only once the app is shutting down.
+            match on_event.send(event) {
+                Ok(()) => ControlFlow::Continue(()),
+                Err(_) => ControlFlow::Break(()),
+            }
         });
     });
 }
@@ -76,6 +98,7 @@ pub fn run() {
 
     app.plugin(tauri_plugin_opener::init())
         .manage(registry)
+        .manage(LatestScan::default())
         .invoke_handler(builder.invoke_handler())
         .run(context)
         .expect("error while running tauri application");
