@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::thread;
 use std::time::Duration;
@@ -141,7 +141,8 @@ impl Provider for CatalogCaches {
 }
 
 impl CacheEntry {
-    /// Asks the tool where the cache is. The last line it prints is the answer.
+    /// Asks the tool where the cache is. The last line it prints that is an
+    /// absolute path is the answer, since a notice may follow it.
     fn locate(&self, platform: &dyn Platform) -> Located {
         let Some(locate) = &self.locate else {
             return Located::NotAsked;
@@ -152,18 +153,16 @@ impl CacheEntry {
         let Ok(printed) = locate.command.run(&executable, platform, LOCATE_TIME_LIMIT) else {
             return Located::Failed;
         };
-        let line = printed
-            .trim_ascii()
+        let Some(path) = printed
             .split(|byte| *byte == b'\n')
-            .next_back()
-            .unwrap_or_default();
-        let path = PathBuf::from(OsStr::from_bytes(line.trim_ascii()));
-        if !path.is_absolute() {
+            .map(|line| Path::new(OsStr::from_bytes(line.trim_ascii())))
+            .rfind(|path| path.is_absolute())
+        else {
             return Located::Nowhere;
-        }
+        };
         Located::At(match &locate.subfolder {
             Some(subfolder) => path.join(subfolder),
-            None => path,
+            None => path.to_owned(),
         })
     }
 
@@ -413,6 +412,22 @@ paths.fake = ["~/x"]"#;
         platform.install_tool(
             "tool",
             &format!("echo 'warming up'\necho {}", moved.display()),
+        );
+
+        assert_eq!(paths(&items(TWO_PLACES, &platform)), [moved.join("data")]);
+    }
+
+    #[test]
+    fn finds_the_folder_when_a_notice_follows_it() {
+        let platform = FakePlatform::new();
+        let moved = platform.root.join("moved");
+        fs::create_dir_all(moved.join("data")).unwrap();
+        platform.install_tool(
+            "tool",
+            &format!(
+                "echo {}\necho 'Update available: 1.0 -> 2.0'",
+                moved.display()
+            ),
         );
 
         assert_eq!(paths(&items(TWO_PLACES, &platform)), [moved.join("data")]);
