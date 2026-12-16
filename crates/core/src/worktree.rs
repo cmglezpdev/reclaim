@@ -372,6 +372,8 @@ impl<'a> Facts<'a> {
                 item.risk = Risk::High;
                 let repo_text = if repo.is_dir() {
                     format!("{repo_text}, which no longer lists it")
+                } else if on_missing_disk(repo) {
+                    format!("{repo_text}, on a disk that is not connected")
                 } else {
                     format!("{repo_text}, which is gone")
                 };
@@ -909,6 +911,23 @@ mod tests {
         let item = described(&platform, detect(&wt).unwrap());
 
         assert_eq!(fact(&item, "Uncommitted changes"), "None");
+    }
+
+    #[test]
+    fn an_orphan_whose_repo_is_on_a_missing_disk_says_so() {
+        let platform = FakePlatform::with_git();
+        let wt = platform.root.join("wt");
+        write_git_file(
+            &wt,
+            "gitdir: /Volumes/reclaim-test-missing-disk/app/.git/worktrees/wt\n",
+        );
+
+        let item = described(&platform, detect(&wt).unwrap());
+
+        assert_eq!(
+            fact(&item, "Repo"),
+            "/Volumes/reclaim-test-missing-disk/app, on a disk that is not connected"
+        );
     }
 
     #[test]
