@@ -2540,7 +2540,9 @@ name = "reclaim-core"
 version = "0.1.0"
 dependencies = [
  "jwalk",
+ "rustix",
  "serde",
+ "serde_json",
  "specta",
  "tempfile",
 ]

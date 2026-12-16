@@ -23,6 +23,10 @@ impl Registry {
         ))
     }
 
+    pub fn platform(&self) -> &dyn Platform {
+        self.platform.as_ref()
+    }
+
     /// Items from every provider.
     pub fn items(&self) -> Vec<Item> {
         self.providers
@@ -46,41 +50,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-
-    struct FakePlatform {
-        home: TempDir,
-        cache: PathBuf,
-        temp: PathBuf,
-    }
-
-    impl FakePlatform {
-        fn new() -> Self {
-            let home = TempDir::new().unwrap();
-            let cache = home.path().join("caches");
-            let temp = home.path().join("tmp");
-            fs::create_dir_all(&cache).unwrap();
-            fs::create_dir_all(&temp).unwrap();
-            Self { home, cache, temp }
-        }
-    }
-
-    impl Platform for FakePlatform {
-        fn id(&self) -> &'static str {
-            "fake"
-        }
-
-        fn home_dir(&self) -> &Path {
-            self.home.path()
-        }
-
-        fn cache_dir(&self) -> &Path {
-            &self.cache
-        }
-
-        fn temp_dir(&self) -> &Path {
-            &self.temp
-        }
-    }
+    use crate::platform::fake::FakePlatform;
 
     fn registry(platform: FakePlatform) -> Registry {
         Registry::new(
