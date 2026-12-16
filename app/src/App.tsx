@@ -23,10 +23,6 @@ const actionLabel: Record<ActionKind, string> = {
   delete: "Delete",
 };
 
-function formatSize(size: Item["size"]) {
-  return size == null ? "Not measured" : `${size} bytes`;
-}
-
 export default function App() {
   const [items, setItems] = useState<Item[] | null>(null);
 
@@ -58,7 +54,6 @@ export default function App() {
                   <Badge variant={riskBadge[item.risk].variant}>
                     {riskBadge[item.risk].label}
                   </Badge>
-                  <Badge variant="outline">{formatSize(item.size)}</Badge>
                   {item.actions.map((action) => (
                     <Badge key={action} variant="ghost">
                       {actionLabel[action]}

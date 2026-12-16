@@ -8,7 +8,7 @@ mod platform;
 mod provider;
 mod registry;
 
-pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk};
+pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
 pub use platform::{Platform, PlatformError};
-pub use provider::{Provider, SystemFolders};
+pub use provider::{AppCaches, Provider, SystemFolders};
 pub use registry::Registry;

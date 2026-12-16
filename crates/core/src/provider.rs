@@ -1,6 +1,7 @@
+use std::fs;
 use std::path::Path;
 
-use crate::{ActionKind, Fact, FactValue, Item, ItemId, Platform, Risk};
+use crate::{ActionKind, Fact, FactValue, Item, ItemId, Platform, Risk, Section};
 
 /// Lists items by asking a tool or the system instead of walking folders.
 pub trait Provider: Send + Sync {
@@ -9,7 +10,7 @@ pub trait Provider: Send + Sync {
     fn items(&self, platform: &dyn Platform) -> Vec<Item>;
 }
 
-/// The system folders that hold caches and temporary files.
+/// The system folders that hold temporary files.
 pub struct SystemFolders;
 
 impl Provider for SystemFolders {
@@ -18,25 +19,48 @@ impl Provider for SystemFolders {
     }
 
     fn items(&self, platform: &dyn Platform) -> Vec<Item> {
-        vec![
-            folder("user-caches", "App caches", platform.cache_dir(), Risk::Low),
-            folder(
-                "temp-files",
-                "Temporary files",
-                platform.temp_dir(),
-                Risk::Medium,
-            ),
-        ]
+        vec![regenerable_folder(
+            "temp-files",
+            "Temporary files",
+            platform.temp_dir(),
+            Risk::Medium,
+        )]
     }
 }
 
-fn folder(kind: &str, name: &str, path: &Path, risk: Risk) -> Item {
+/// One item per app folder inside the user's cache folder.
+pub struct AppCaches;
+
+impl Provider for AppCaches {
+    fn id(&self) -> &'static str {
+        "app-caches"
+    }
+
+    fn items(&self, platform: &dyn Platform) -> Vec<Item> {
+        let Ok(entries) = fs::read_dir(platform.cache_dir()) else {
+            return Vec::new();
+        };
+        let mut items: Vec<Item> = entries
+            .flatten()
+            // `file_type` does not follow symlinks, so linked folders are skipped.
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                regenerable_folder("app-cache", &name, &entry.path(), Risk::Low)
+            })
+            .collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name));
+        items
+    }
+}
+
+fn regenerable_folder(kind: &str, name: &str, path: &Path, risk: Risk) -> Item {
     Item {
         id: ItemId::new(kind, path),
         kind: kind.to_owned(),
         name: name.to_owned(),
         path: path.to_owned(),
-        size: None,
+        section: Section::Caches,
         risk,
         facts: vec![Fact {
             label: "Regenerates".to_owned(),

@@ -70,19 +70,26 @@ export type Item = {
 	kind: string,
 	name: string,
 	path: string,
-	/**  `None` until the item has been measured. */
-	size?: Bytes | null,
+	/**  Where the UI lists the item. */
+	section: Section,
 	risk: Risk,
 	facts: Fact[],
 	/**  What the UI may offer to do with the item. */
 	actions: ActionKind[],
 };
 
-/**  Stable identity of an item, made from its kind and path. */
+/**
+ *  Stable identity of an item, made from its kind and path.
+ * 
+ *  The UI sends ids back to name items; it never sends paths.
+ */
 export type ItemId = string;
 
 /**  How much the user could lose by removing an item. */
 export type Risk = "low" | "medium" | "high";
+
+/**  Where the UI lists an item. A section is a filter over items, not a screen. */
+export type Section = "caches" | "projects" | "worktrees" | "docker";
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

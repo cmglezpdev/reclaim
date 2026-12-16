@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 /// Something the app shows: a folder, a cache, a repo, an app.
@@ -12,8 +12,8 @@ pub struct Item {
     pub kind: String,
     pub name: String,
     pub path: PathBuf,
-    /// `None` until the item has been measured.
-    pub size: Option<Bytes>,
+    /// Where the UI lists the item.
+    pub section: Section,
     pub risk: Risk,
     pub facts: Vec<Fact>,
     /// What the UI may offer to do with the item.
@@ -21,7 +21,9 @@ pub struct Item {
 }
 
 /// Stable identity of an item, made from its kind and path.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Type)]
+///
+/// The UI sends ids back to name items; it never sends paths.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 pub struct ItemId(String);
 
 impl ItemId {
@@ -33,6 +35,16 @@ impl ItemId {
 /// A size on disk, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
 pub struct Bytes(pub u64);
+
+/// Where the UI lists an item. A section is a filter over items, not a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Section {
+    Caches,
+    Projects,
+    Worktrees,
+    Docker,
+}
 
 /// How much the user could lose by removing an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
