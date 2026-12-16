@@ -180,7 +180,8 @@ fn select(
 
 /// How the item would be cleaned, or why it cannot be.
 ///
-/// A clean command whose tool is not installed is never replaced by a delete.
+/// A clean command whose tool is gone since the item was listed is never
+/// replaced by a delete.
 fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> {
     item.actions
         .iter()
@@ -935,17 +936,16 @@ mod tests {
     }
 
     #[test]
-    fn never_deletes_a_cache_whose_tool_is_missing() {
+    fn deletes_the_cache_a_missing_tool_left_behind() {
         let (platform, folder, id) = platform_with_tool_cache();
         let registry = tool_registry(platform);
 
         let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
         let outcome = execute(&registry, &[id]).unwrap();
 
-        assert!(plan.steps.is_empty());
-        assert!(plan.left_out[0].reason.contains("did not find cleaner"));
-        assert!(is_skipped(results(&outcome)[0]));
-        assert!(folder.join("blob").exists());
+        assert_eq!(plan.steps[0].action, StepAction::Delete);
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(500) }]);
+        assert!(!folder.exists());
     }
 
     #[test]

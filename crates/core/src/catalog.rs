@@ -167,31 +167,27 @@ impl CacheEntry {
     }
 
     /// The item for the cache at `path`. Its clean command may run only on
-    /// the folder its tool reported.
+    /// the folder its tool reported. When the tool is not installed, what it
+    /// left behind is deleted like a folder with no clean command.
     fn item(&self, path: PathBuf, located: &Located) -> Item {
-        let (cleaning, action) = match &self.clean {
-            None => ("Deletes the folder".to_owned(), ActionKind::Delete),
-            Some(command) => (
+        let (cleaning, action) = match (&self.clean, located) {
+            (None, _) | (Some(_), Located::Missing) => {
+                ("Deletes the folder".to_owned(), ActionKind::Delete)
+            }
+            (Some(command), Located::At(_)) => (
                 format!("Runs {command}"),
-                match located {
-                    Located::At(_) => ActionKind::RunTool {
-                        command: command.clone(),
-                    },
-                    Located::Missing => ActionKind::Unavailable {
-                        reason: format!(
-                            "Reclaim did not find {} in your PATH, so it cannot run {command}.",
-                            command.program()
-                        ),
-                    },
-                    Located::NotAsked | Located::Nowhere | Located::Failed => {
-                        ActionKind::Unavailable {
-                            reason: format!(
-                                "{} did not say where its cache is, so Reclaim will not run \
-                                 {command} on a folder it only guessed.",
-                                command.program()
-                            ),
-                        }
-                    }
+                ActionKind::RunTool {
+                    command: command.clone(),
+                },
+            ),
+            (Some(command), Located::NotAsked | Located::Nowhere | Located::Failed) => (
+                "Cannot be cleaned now".to_owned(),
+                ActionKind::Unavailable {
+                    reason: format!(
+                        "{} did not say where its cache is, so Reclaim will not run \
+                         {command} on a folder it only guessed.",
+                        command.program()
+                    ),
                 },
             ),
         };
@@ -540,6 +536,37 @@ paths.fake = ["~/x"]"#;
         );
 
         assert_eq!(paths(&registry.items()), [app.as_path()]);
+    }
+
+    #[test]
+    fn the_cleaning_fact_matches_what_cleaning_does() {
+        let platform = FakePlatform::new();
+        fs::create_dir(platform.root.join("default")).unwrap();
+        let catalog = r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            locate = { command = ["tool", "where"] }
+            paths.fake = ["~/default"]
+            clean = ["tool", "clean"]
+            "#;
+        let cleaning = |platform: &FakePlatform| {
+            let item = items(catalog, platform).remove(0);
+            let fact = item.facts.into_iter().find(|f| f.label == "Cleaning");
+            (fact.unwrap().value, item.actions[1].clone())
+        };
+        let text = |value: &str| FactValue::Text(value.to_owned());
+
+        let missing = cleaning(&platform);
+        platform.install_tool("tool", "exit 1");
+        let failed = cleaning(&platform);
+
+        assert_eq!(missing, (text("Deletes the folder"), ActionKind::Delete));
+        assert_eq!(failed.0, text("Cannot be cleaned now"));
+        assert!(matches!(failed.1, ActionKind::Unavailable { .. }));
     }
 
     #[test]

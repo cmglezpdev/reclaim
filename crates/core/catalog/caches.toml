@@ -16,7 +16,8 @@
 #              variable that must be set). <os> is a platform id: "macos" (later "linux",
 #              "windows").
 # clean        Optional, and only with `locate`. The tool's own clean command. Reclaim runs
-#              it only when the tool said where its cache is; otherwise it cleans nothing.
+#              it only when the tool said where its cache is. When the tool is missing,
+#              cleaning deletes what it left behind; when it fails, Reclaim cleans nothing.
 #              Without it, cleaning deletes the folder.
 #
 # Commands name a program and its arguments. They never run through a shell.
