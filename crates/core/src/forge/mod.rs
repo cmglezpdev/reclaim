@@ -122,8 +122,9 @@ pub(crate) enum PrState {
 pub(crate) struct PullRequest {
     pub number: u64,
     pub state: PrState,
-    /// The last commit of its branch, which is what was merged.
-    pub head: String,
+    /// The last commit of its branch, which is what was merged, if the
+    /// forge says.
+    pub head: Option<String>,
 }
 
 /// The pull request that decides what happened to a branch: an open one if
@@ -341,7 +342,7 @@ mod tests {
         let pr = |number, state| PullRequest {
             number,
             state,
-            head: String::new(),
+            head: None,
         };
 
         assert_eq!(pick([]), None);

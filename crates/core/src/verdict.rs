@@ -113,11 +113,8 @@ fn inspect_here(
                         Ok(ask) => answers[ask].clone(),
                         Err(why) => Pr::Unknown(why.clone()),
                     };
-                    let contained = match &pr {
-                        Pr::Found(pr) if pr.state == PrState::Merged => {
-                            contained(git, &item.path, local.commit.as_deref(), &pr.head)
-                        }
-                        _ => None,
+                    let contained = |pr: &PullRequest| {
+                        contained(git, &item.path, local.commit.as_deref(), pr.head.as_deref())
                     };
                     let mut checks = checks(local.changes, local.in_use.as_ref(), &pr, contained);
                     checks.extend(local.locked.as_ref().map(|reason| match reason.as_str() {
@@ -171,15 +168,20 @@ fn local<'a>(
         // or `origin`, and talks to no one.
         let url = ask_git(&["ls-remote", "--get-url"]).ok_or("Git cannot tell its remote")?;
         let (forge, repo) = forge::locate(forges, platform, &url)?;
-        // The pull request is of the branch it tracks, which may have
-        // another name on the remote.
-        let tracked = ask_git(&["config", "--get", &format!("branch.{branch}.merge")]);
-        let branch = match tracked
+        // The pull request is of the branch `git push` sends this one to,
+        // which may have another name on the remote. Git says nothing when
+        // the branch has no upstream or a push would not know where to go.
+        let pushed = ask_git(&[
+            "for-each-ref",
+            "--format=%(push:remoteref)",
+            &format!("refs/heads/{branch}"),
+        ]);
+        let branch = match pushed
             .as_deref()
-            .and_then(|tracked| tracked.strip_prefix("refs/heads/"))
+            .and_then(|pushed| pushed.strip_prefix("refs/heads/"))
         {
-            Some(tracked) => tracked.to_owned(),
-            None => branch,
+            Some(pushed) if !pushed.is_empty() => pushed.to_owned(),
+            _ => branch,
         };
         Ok(Ask {
             forge,
@@ -238,25 +240,47 @@ fn answer(asks: &[&Ask], forges: &[Box<dyn Forge>], platform: &dyn Platform) -> 
 
 /// Whether every commit of the worktree is in the pull request: the commit
 /// it has checked out is the pull request's last commit, or comes before
-/// it. `None` if git cannot tell, such as when the pull request's last
-/// commit is not on this computer.
-fn contained(git: Option<&Git>, path: &Path, commit: Option<&str>, head: &str) -> Option<bool> {
-    let commit = commit?;
+/// it. Says why if git cannot tell.
+fn contained(
+    git: Option<&Git>,
+    path: &Path,
+    commit: Option<&str>,
+    head: Option<&str>,
+) -> Result<bool, &'static str> {
+    let head = head.ok_or("the forge does not say which commit it ended at")?;
+    let commit = commit.ok_or("git cannot tell which commit is checked out")?;
     if commit == head {
-        return Some(true);
+        return Ok(true);
     }
-    match git?.ask(path, &["merge-base", "--is-ancestor", commit, head])? {
-        Answer::Yes(_) => Some(true),
-        Answer::No => Some(false),
+    let git = git.ok_or("git cannot run")?;
+    match git.ask(path, &["merge-base", "--is-ancestor", commit, head]) {
+        Some(Answer::Yes(_)) => Ok(true),
+        Some(Answer::No) => Ok(false),
+        None => Err(
+            match git.ask(
+                path,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{head}^{{commit}}"),
+                ],
+            ) {
+                Some(Answer::No) => "the pull request's last commit is not on this computer",
+                _ => "git could not compare their commits",
+            },
+        ),
     }
 }
 
 /// What decides a linked worktree's verdict, pull request first.
+/// `contained` says whether a merged pull request holds every commit of the
+/// worktree.
 fn checks(
     changes: Option<u64>,
     in_use: Option<&InUse>,
     pr: &Pr,
-    contained: Option<bool>,
+    contained: impl FnOnce(&PullRequest) -> Result<bool, &'static str>,
 ) -> Vec<Check> {
     let mut checks = vec![match pr {
         Pr::Unknown(why) => Check::new(Safety::Unknown, why.as_str()),
@@ -279,20 +303,19 @@ fn checks(
     if let Pr::Found(pr) = pr
         && pr.state == PrState::Merged
     {
-        checks.push(match contained {
-            Some(true) => Check::new(
+        checks.push(match contained(pr) {
+            Ok(true) => Check::new(
                 Safety::Safe,
                 format!("No commits after pull request #{}", pr.number),
             ),
-            Some(false) => Check::new(
+            Ok(false) => Check::new(
                 Safety::NotSafe,
                 format!("It has commits that are not in pull request #{}", pr.number),
             ),
-            None => Check::new(
+            Err(why) => Check::new(
                 Safety::Unknown,
                 format!(
-                    "Reclaim cannot tell whether it has commits after pull request #{}: \
-                     the pull request's last commit is not on this computer",
+                    "Reclaim cannot tell whether it has commits after pull request #{}: {why}",
                     pr.number
                 ),
             ),
@@ -343,7 +366,7 @@ mod tests {
         Pr::Found(PullRequest {
             number,
             state: PrState::Merged,
-            head: "abc".to_owned(),
+            head: Some("abc".to_owned()),
         })
     }
 
@@ -351,9 +374,9 @@ mod tests {
         changes: Option<u64>,
         in_use: Option<InUse>,
         pr: Pr,
-        contained: Option<bool>,
+        contained: Result<bool, &'static str>,
     ) -> Safety {
-        Verdict::new(checks(changes, in_use.as_ref(), &pr, contained)).safety()
+        Verdict::new(checks(changes, in_use.as_ref(), &pr, |_| contained)).safety()
     }
 
     #[test]
@@ -361,7 +384,7 @@ mod tests {
         let open = Pr::Found(PullRequest {
             number: 3,
             state: PrState::Open,
-            head: "abc".to_owned(),
+            head: Some("abc".to_owned()),
         });
         let unknown = || Pr::Unknown("Install gh".to_owned());
         let chat = InUse::Chat {
@@ -369,36 +392,30 @@ mod tests {
             hours: 12,
         };
         let table = [
+            (Some(0), Some(InUse::No), merged(1), Ok(true), Safety::Safe),
             (
                 Some(0),
                 Some(InUse::No),
                 merged(1),
-                Some(true),
-                Safety::Safe,
-            ),
-            (
-                Some(0),
-                Some(InUse::No),
-                merged(1),
-                Some(false),
+                Ok(false),
                 Safety::NotSafe,
             ),
-            (Some(0), Some(InUse::No), merged(1), None, Safety::Unknown),
+            (
+                Some(0),
+                Some(InUse::No),
+                merged(1),
+                Err("unknown"),
+                Safety::Unknown,
+            ),
             (
                 Some(2),
                 Some(InUse::No),
                 merged(1),
-                Some(true),
+                Ok(true),
                 Safety::NotSafe,
             ),
-            (
-                None,
-                Some(InUse::No),
-                merged(1),
-                Some(true),
-                Safety::Unknown,
-            ),
-            (Some(0), Some(chat), merged(1), Some(true), Safety::NotSafe),
+            (None, Some(InUse::No), merged(1), Ok(true), Safety::Unknown),
+            (Some(0), Some(chat), merged(1), Ok(true), Safety::NotSafe),
             (
                 Some(0),
                 Some(InUse::RepoChat {
@@ -406,13 +423,25 @@ mod tests {
                     hours: 12,
                 }),
                 merged(1),
-                Some(true),
+                Ok(true),
                 Safety::Unknown,
             ),
-            (Some(0), None, merged(1), Some(true), Safety::Unknown),
-            (Some(0), Some(InUse::No), unknown(), None, Safety::Unknown),
-            (Some(0), Some(InUse::No), Pr::Missing, None, Safety::NotSafe),
-            (None, None, open, None, Safety::NotSafe),
+            (Some(0), None, merged(1), Ok(true), Safety::Unknown),
+            (
+                Some(0),
+                Some(InUse::No),
+                unknown(),
+                Err("unknown"),
+                Safety::Unknown,
+            ),
+            (
+                Some(0),
+                Some(InUse::No),
+                Pr::Missing,
+                Err("unknown"),
+                Safety::NotSafe,
+            ),
+            (None, None, open, Err("unknown"), Safety::NotSafe),
         ];
 
         for (index, (changes, in_use, pr, contained, expected)) in table.into_iter().enumerate() {
@@ -574,14 +603,26 @@ esac"#,
     }
 
     #[test]
-    fn asks_about_the_branch_a_worktree_tracks_and_keeps_a_locked_one() {
+    fn asks_about_the_branch_a_worktree_pushes_to_and_keeps_a_locked_one() {
         let platform = FakePlatform::with_git();
-        let [renamed, locked] = repo_with_worktrees(&platform, &["renamed", "locked"])
-            .try_into()
-            .unwrap();
+        let [renamed, started, locked] =
+            repo_with_worktrees(&platform, &["renamed", "started", "locked"])
+                .try_into()
+                .unwrap();
+        // Pushed to `me/renamed` on the remote.
         git(
             &renamed,
-            &["config", "branch.renamed.merge", "refs/heads/me/renamed"],
+            &[
+                "config",
+                "remote.origin.push",
+                "refs/heads/renamed:refs/heads/me/renamed",
+            ],
+        );
+        // Made from `origin/main`, so it tracks `main` but pushes to `started`.
+        git(&started, &["config", "branch.started.remote", "origin"]);
+        git(
+            &started,
+            &["config", "branch.started.merge", "refs/heads/main"],
         );
         git(
             &locked,
@@ -589,6 +630,7 @@ esac"#,
         );
         let answers = [
             ("me/renamed", pr(1, "MERGED", &rev_parse(&renamed))),
+            ("main", pr(3, "MERGED", &rev_parse(&started))),
             ("locked", pr(2, "MERGED", &rev_parse(&locked))),
         ];
         install_gh(&platform, true, &answers);
@@ -601,6 +643,10 @@ esac"#,
             let worktree = worktrees.iter().find(|item| item.name == name).unwrap();
             worktree.verdict.clone().unwrap()
         };
+        assert_eq!(
+            verdict("wt-started").checks()[0],
+            Check::new(Safety::NotSafe, "Its branch has no pull request")
+        );
         assert_eq!(verdict("wt-renamed").safety(), Safety::Safe);
         let locked = verdict("wt-locked");
         assert_eq!(locked.safety(), Safety::NotSafe);
@@ -608,6 +654,28 @@ esac"#,
             locked
                 .checks()
                 .contains(&Check::new(Safety::NotSafe, "It is locked: on a USB drive"))
+        );
+    }
+
+    #[test]
+    fn says_why_it_cannot_tell_whether_a_worktree_has_commits_after_its_pull_request() {
+        let platform = FakePlatform::with_git();
+        let [worktree] = repo_with_worktrees(&platform, &["feature"])
+            .try_into()
+            .unwrap();
+        let git = Git::find(&platform);
+        let commit = rev_parse(&worktree);
+        let contained =
+            |head: Option<&str>| contained(git.as_ref(), &worktree, Some(&commit), head);
+
+        assert_eq!(contained(Some(&commit)), Ok(true));
+        assert_eq!(
+            contained(None),
+            Err("the forge does not say which commit it ended at")
+        );
+        assert_eq!(
+            contained(Some("1234567890123456789012345678901234567890")),
+            Err("the pull request's last commit is not on this computer")
         );
     }
 

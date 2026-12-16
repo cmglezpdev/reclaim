@@ -101,7 +101,7 @@ fn parse(json: &[u8]) -> Result<Option<PullRequest>, String> {
                     State::Merged => PrState::Merged,
                     State::Closed => PrState::Closed,
                 },
-                head: pr.head_ref_oid,
+                head: Some(pr.head_ref_oid),
             }),
     ))
 }
@@ -138,7 +138,7 @@ mod tests {
             Ok(Some(PullRequest {
                 number: 12,
                 state: PrState::Merged,
-                head: "abc".into(),
+                head: Some("abc".into()),
             }))
         );
         assert_eq!(parse(b"[]"), Ok(None));

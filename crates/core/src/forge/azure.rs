@@ -116,7 +116,7 @@ struct Commit {
 }
 
 /// The pull request that decides the branch among those `az` listed,
-/// leaving out those from forks and those `az` says too little about.
+/// leaving out those from forks and those whose status says nothing.
 fn parse(json: &[u8]) -> Result<Option<PullRequest>, String> {
     let listed: Vec<Listed> = serde_json::from_slice(json)
         .map_err(|error| format!("Reclaim cannot read what it printed: {error}"))?;
@@ -133,7 +133,7 @@ fn parse(json: &[u8]) -> Result<Option<PullRequest>, String> {
                         Status::Abandoned => PrState::Closed,
                         Status::Other => return None,
                     },
-                    head: pr.last_merge_source_commit?.commit_id,
+                    head: pr.last_merge_source_commit.map(|commit| commit.commit_id),
                 })
             }),
     ))
@@ -196,7 +196,6 @@ mod tests {
             {"pullRequestId": 41, "status": "abandoned", "lastMergeSourceCommit": {"commitId": "aaa"}, "forkSource": null},
             {"pullRequestId": 57, "status": "completed", "lastMergeSourceCommit": {"commitId": "bbb"}},
             {"pullRequestId": 60, "status": "active", "lastMergeSourceCommit": {"commitId": "ccc"}, "forkSource": {"name": "refs/heads/x"}},
-            {"pullRequestId": 61, "status": "active", "lastMergeSourceCommit": null},
             {"pullRequestId": 62, "status": "notSet", "lastMergeSourceCommit": {"commitId": "ddd"}}
         ]"#;
 
@@ -205,9 +204,26 @@ mod tests {
             Ok(Some(PullRequest {
                 number: 57,
                 state: PrState::Merged,
-                head: "bbb".into(),
+                head: Some("bbb".into()),
             }))
         );
         assert_eq!(parse(b"[]"), Ok(None));
+    }
+
+    #[test]
+    fn keeps_a_pull_request_that_does_not_say_its_last_commit() {
+        let json = br#"[
+            {"pullRequestId": 57, "status": "completed", "lastMergeSourceCommit": {"commitId": "bbb"}},
+            {"pullRequestId": 61, "status": "active", "lastMergeSourceCommit": null}
+        ]"#;
+
+        assert_eq!(
+            parse(json),
+            Ok(Some(PullRequest {
+                number: 61,
+                state: PrState::Open,
+                head: None,
+            }))
+        );
     }
 }
