@@ -156,7 +156,7 @@ export default function App() {
             onReview={() =>
               setReview((current) => ({
                 key: (current?.key ?? 0) + 1,
-                ids: [...selected],
+                ids: selectedItems.map((item) => item.id),
                 open: true,
               }))
             }

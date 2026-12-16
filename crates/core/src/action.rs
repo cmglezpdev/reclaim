@@ -6,7 +6,8 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::history::History;
-use crate::{ActionKind, Bytes, Item, ItemId, Measurement, Platform, Registry, Risk, measure};
+use crate::measure::measure_whole;
+use crate::{ActionKind, Bytes, Item, ItemId, Measurement, Platform, Registry, Risk};
 
 /// What cleaning some items would do. Making a plan touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -94,7 +95,7 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let steps: Vec<PlanStep> = items
         .into_iter()
         .map(|item| {
-            let size = measure(&item.path, |_, _| {}).size;
+            let size = measure_whole(&item.path).size;
             step(item, size)
         })
         .collect();
@@ -179,7 +180,7 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
                 reason: reason.clone(),
             },
             Ok(file) => {
-                let measurement = measure(&item.path, |_, _| {});
+                let measurement = measure_whole(&item.path);
                 let step = step(item, measurement.size);
                 let result = run(platform, &step, &measurement);
                 if let Err(error) = file.record(&step, &result) {

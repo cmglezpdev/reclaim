@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tempfile::TempDir;
 
 use super::Platform;
-use crate::{Bytes, measure};
+use crate::Bytes;
+use crate::measure::measure_whole;
 
 /// The size of the fake disk.
 const CAPACITY: u64 = 1_000_000_000;
@@ -69,7 +70,7 @@ impl Platform for FakePlatform {
     }
 
     fn free_space(&self, _path: &Path) -> io::Result<Bytes> {
-        Ok(Bytes(CAPACITY - measure(&self.root, |_, _| {}).size.0))
+        Ok(Bytes(CAPACITY - measure_whole(&self.root).size.0))
     }
 
     fn open_files(&self) -> io::Result<Vec<PathBuf>> {
