@@ -33,12 +33,14 @@ impl<'a> Git<'a> {
     ///
     /// Exit code 1 is git's way to say "no" to a question, such as "is there a
     /// remote?". `--no-optional-locks` keeps git from writing anything.
+    /// `log.showSignature=false` keeps `git log` from running the signature
+    /// program that the repo's own config may name.
     fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
         let finished = process::run(
             user_command(&self.executable, self.platform)
                 .arg("-C")
                 .arg(path)
-                .arg("--no-optional-locks")
+                .args(["--no-optional-locks", "-c", "log.showSignature=false"])
                 .args(args)
                 .env("GIT_TERMINAL_PROMPT", "0"),
             GIT_TIME_LIMIT,
@@ -125,7 +127,9 @@ fn host(url: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::process::Command;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
 
     use tempfile::TempDir;
 
@@ -148,6 +152,26 @@ mod tests {
         let path = std::env::var_os("PATH").unwrap();
         platform.env.insert("PATH".into(), path);
         platform
+    }
+
+    fn git_output(dir: &Path, args: &[&str], stdin: Option<&str>) -> String {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(stdin.unwrap_or("").as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
     fn git(dir: &Path, args: &[&str]) {
@@ -209,6 +233,42 @@ mod tests {
                 ("Branch", "main"),
             ]
         );
+    }
+
+    #[test]
+    fn never_runs_a_program_the_repo_config_names() {
+        let platform = platform_with_git();
+        let repo = TempDir::new().unwrap();
+        git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
+        let tree = git_output(repo.path(), &["write-tree"], None);
+        let signed = format!(
+            "tree {tree}\n\
+             author Test <test@example.com> 1793613600 +0000\n\
+             committer Test <test@example.com> 1793613600 +0000\n\
+             gpgsig -----BEGIN PGP SIGNATURE-----\n \n -----END PGP SIGNATURE-----\n\
+             \n\
+             signed\n"
+        );
+        let commit = git_output(
+            repo.path(),
+            &["hash-object", "-t", "commit", "-w", "--stdin"],
+            Some(&signed),
+        );
+        git(repo.path(), &["update-ref", "refs/heads/main", &commit]);
+        let ran = repo.path().join("ran");
+        let program = repo.path().join("verify.sh");
+        fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        git(repo.path(), &["config", "log.showSignature", "true"]);
+        git(
+            repo.path(),
+            &["config", "gpg.program", program.to_str().unwrap()],
+        );
+
+        let facts = facts(Git::find(&platform).as_ref(), repo.path());
+
+        assert!(!ran.exists(), "git ran the repo's gpg.program");
+        assert_eq!(values(&facts)[0], ("Last commit", "2026-11-02"));
     }
 
     #[test]
