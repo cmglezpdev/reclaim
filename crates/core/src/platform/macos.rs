@@ -107,7 +107,8 @@ impl Platform for MacOs {
                 .args(["-n", "-P", "-w", "-F", "n"])
                 .env("LC_ALL", "en_US.UTF-8"),
             LSOF_TIME_LIMIT,
-        )?;
+        )
+        .map_err(|error| io::Error::new(error.kind(), format!("lsof did not finish: {error}")))?;
         if !lsof.status.success() {
             return Err(io::Error::other(format!(
                 "lsof failed with {}",
