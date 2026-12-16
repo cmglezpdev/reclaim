@@ -95,8 +95,8 @@ fn on_missing_disk(path: &Path) -> bool {
 pub(crate) fn prunable_folder(path: &Path) -> Option<&'static str> {
     match fs::symlink_metadata(path) {
         Ok(_) => Some("Still there, but without the .git file that links it to the repo"),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => {
-            Some("Reclaim has no access to it")
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Some("Blocked by its permissions or by macOS privacy settings")
         }
         Err(_) if on_missing_disk(path) => Some("On a disk that is not connected"),
         Err(_) => None,

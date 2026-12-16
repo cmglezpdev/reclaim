@@ -816,6 +816,11 @@ mod tests {
         let sealed = platform.root.join("code/sealed");
         let unread = sealed.join("unread");
         add_worktree(&app, &unread, "unread");
+        let replaced = platform.root.join("code/replaced");
+        let under_file = replaced.join("wt");
+        add_worktree(&app, &under_file, "under-file");
+        fs::remove_dir_all(&replaced).unwrap();
+        fs::write(&replaced, "").unwrap();
         fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
 
         let items = discover(&platform, &[]);
@@ -849,8 +854,12 @@ mod tests {
         );
         assert_eq!(
             prunable(&unread),
-            (crate::Risk::High, "Reclaim has no access to it".to_owned())
+            (
+                crate::Risk::High,
+                "Blocked by its permissions or by macOS privacy settings".to_owned()
+            )
         );
+        assert_eq!(prunable(&under_file), prunable(&gone));
     }
 
     #[test]
