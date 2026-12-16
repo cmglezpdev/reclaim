@@ -28,6 +28,24 @@ pnpm install
 pnpm tauri dev
 ```
 
+To run the app without it taking focus, for example while an agent checks it, build a debug app with the
+frontend inside and start it with `RECLAIM_BACKGROUND=1`. It gets no Dock icon and opens behind the app in front.
+It needs no dev server, and its own target folder keeps the `pnpm tauri dev` build cache intact. From `app/`:
+
+```sh
+CARGO_TARGET_DIR="$PWD/../target/background" pnpm tauri build --debug --no-bundle
+RECLAIM_BACKGROUND=1 ../target/background/debug/reclaim
+```
+
+macOS stops painting a window that other windows cover completely, so a screenshot of a hidden window can come out
+blank.
+
+To time a full scan of this Mac:
+
+```sh
+cargo run --release -p reclaim-core --example scan
+```
+
 Checks for the frontend, run from `app/`:
 
 ```sh

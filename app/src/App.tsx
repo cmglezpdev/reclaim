@@ -1,75 +1,154 @@
-import { useEffect, useState } from "react";
-import { type ActionKind, commands, type Item, type Risk } from "@/bindings";
-import { Badge } from "@/components/ui/badge";
+import { RefreshCwIcon } from "lucide-react";
+import { useState } from "react";
+import type { ItemId, Section } from "@/bindings";
+import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
+import { ItemDetails } from "@/components/item-details";
+import { ItemsTable } from "@/components/items-table";
+import { Overview } from "@/components/overview";
+import { SelectionTray } from "@/components/selection-tray";
+import { Button } from "@/components/ui/button";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { knownSize, useScan } from "@/hooks/use-scan";
+import { formatCount } from "@/lib/format";
 
-const riskBadge: Record<
-  Risk,
-  { label: string; variant: "secondary" | "outline" | "destructive" }
-> = {
-  low: { label: "Low risk", variant: "secondary" },
-  medium: { label: "Medium risk", variant: "outline" },
-  high: { label: "High risk", variant: "destructive" },
+const comingSoon: Partial<Record<Section, string>> = {
+  projects:
+    "Reclaim will find your projects and the build folders they can regenerate.",
+  worktrees:
+    "Reclaim will list git worktrees and tell you which ones are merged.",
+  docker: "Reclaim will show Docker images, containers and volumes.",
 };
-
-const actionLabel: Record<ActionKind, string> = {
-  reveal: "Show in Finder",
-  delete: "Delete",
-};
-
-function formatSize(size: Item["size"]) {
-  return size == null ? "Not measured" : `${size} bytes`;
-}
 
 export default function App() {
-  const [items, setItems] = useState<Item[] | null>(null);
+  const { items, measurements, scanning, rescan } = useScan();
+  const [view, setView] = useState<View>("overview");
+  const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
+  const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
+    null,
+  );
 
-  useEffect(() => {
-    commands.listItems().then(setItems);
-  }, []);
+  const measuredCount = items.filter(
+    (item) => measurements[item.id]?.status === "done",
+  ).length;
+  const sectionSizes: Partial<Record<Section, number>> = {};
+  for (const item of items) {
+    sectionSizes[item.section] =
+      (sectionSizes[item.section] ?? 0) + knownSize(measurements[item.id]);
+  }
+  const selectedSize = items
+    .filter((item) => selected.has(item.id))
+    .reduce((sum, item) => sum + knownSize(measurements[item.id]), 0);
+  const detailsItem = details
+    ? items.find((item) => item.id === details.id)
+    : undefined;
+
+  function select(ids: ItemId[], checked: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      for (const id of ids) {
+        if (checked) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }
+
+  function open(id: ItemId) {
+    setDetails({ id, open: true });
+  }
+
+  function renderView() {
+    if (view === "overview") {
+      return (
+        <Overview
+          items={items}
+          measurements={measurements}
+          scanning={scanning}
+          onOpen={open}
+        />
+      );
+    }
+    const sectionItems = items.filter((item) => item.section === view);
+    if (sectionItems.length === 0) {
+      return (
+        <Empty>
+          <EmptyHeader>
+            <EmptyTitle>Coming soon</EmptyTitle>
+            <EmptyDescription>
+              {comingSoon[view] ?? "Nothing here yet."}
+            </EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      );
+    }
+    return (
+      <ItemsTable
+        items={sectionItems}
+        measurements={measurements}
+        selected={selected}
+        onSelect={select}
+        onOpen={open}
+      />
+    );
+  }
 
   return (
-    <main className="h-screen overflow-y-auto bg-background p-8 text-foreground">
-      <h1 className="font-heading text-3xl font-semibold tracking-tight">
-        Reclaim
-      </h1>
-      {items === null ? (
-        <p className="mt-4 text-sm text-muted-foreground">
-          Connecting to the engine…
-        </p>
-      ) : (
-        <ul className="mt-6 flex flex-col gap-3">
-          {items.map((item) => (
-            <li key={item.id}>
-              <Card>
-                <CardHeader>
-                  <CardTitle>{item.name}</CardTitle>
-                  <CardDescription className="font-mono text-xs">
-                    {item.path}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex flex-wrap items-center gap-2">
-                  <Badge variant={riskBadge[item.risk].variant}>
-                    {riskBadge[item.risk].label}
-                  </Badge>
-                  <Badge variant="outline">{formatSize(item.size)}</Badge>
-                  {item.actions.map((action) => (
-                    <Badge key={action} variant="ghost">
-                      {actionLabel[action]}
-                    </Badge>
-                  ))}
-                </CardContent>
-              </Card>
-            </li>
-          ))}
-        </ul>
-      )}
-    </main>
+    <TooltipProvider>
+      <SidebarProvider className="h-svh overflow-hidden">
+        <AppSidebar
+          view={view}
+          onViewChange={setView}
+          sectionSizes={sectionSizes}
+        />
+        <SidebarInset className="min-h-0">
+          <header className="flex items-center gap-4 border-b px-6 py-4">
+            <div>
+              <h1 className="font-heading text-xl font-semibold">
+                {viewTitles[view]}
+              </h1>
+              <p className="text-sm text-muted-foreground tabular-nums">
+                {scanning
+                  ? `Measuring… ${formatCount(measuredCount)} of ${formatCount(items.length)} items`
+                  : `${formatCount(items.length)} items measured`}
+              </p>
+            </div>
+            <Button
+              className="ml-auto"
+              variant="outline"
+              disabled={scanning}
+              onClick={() => void rescan()}
+            >
+              <RefreshCwIcon
+                className={scanning ? "animate-spin" : undefined}
+              />
+              Rescan
+            </Button>
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto p-6">
+            {renderView()}
+          </div>
+          <SelectionTray
+            count={selected.size}
+            size={selectedSize}
+            onClear={() => setSelected(new Set())}
+          />
+        </SidebarInset>
+        <ItemDetails
+          item={detailsItem}
+          measurement={details ? measurements[details.id] : undefined}
+          open={details?.open ?? false}
+          onClose={() =>
+            setDetails((current) => current && { ...current, open: false })
+          }
+        />
+      </SidebarProvider>
+    </TooltipProvider>
   );
 }
