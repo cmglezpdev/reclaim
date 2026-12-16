@@ -21,18 +21,26 @@ impl Forge for GitHub {
         "gh auth login"
     }
 
+    /// Reads owner and name from a remote on github.com, or on the host
+    /// GitHub serves SSH from on port 443.
     fn repo(&self, remote: &Remote) -> Option<Repo> {
+        let host = remote.host.as_str();
         match remote.path.as_slice() {
-            [owner, name] if remote.host == "github.com" => {
+            [owner, name] if host == "github.com" || host == "ssh.github.com" => {
                 Some(Repo(vec![owner.clone(), name.clone()]))
             }
             _ => None,
         }
     }
 
+    /// Asks about the account `gh` uses, since any other account on
+    /// github.com with a sign-in problem makes `gh auth status` fail.
     fn signed_in(&self, cli: &Cli) -> bool {
-        cli.run(&["auth", "status", "--hostname", "github.com"], QUIET)
-            .is_ok()
+        cli.run(
+            &["auth", "status", "--active", "--hostname", "github.com"],
+            QUIET,
+        )
+        .is_ok()
     }
 
     fn pull_request(
@@ -108,6 +116,10 @@ mod tests {
 
         assert_eq!(
             repo("git@github.com:me/app.git"),
+            Some(Repo(vec!["me".into(), "app".into()]))
+        );
+        assert_eq!(
+            repo("ssh://git@ssh.github.com:443/me/app.git"),
             Some(Repo(vec!["me".into(), "app".into()]))
         );
         assert_eq!(repo("https://github.com/me"), None);

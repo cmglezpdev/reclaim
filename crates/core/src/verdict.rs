@@ -466,8 +466,9 @@ mod tests {
             .collect()
     }
 
-    /// Puts a `gh` in the fake `PATH` that says it is signed in, answers
-    /// with `answers` by branch, and writes each call to `calls.log`.
+    /// Puts a `gh` in the fake `PATH` that answers with `answers` by branch
+    /// and writes each call to `calls.log`. Its active account is signed in
+    /// if `signed_in`, and another account on github.com is not.
     fn install_gh(platform: &FakePlatform, signed_in: bool, answers: &[(&str, String)]) {
         let cases: String = answers
             .iter()
@@ -478,9 +479,10 @@ mod tests {
             "gh",
             &format!(
                 r#"echo "$*" >> "{log}"
-case "$1" in
-  auth) exit {auth} ;;
-  pr) for arg; do case "$arg" in
+case "$*" in
+  "auth status --active --hostname github.com") exit {auth} ;;
+  auth*) exit 1 ;;
+  pr*) for arg; do case "$arg" in
 {cases}--head=*) echo '[]' ;;
       esac; done ;;
 esac"#,
