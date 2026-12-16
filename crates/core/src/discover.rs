@@ -3,7 +3,8 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
@@ -51,9 +52,17 @@ pub struct Discovery {
 struct Found {
     path: PathBuf,
     detections: Vec<Detection>,
-    /// When the newest file or folder below it last changed, leaving out
-    /// the items found in it and the folders the search skips.
-    newest: Option<SystemTime>,
+    /// When the newest file below it last changed, repos inside it included,
+    /// leaving out the junk found in it and the folders the search skips.
+    newest: Option<Timestamp>,
+}
+
+/// A folder in which a detector recognized something, while the search runs.
+struct Pending {
+    path: PathBuf,
+    detections: Vec<Detection>,
+    /// Seconds since 1970 of the newest file seen below it so far, or 0.
+    newest: Arc<AtomicU64>,
 }
 
 /// What every folder of one search shares.
@@ -63,7 +72,7 @@ struct Search<'a> {
     skip_paths: HashSet<PathBuf>,
     home: &'a Path,
     device: u64,
-    found: Mutex<Vec<Found>>,
+    found: Mutex<Vec<Pending>>,
 }
 
 impl Discovery {
@@ -124,8 +133,21 @@ impl Discovery {
             return Vec::new();
         };
         pool.install(|| {
-            search.visit(home, false);
-            let found = search.found.into_inner().expect("no folder panics");
+            rayon::scope(|scope| search.visit(scope, home.to_owned(), Vec::new()));
+            let found = search
+                .found
+                .into_inner()
+                .expect("no folder panics")
+                .into_iter()
+                .map(|pending| Found {
+                    path: pending.path,
+                    detections: pending.detections,
+                    newest: match pending.newest.load(Ordering::Relaxed) {
+                        0 => None,
+                        seconds => Some(Timestamp(seconds)),
+                    },
+                })
+                .collect();
 
             let mut items = resolve(found);
             let git = Git::find(platform);
@@ -170,23 +192,25 @@ impl Discovery {
     }
 }
 
-impl Search<'_> {
-    /// Shows `dir` to every detector, searches its subfolders in parallel and
-    /// returns when the newest file or folder below it last changed.
+impl<'a> Search<'a> {
+    /// Shows `dir` to every detector and queues its subfolders on `scope`.
     ///
-    /// Reads the times of files only inside a folder where a detector found
-    /// something, since only those times become facts.
-    fn visit(&self, dir: &Path, in_found: bool) -> Option<SystemTime> {
-        let entries = read_entries(dir)?;
+    /// `owners` hold the newest change of each folder around `dir` where a
+    /// detector found something. Reads the times of files only inside such a
+    /// folder, since only those times become facts, and adds them to each.
+    fn visit(&'a self, scope: &rayon::Scope<'a>, dir: PathBuf, mut owners: Vec<Arc<AtomicU64>>) {
+        let Some(entries) = read_entries(&dir) else {
+            return;
+        };
         let detections = if dir == self.home {
             Vec::new()
         } else {
             detect(
                 self.detectors,
                 &DirView {
-                    path: dir,
+                    path: &dir,
                     entries: &entries,
-                    in_tool_folder: in_tool_folder(self.home, dir),
+                    in_tool_folder: in_tool_folder(self.home, &dir),
                 },
             )
         };
@@ -197,39 +221,42 @@ impl Search<'_> {
                 _ => None,
             })
             .collect();
-        let in_found = in_found || !detections.is_empty();
-        let newest = entries
-            .par_iter()
-            .filter_map(|entry| {
-                if entry.kind == EntryKind::Link
-                    || (entry.kind == EntryKind::File && !in_found)
-                    || self.skip_names.iter().any(|name| name.matches(&entry.name))
-                {
-                    return None;
-                }
-                let path = dir.join(&entry.name);
-                if items_inside.contains(&path.as_path()) || self.skip_paths.contains(&path) {
-                    return None;
-                }
-                let metadata = fs::symlink_metadata(&path).ok()?;
-                let changed = metadata.modified().ok();
-                if entry.kind == EntryKind::File {
-                    return changed;
-                }
-                if metadata.dev() != self.device {
-                    return None;
-                }
-                changed.max(self.visit(&path, in_found))
-            })
-            .max();
         if !detections.is_empty() {
-            self.found.lock().expect("no folder panics").push(Found {
-                path: dir.to_owned(),
+            owners.push(Arc::new(AtomicU64::new(0)));
+        }
+        let mut newest = 0;
+        for entry in &entries {
+            if entry.kind == EntryKind::Link
+                || (entry.kind == EntryKind::File && owners.is_empty())
+                || self.skip_names.iter().any(|name| name.matches(&entry.name))
+            {
+                continue;
+            }
+            let path = dir.join(&entry.name);
+            if items_inside.contains(&path.as_path()) || self.skip_paths.contains(&path) {
+                continue;
+            }
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if entry.kind == EntryKind::File {
+                newest = newest.max(seconds_since_1970(metadata.modified().ok()));
+            } else if metadata.dev() == self.device {
+                let owners = owners.clone();
+                scope.spawn(move |scope| self.visit(scope, path, owners));
+            }
+        }
+        for owner in &owners {
+            owner.fetch_max(newest, Ordering::Relaxed);
+        }
+        if !detections.is_empty() {
+            let newest = owners.pop().expect("pushed above");
+            self.found.lock().expect("no folder panics").push(Pending {
+                path: dir,
                 detections,
                 newest,
             });
         }
-        newest
     }
 }
 
@@ -283,7 +310,7 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
     let mut items: Vec<(Item, Vec<String>)> = Vec::new();
     // The folders that own what is found below them, outermost first, each
     // with the index of its item, if it has one, and its newest change.
-    let mut owners: Vec<(PathBuf, Option<usize>, Option<SystemTime>)> = Vec::new();
+    let mut owners: Vec<(PathBuf, Option<usize>, Option<Timestamp>)> = Vec::new();
     for folder in found {
         while owners
             .last()
@@ -296,7 +323,7 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
         for detection in folder.detections {
             match detection {
                 Detection::Item(mut item) if item.path == folder.path => {
-                    item.last_change = timestamp(folder.newest);
+                    item.last_change = folder.newest;
                     owners.push((folder.path.clone(), Some(items.len()), folder.newest));
                     items.push((item, Vec::new()));
                 }
@@ -313,7 +340,7 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
                 Some((_, None, _)) => {}
                 None => {
                     let mut project = folder_item("project", &folder.path, Vec::new());
-                    project.last_change = timestamp(folder.newest);
+                    project.last_change = folder.newest;
                     owners.push((folder.path.clone(), Some(items.len()), folder.newest));
                     items.push((project, kinds));
                 }
@@ -323,7 +350,7 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
             .last()
             .map_or(folder.newest, |(_, _, newest)| *newest);
         for mut item in inside {
-            item.last_change = timestamp(newest);
+            item.last_change = newest;
             items.push((item, Vec::new()));
         }
     }
@@ -343,9 +370,9 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
         .collect()
 }
 
-fn timestamp(time: Option<SystemTime>) -> Option<Timestamp> {
-    let since = time?.duration_since(UNIX_EPOCH).ok()?;
-    Some(Timestamp(since.as_secs()))
+fn seconds_since_1970(time: Option<SystemTime>) -> u64 {
+    time.and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_secs())
 }
 
 #[cfg(test)]
@@ -428,6 +455,24 @@ mod tests {
     }
 
     #[test]
+    fn searches_the_deepest_folder_a_path_can_reach() {
+        let platform = FakePlatform::new();
+        touch(&platform, "deep/package.json");
+        let mut path = platform.root.join("deep");
+        while path.as_os_str().len() < 1020 {
+            path.push("a");
+        }
+        fs::create_dir_all(&path).unwrap();
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(
+            kinds_and_paths(&items),
+            [("project", &*platform.root.join("deep"))]
+        );
+    }
+
+    #[test]
     fn the_builtin_catalog_is_valid() {
         let catalog: CatalogFile = toml::from_str(BUILTIN).unwrap();
 
@@ -495,11 +540,13 @@ mod tests {
             changed_at(&platform.root.join(path), 1_000_000_000);
         }
         changed_at(&source, 1_500_000_000);
+        // A folder's own time moves when Finder or a build adds something to it.
         for newer in [
             "app/node_modules/dep/index.js",
             "app/node_modules",
             "app/.DS_Store",
             "app/.git/HEAD",
+            "app/src",
         ] {
             changed_at(&platform.root.join(newer), 1_700_000_000);
         }

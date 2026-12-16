@@ -117,8 +117,8 @@ export type Item = {
 	parent?: ItemId | null,
 	/**
 	 *  When the user last changed the work the item belongs to, if Reclaim
-	 *  knows: the newest file or folder of its project, leaving out build
-	 *  junk and the folders the search skips.
+	 *  knows: the newest file of its project, repos inside it included,
+	 *  leaving out build junk and the folders the search skips.
 	 */
 	lastChange?: Timestamp | null,
 };
