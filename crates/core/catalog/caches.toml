@@ -57,7 +57,7 @@ name = "Corepack package managers"
 tool = "Corepack"
 regenerates = "Yes, Corepack downloads a package manager again when a project asks for it"
 risk = "low"
-paths.macos = ["$COREPACK_HOME", "~/.cache/node/corepack"]
+paths.macos = ["$COREPACK_HOME", "$XDG_CACHE_HOME/node/corepack", "~/.cache/node/corepack"]
 
 [[cache]]
 id = "node-gyp"

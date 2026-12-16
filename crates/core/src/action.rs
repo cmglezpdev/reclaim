@@ -366,15 +366,16 @@ fn run(
     })
 }
 
-/// Deletes the folder at `path` and everything in it. When a folder inside is
-/// read-only, as Go makes the folders of its module cache, it lets the owner
-/// write in and enter every folder inside and tries once more.
+/// Deletes the folder at `path` and everything in it. When it or a folder
+/// inside is read-only, as Go makes the folders of its module cache, it lets
+/// the owner read, write in and enter each of them and tries once more.
 fn delete(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
             let Ok(folder) = rustix::fs::open(path, NO_FOLLOW_DIR, Mode::empty()) else {
                 return Err(error);
             };
+            allow_owner_writes(&folder);
             allow_owner_writes_inside(&folder);
             fs::remove_dir_all(path)
         }
@@ -388,9 +389,17 @@ const NO_FOLLOW_DIR: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
-/// Adds owner write and execute permission to every folder inside `folder`,
-/// opening each from its parent and never through a link, so nothing outside
-/// `folder` changes. What cannot be changed is left as it is.
+/// Adds owner read, write and execute permission to an open folder. What
+/// cannot be changed is left as it is.
+fn allow_owner_writes(folder: impl AsFd) {
+    if let Ok(stat) = rustix::fs::fstat(&folder) {
+        let _ = rustix::fs::fchmod(&folder, Mode::from_raw_mode(stat.st_mode) | Mode::RWXU);
+    }
+}
+
+/// Adds owner read, write and execute permission to every folder inside
+/// `folder`, opening each from its parent and never through a link, so nothing
+/// outside `folder` changes.
 fn allow_owner_writes_inside(folder: impl AsFd) {
     let Ok(entries) = Dir::read_from(&folder) else {
         return;
@@ -403,10 +412,7 @@ fn allow_owner_writes_inside(folder: impl AsFd) {
         let Ok(inside) = rustix::fs::openat(&folder, name, NO_FOLLOW_DIR, Mode::empty()) else {
             continue;
         };
-        if let Ok(stat) = rustix::fs::fstat(&inside) {
-            let mode = Mode::from_raw_mode(stat.st_mode) | Mode::WUSR | Mode::XUSR;
-            let _ = rustix::fs::fchmod(&inside, mode);
-        }
+        allow_owner_writes(&inside);
         allow_owner_writes_inside(inside);
     }
 }
@@ -607,6 +613,18 @@ mod tests {
     fn deletes_a_cache_with_a_read_only_folder_inside() {
         let (platform, folder, id) = platform_with_cache(300);
         set_mode(&folder.join("data"), 0o555);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn deletes_a_cache_whose_own_folder_is_read_only() {
+        let (platform, folder, id) = platform_with_cache(300);
+        set_mode(&folder, 0o555);
         let registry = registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
