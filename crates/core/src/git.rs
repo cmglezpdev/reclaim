@@ -56,13 +56,23 @@ impl<'a> Git<'a> {
     }
 }
 
-/// The newest commit on any local branch, the remotes and the current branch
-/// of the checkout at `path`.
+/// The newest commit on any local branch or the checked-out commit, the
+/// remotes and the current branch of the checkout at `path`.
+///
+/// `--ignore-missing` lets `git log` ask for `HEAD` in a repo with no commits
+/// yet, where `HEAD` names nothing.
 ///
 /// Each fact is "Unknown" when git is missing or cannot answer.
 pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
     let ask = |args: &[&str]| git.and_then(|git| git.ask(path, args));
-    let last_commit = match ask(&["log", "-1", "--format=%cs", "--branches"]) {
+    let last_commit = match ask(&[
+        "log",
+        "-1",
+        "--format=%cs",
+        "--branches",
+        "--ignore-missing",
+        "HEAD",
+    ]) {
         Some(Answer::Yes(date)) if !date.is_empty() => date,
         Some(Answer::Yes(_)) => "No commits yet".to_owned(),
         _ => UNKNOWN.to_owned(),
@@ -215,6 +225,23 @@ mod tests {
                 ("Branch", "main"),
             ]
         );
+    }
+
+    #[test]
+    fn reads_the_last_commit_of_a_checkout_with_no_local_branch() {
+        let platform = platform_with_git();
+        let repo = TempDir::new().unwrap();
+        git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
+        git(
+            repo.path(),
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
+        git(repo.path(), &["checkout", "--quiet", "--detach"]);
+        git(repo.path(), &["branch", "--quiet", "-D", "main"]);
+
+        let facts = facts(Git::find(&platform).as_ref(), repo.path());
+
+        assert_eq!(values(&facts)[0], ("Last commit", "2026-11-02"));
     }
 
     #[test]
