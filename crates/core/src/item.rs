@@ -5,7 +5,7 @@ use specta::Type;
 
 use crate::{Locate, ToolCommand};
 
-/// Something the app shows: a folder, a cache, a repo, an app.
+/// Something the app shows: a folder, a cache, a repo, a Docker image.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -13,7 +13,13 @@ pub struct Item {
     /// What the item is, such as `user-caches`.
     pub kind: String,
     pub name: String,
+    /// Where the item's bytes are on disk: its folder, or for something
+    /// inside Docker, the disk file of Docker's VM.
     pub path: PathBuf,
+    /// What the item takes on disk, when its source knows better than a walk
+    /// of `path`: Docker for its images, containers and volumes, the blocks
+    /// a sparse VM disk really uses. The scan walks `path` only without it.
+    pub size: Option<Bytes>,
     /// Where the UI lists the item.
     pub section: Section,
     pub risk: Risk,
@@ -37,7 +43,7 @@ pub struct Item {
     pub verdict: Option<Verdict>,
 }
 
-/// Stable identity of an item, made from its kind and path.
+/// Stable identity of an item, made from its kind and its path or name.
 ///
 /// The UI sends ids back to name items; it never sends paths.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
@@ -46,6 +52,12 @@ pub struct ItemId(String);
 impl ItemId {
     pub fn new(kind: &str, path: &Path) -> Self {
         Self(format!("{kind}:{}", path.display()))
+    }
+
+    /// The id of an item that is not a folder, named by its source, such as
+    /// a Docker volume.
+    pub(crate) fn named(kind: &str, name: &str) -> Self {
+        Self(format!("{kind}:{name}"))
     }
 }
 
@@ -173,4 +185,12 @@ pub enum ActionKind {
     },
     /// Remove a git worktree with git, so its repo forgets it too.
     RemoveWorktree,
+    /// Remove it with the `docker` command, which refuses while a container
+    /// uses it.
+    Docker,
+    /// Start the engine the item belongs to, so Reclaim can list what it
+    /// holds. Only ever runs when the user asks.
+    Start {
+        command: ToolCommand,
+    },
 }

@@ -7,6 +7,7 @@ mod action;
 mod catalog;
 mod detect;
 mod discover;
+mod docker;
 mod forge;
 mod git;
 mod history;
@@ -28,6 +29,7 @@ pub use action::{
 pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
 pub use discover::Discovery;
+pub use docker::Docker;
 pub use item::{
     ActionKind, Bytes, Check, Fact, FactValue, Item, ItemId, Risk, Safety, Section, Timestamp,
     Verdict,

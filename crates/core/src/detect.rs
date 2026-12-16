@@ -239,6 +239,7 @@ impl JunkEntry {
             last_change: None,
             group: None,
             verdict: None,
+            size: None,
         }
     }
 }
@@ -332,6 +333,7 @@ pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
         last_change: None,
         group: None,
         verdict: None,
+        size: None,
     }
 }
 
