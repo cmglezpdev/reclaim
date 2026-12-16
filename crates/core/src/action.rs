@@ -88,18 +88,24 @@ pub enum StepResult {
 
 /// Plans cleaning the items with these ids, measuring each one now.
 ///
-/// Repeated ids count once. Items that are gone or cannot be cleaned are left
-/// out. Fails when the plan would clean a high-risk item together with any
+/// Repeated ids count once. Items that are gone, cannot be cleaned, or whose
+/// folder Reclaim may no longer delete are left out. Fails when the plan would clean a high-risk item together with any
 /// other item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
-    let (items, left_out) = select(registry, ids)?;
-    let steps: Vec<PlanStep> = items
-        .into_iter()
-        .map(|item| {
-            let size = measure_whole(&item.path).size;
-            step(item, size)
-        })
-        .collect();
+    let (items, mut left_out) = select(registry, ids)?;
+    let mut steps = Vec::new();
+    for item in items {
+        match moved(&item.path) {
+            Some(reason) => left_out.push(LeftOut {
+                id: item.id,
+                reason: reason.to_owned(),
+            }),
+            None => {
+                let size = measure_whole(&item.path).size;
+                steps.push(step(item, size));
+            }
+        }
+    }
     let total = Bytes(steps.iter().map(|step| step.size.0).sum());
     Ok(Plan {
         steps,
@@ -367,6 +373,22 @@ mod tests {
     }
 
     #[test]
+    fn leaves_out_a_cache_folder_reached_through_a_new_link() {
+        let (platform, _, id) = platform_with_cache(300);
+        let elsewhere = platform.root.join("elsewhere");
+        fs::rename(&platform.cache, &elsewhere).unwrap();
+        symlink(&elsewhere, &platform.cache).unwrap();
+        let registry = registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.total, Bytes(0));
+        assert_eq!(plan.left_out[0].id, id);
+        assert!(plan.left_out[0].reason.contains("real location changed"));
+    }
+
+    #[test]
     fn deletes_a_cache_folder_and_measures_what_it_freed() {
         let (platform, folder, id) = platform_with_cache(300);
         let registry = registry(platform);
@@ -560,6 +582,7 @@ mod tests {
 
         assert!(plan.steps.is_empty());
         assert_eq!(plan.left_out.len(), 1);
+        eprintln!("REASON {}", plan.left_out[0].reason);
         assert!(is_skipped(results(&outcome)[0]));
         assert!(temp.join("scratch").exists());
     }
@@ -602,8 +625,10 @@ mod tests {
         }
     }
 
-    fn deletable(name: &str, risk: Risk) -> Item {
-        let path = PathBuf::from("/nowhere").join(name);
+    /// A deletable item for a new, empty folder `name` inside `dir`.
+    fn deletable(dir: &Path, name: &str, risk: Risk) -> Item {
+        let path = dir.join(name);
+        fs::create_dir(&path).unwrap();
         Item {
             id: ItemId::new("fixed", &path),
             kind: "fixed".to_owned(),
@@ -618,10 +643,11 @@ mod tests {
 
     #[test]
     fn rejects_a_high_risk_item_in_bulk_but_plans_it_alone() {
-        let risky = deletable("risky", Risk::High);
-        let safe = deletable("safe", Risk::Low);
+        let platform = FakePlatform::new();
+        let risky = deletable(&platform.root, "risky", Risk::High);
+        let safe = deletable(&platform.root, "safe", Risk::Low);
         let registry = Registry::new(
-            Box::new(FakePlatform::new()),
+            Box::new(platform),
             vec![Box::new(Fixed(vec![risky.clone(), safe.clone()]))],
         );
 

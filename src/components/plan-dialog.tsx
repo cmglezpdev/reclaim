@@ -58,7 +58,7 @@ function plural(count: number, word: string) {
 
 /**
  * Plans deleting the items, shows the plan and runs it when the user agrees.
- * Calls `onDeleted` when the disk may have changed, with the ids that may be gone.
+ * Calls `onDeleted` when the disk may have changed, with the ids it deleted.
  */
 export function PlanDialog({
   ids,
@@ -121,7 +121,7 @@ export function PlanDialog({
         title: "Some items may have been deleted",
         message: `${errorMessage(error)} Reclaim is measuring everything again to show what is left.`,
       });
-      onDeleted(plan.steps.map((step) => step.id));
+      onDeleted([]);
     }
   }
 
