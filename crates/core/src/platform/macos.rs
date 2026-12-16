@@ -138,7 +138,8 @@ impl Platform for MacOs {
     /// the folders where installers put tools to the end of `PATH` either way.
     fn user_env(&self) -> &HashMap<OsString, OsString> {
         self.user_env.get_or_init(|| {
-            let mut vars = shell_env().unwrap_or_else(|| env::vars_os().collect());
+            let shell = env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+            let mut vars = shell_env(&shell).unwrap_or_else(|| env::vars_os().collect());
             let mut path: Vec<PathBuf> = vars
                 .get(OsStr::new("PATH"))
                 .map(|path| env::split_paths(path).collect())
@@ -162,14 +163,18 @@ impl Platform for MacOs {
 
 /// The environment a login, interactive shell ends up with, which is where
 /// version managers such as fnm or nvm put their tools on the `PATH`.
-fn shell_env() -> Option<HashMap<OsString, OsString>> {
-    let shell = env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+///
+/// The shell starts in `/`, so no project's settings, such as a direnv
+/// `.envrc`, load into the environment every tool command gets.
+fn shell_env(shell: &OsStr) -> Option<HashMap<OsString, OsString>> {
     let script = format!(
         "printf %s {}; exec /usr/bin/env -0",
         String::from_utf8_lossy(ENV_MARKER)
     );
     let output = process::run(
-        Command::new(shell).args(["-l", "-i", "-c", &script]),
+        Command::new(shell)
+            .args(["-l", "-i", "-c", &script])
+            .current_dir("/"),
         SHELL_TIME_LIMIT,
     )
     .ok()
@@ -231,7 +236,7 @@ fn hex_byte(high: u8, low: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use std::fs::{self, File};
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::Stdio;
     use std::thread;
 
@@ -339,6 +344,25 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "hdiutil {args:?} failed");
+    }
+
+    #[test]
+    fn the_login_shell_starts_in_the_root_folder() {
+        let dir = TempDir::new().unwrap();
+        let shell = dir.path().join("shell");
+        fs::write(
+            &shell,
+            "#!/bin/sh\nSTARTED_IN=$(pwd -P) exec /bin/sh -c \"$4\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let vars = shell_env(shell.as_os_str()).unwrap();
+
+        assert_eq!(
+            vars.get(OsStr::new("STARTED_IN")),
+            Some(&OsString::from("/"))
+        );
     }
 
     #[test]
