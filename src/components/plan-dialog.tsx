@@ -277,7 +277,7 @@ function PlannedView({
       )}
       {notes.length > 0 && (
         <Alert>
-          <AlertTitle>It may free less</AlertTitle>
+          <AlertTitle>Before you clean</AlertTitle>
           <AlertDescription>
             <ul>
               {notes.map((note) => (
