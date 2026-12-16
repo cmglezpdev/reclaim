@@ -14,6 +14,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { VerdictBadge } from "@/components/verdict";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatAge, formatBytes, formatDate, formatFact } from "@/lib/format";
 import {
@@ -82,6 +83,7 @@ export function ItemsTable({
       0,
     );
   const dated = items.some((item) => item.lastChange != null);
+  const judged = items.some((item) => item.verdict != null);
 
   function toggle(id: ItemId) {
     setExpanded((current) => {
@@ -108,6 +110,7 @@ export function ItemsTable({
           <TableHead>Kind</TableHead>
           <TableHead className="w-48">Size</TableHead>
           <TableHead>Risk</TableHead>
+          {judged && <TableHead>Verdict</TableHead>}
           {dated && <TableHead>Last change</TableHead>}
           <TableHead>Key fact</TableHead>
         </TableRow>
@@ -183,6 +186,11 @@ export function ItemsTable({
               <TableCell>
                 <RiskBadge risk={item.risk} />
               </TableCell>
+              {judged && (
+                <TableCell>
+                  {item.verdict && <VerdictBadge verdict={item.verdict} />}
+                </TableCell>
+              )}
               {dated && (
                 <TableCell
                   className="text-muted-foreground"

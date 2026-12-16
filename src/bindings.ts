@@ -15,6 +15,14 @@ export const commands = {
 	 */
 	listItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("list_items", undefined, options),
 	/**
+	 * Checks whether each worktree of the last search is safe to delete, and
+	 * returns those worktrees with their verdicts.
+	 * 
+	 * Runs off the main thread and after `list_items`, so the list shows first:
+	 * it asks GitHub or Azure DevOps about each branch over the network.
+	 */
+	inspectItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("inspect_items", undefined, options),
+	/**
 	 * Measures every item on a background thread and streams what it finds.
 	 * 
 	 * Returns at once; the last event on `on_event` is `finished`. The scan stops
@@ -89,6 +97,15 @@ locate: Locate } |
 /**  A size on disk, in bytes. */
 export type Bytes = number;
 
+/**
+ *  One thing Reclaim checked before calling an item safe to remove, such as
+ *  "No uncommitted changes".
+ */
+export type Check = {
+	safety: Safety,
+	text: string,
+};
+
 /**  A labeled piece of information about an item. */
 export type Fact = {
 	label: string,
@@ -127,6 +144,12 @@ export type Item = {
 	 *  The repo can be anywhere, or gone.
 	 */
 	group?: string | null,
+	/**
+	 *  Whether removing the item loses nothing the user could want, once
+	 *  Reclaim has checked. `None` until it has, or if it never checks
+	 *  items of this kind.
+	 */
+	verdict?: Verdict | null,
 };
 
 /**
@@ -190,6 +213,11 @@ export type PlanStep = {
 /**  How much the user could lose by removing an item. */
 export type Risk = "low" | "medium" | "high";
 
+/**  How safe removing an item is, from best to worst. */
+export type Safety = "safe" | 
+/**  Reclaim could not check, so it keeps the item. */
+"unknown" | "notSafe";
+
 /**  What a scan reports while it measures items. */
 export type ScanEvent = 
 /**  The item is being measured and has this much so far. */
@@ -237,6 +265,17 @@ export type Timestamp = number;
  *  Commands run directly, never through a shell.
  */
 export type ToolCommand = string[];
+
+/**
+ *  Whether removing an item is safe, and the checks that decided it.
+ * 
+ *  Its safety is always the worst safety of its checks, so a single check
+ *  that is not safe, or that Reclaim could not make, keeps the item.
+ */
+export type Verdict = {
+	safety: Safety,
+	checks: Check[],
+};
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
