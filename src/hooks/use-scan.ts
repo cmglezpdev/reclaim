@@ -67,7 +67,10 @@ function withMeasurement(
   };
 }
 
-/** Lists every item and measures it, live. Starts on mount; `rescan` runs it again. */
+/**
+ * Lists every item and measures it, live. Starts on mount; `rescan` runs it
+ * again, and a newer scan replaces one still running.
+ */
 export function useScan() {
   const [state, dispatch] = useReducer(reduce, {
     items: [],

@@ -68,7 +68,7 @@ export function PlanDialog({
   items: Item[];
   open: boolean;
   onClose: () => void;
-  onDeleted: () => void;
+  onDeleted: (outcome: Outcome) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ step: "planning" });
 
@@ -91,7 +91,7 @@ export function PlanDialog({
         plan.steps.map((step) => step.id),
       );
       setStage({ step: "done", plan, outcome });
-      onDeleted();
+      onDeleted(outcome);
     } catch (error) {
       setStage({ step: "failed", message: errorMessage(error) });
     }
@@ -105,11 +105,14 @@ export function PlanDialog({
     );
   }
 
-  const busy = stage.step === "planning" || stage.step === "deleting";
+  const deleting = stage.step === "deleting";
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="sm:max-w-xl" showCloseButton={!busy}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => !next && !deleting && onClose()}
+    >
+      <DialogContent className="sm:max-w-xl" showCloseButton={!deleting}>
         {stage.step === "planning" && (
           <Waiting
             title="Review plan"
