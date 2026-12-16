@@ -221,7 +221,7 @@ struct Unpushed {
 }
 
 /// The remote branch a worktree's branch tracks. Without one, the count of
-/// unpushed commits is of commits on no remote branch at all.
+/// unpushed commits is of commits on no remote and no other local branch.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Upstream {
     Tracked,
@@ -229,6 +229,8 @@ enum Upstream {
     /// was merged and the remote branch deleted.
     Gone,
     None,
+    /// No branch is checked out, only a commit.
+    Detached,
 }
 
 /// What describing worktrees needs, gathered once per search.
@@ -493,45 +495,52 @@ impl<'a> Facts<'a> {
         Some(count)
     }
 
+    /// The worktree's commits on no remote. Without an upstream, commits
+    /// another local branch holds do not count either, since removing a
+    /// worktree keeps every branch.
     fn unpushed(&self, path: &Path) -> Option<Unpushed> {
         let git = self.git?;
-        let (upstream, range): (Upstream, &[&str]) =
-            match git.ask(path, &["rev-parse", "--verify", "--quiet", "@{upstream}"])? {
-                Answer::Yes(_) => (Upstream::Tracked, &["@{upstream}..HEAD"]),
-                Answer::No => (
-                    self.lost_upstream(path).unwrap_or(Upstream::None),
-                    &["HEAD", "--not", "--remotes"],
-                ),
+        if let Answer::Yes(_) =
+            git.ask(path, &["rev-parse", "--verify", "--quiet", "@{upstream}"])?
+        {
+            let Answer::Yes(commits) =
+                git.ask(path, &["rev-list", "--count", "@{upstream}..HEAD"])?
+            else {
+                return None;
             };
-        let args: Vec<&str> = ["rev-list", "--count"]
-            .iter()
-            .chain(range)
-            .copied()
-            .collect();
+            return Some(Unpushed {
+                upstream: Upstream::Tracked,
+                commits: commits.parse().ok()?,
+            });
+        }
+        let Answer::Yes(branches) = git.ask(
+            path,
+            &[
+                "for-each-ref",
+                "--format=%(HEAD)%(refname:strip=2)\t%(upstream)",
+                "refs/heads",
+            ],
+        )?
+        else {
+            return None;
+        };
+        let current = branches
+            .lines()
+            .find_map(|line| line.strip_prefix('*')?.split_once('\t'));
+        let (upstream, exclude) = match current {
+            Some((branch, "")) => (Upstream::None, Some(format!("--exclude={branch}"))),
+            Some((branch, _)) => (Upstream::Gone, Some(format!("--exclude={branch}"))),
+            None => (Upstream::Detached, None),
+        };
+        let mut args = vec!["rev-list", "--count", "HEAD", "--not", "--remotes"];
+        args.extend(exclude.as_deref());
+        args.push("--branches");
         let Answer::Yes(commits) = git.ask(path, &args)? else {
             return None;
         };
         Some(Unpushed {
             upstream,
             commits: commits.parse().ok()?,
-        })
-    }
-
-    /// [`Upstream::Gone`] if the branch checked out at `path` names an
-    /// upstream that does not exist, [`Upstream::None`] if it names none.
-    fn lost_upstream(&self, path: &Path) -> Option<Upstream> {
-        let Answer::Yes(branches) = self.git?.ask(
-            path,
-            &["for-each-ref", "--format=%(HEAD)%(upstream)", "refs/heads"],
-        )?
-        else {
-            return None;
-        };
-        let current = branches.lines().find_map(|line| line.strip_prefix('*'))?;
-        Some(if current.is_empty() {
-            Upstream::None
-        } else {
-            Upstream::Gone
         })
     }
 
@@ -577,10 +586,11 @@ impl Unpushed {
             Upstream::Tracked => return count(self.commits),
             Upstream::Gone => "the remote branch it tracked is gone",
             Upstream::None => "its branch has no upstream",
+            Upstream::Detached => "no branch is checked out",
         };
         match self.commits {
             0 => format!("None, but {why}"),
-            commits => format!("{commits} on no remote, and {why}"),
+            commits => format!("{commits} on no remote or other branch, and {why}"),
         }
     }
 }
@@ -848,16 +858,46 @@ mod tests {
             (
                 Risk::High,
                 "None".into(),
-                "1 on no remote, and its branch has no upstream".into()
+                "1 on no remote or other branch, and its branch has no upstream".into()
             )
         );
         assert_eq!(
             fact(&merged, "Unpushed commits"),
-            "1 on no remote, and the remote branch it tracked is gone"
+            "1 on no remote or other branch, and the remote branch it tracked is gone"
         );
         assert_eq!(fact(&clean, "Branch"), "clean");
         assert_eq!(fact(&clean, "Repo"), app.to_str().unwrap());
         assert_eq!(clean.group.as_deref(), app.to_str());
+    }
+
+    #[test]
+    fn counts_as_unpushed_only_commits_no_other_branch_holds_in_a_repo_with_no_remote() {
+        let platform = FakePlatform::with_git();
+        let app = platform.root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        git(&app, &["init", "--quiet", "--initial-branch=main"]);
+        for message in ["first", "second"] {
+            git(&app, &["commit", "--quiet", "--allow-empty", "-m", message]);
+        }
+        let fresh = platform.root.join("fresh");
+        let fresh_item = worktree(&app, &fresh, &["-b", "fresh"]);
+        let detached = platform.root.join("detached");
+        let detached_item = worktree(&app, &detached, &["--detach"]);
+        git(
+            &detached,
+            &["commit", "--quiet", "--allow-empty", "-m", "loose"],
+        );
+
+        let unpushed = [fresh_item, detached_item]
+            .map(|item| fact(&described(&platform, item), "Unpushed commits").to_owned());
+
+        assert_eq!(
+            unpushed,
+            [
+                "None, but its branch has no upstream",
+                "1 on no remote or other branch, and no branch is checked out",
+            ]
+        );
     }
 
     #[test]
