@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tempfile::TempDir;
 
@@ -20,8 +21,10 @@ pub struct FakePlatform {
     pub cache: PathBuf,
     pub temp: PathBuf,
     pub data: PathBuf,
-    /// What `open_files` reports; `None` makes it fail.
-    pub open_files: Option<Vec<PathBuf>>,
+    /// What each call to `open_files` reports, in turn, the last one again
+    /// once they run out; `None` makes that call fail.
+    pub open_files: Vec<Option<Vec<PathBuf>>>,
+    open_files_calls: AtomicUsize,
 }
 
 impl FakePlatform {
@@ -38,7 +41,8 @@ impl FakePlatform {
             root,
             cache,
             temp,
-            open_files: Some(Vec::new()),
+            open_files: vec![Some(Vec::new())],
+            open_files_calls: AtomicUsize::new(0),
         }
     }
 }
@@ -69,7 +73,8 @@ impl Platform for FakePlatform {
     }
 
     fn open_files(&self) -> io::Result<Vec<PathBuf>> {
-        self.open_files
+        let call = self.open_files_calls.fetch_add(1, Ordering::Relaxed);
+        self.open_files[call.min(self.open_files.len() - 1)]
             .clone()
             .ok_or_else(|| io::Error::other("lsof is missing"))
     }

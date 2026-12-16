@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -5,7 +6,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::history::History;
-use crate::{ActionKind, Bytes, Item, ItemId, Platform, Registry, Risk, measure};
+use crate::{ActionKind, Bytes, Item, ItemId, Measurement, Platform, Registry, Risk, measure};
 
 /// What cleaning some items would do. Making a plan touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -85,12 +86,32 @@ pub enum StepResult {
 
 /// Plans cleaning the items with these ids, measuring each one now.
 ///
-/// Items that are gone or cannot be cleaned are left out. Fails when the plan
-/// would clean a high-risk item together with any other item.
+/// Repeated ids count once. Items that are gone or cannot be cleaned are left
+/// out. Fails when the plan would clean a high-risk item together with any
+/// other item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
+    let (items, left_out) = select(registry, ids)?;
+    let steps: Vec<PlanStep> = items
+        .into_iter()
+        .map(|item| {
+            let size = measure(&item.path, |_, _| {}).size;
+            step(item, size)
+        })
+        .collect();
+    let total = Bytes(steps.iter().map(|step| step.size.0).sum());
+    Ok(Plan {
+        steps,
+        left_out,
+        total,
+    })
+}
+
+/// The items a plan for these ids would clean, in order, and those it leaves out.
+fn select(registry: &Registry, ids: &[ItemId]) -> Result<(Vec<Item>, Vec<LeftOut>), PlanError> {
+    let mut seen = HashSet::new();
     let mut items = Vec::new();
     let mut left_out = Vec::new();
-    for id in ids {
+    for id in ids.iter().filter(|id| seen.insert(*id)) {
         match registry.find(id) {
             None => left_out.push(LeftOut {
                 id: id.clone(),
@@ -112,19 +133,12 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     if items.len() > 1 && !high_risk.is_empty() {
         return Err(PlanError::BulkHighRisk { names: high_risk });
     }
-
-    let steps: Vec<PlanStep> = items.into_iter().map(step).collect();
-    let total = Bytes(steps.iter().map(|step| step.size.0).sum());
-    Ok(Plan {
-        steps,
-        left_out,
-        total,
-    })
+    Ok((items, left_out))
 }
 
-fn step(item: Item) -> PlanStep {
+fn step(item: Item, size: Bytes) -> PlanStep {
     PlanStep {
-        size: measure(&item.path, |_, _| {}).size,
+        size,
         id: item.id,
         kind: item.kind,
         name: item.name,
@@ -134,17 +148,17 @@ fn step(item: Item) -> PlanStep {
     }
 }
 
-/// Plans the items again from their ids and runs the plan.
+/// Selects the items again from their ids and cleans them one at a time.
 ///
-/// Right before each step it checks again that the folder is the same and that
-/// no process has a file open inside it, and skips the step otherwise. Every
-/// step that gets that far is recorded in the history.
+/// Right before each step it measures the folder, checks again that it is the
+/// same folder, that it holds no other volume and that no process has a file
+/// open inside it, and skips the step otherwise. Every step that gets that far
+/// is recorded in the history.
 pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
-    let plan = plan(registry, ids)?;
+    let (items, left_out) = select(registry, ids)?;
     let platform = registry.platform();
     let mut outcome = Outcome {
-        steps: plan
-            .left_out
+        steps: left_out
             .into_iter()
             .map(|left_out| StepOutcome {
                 id: left_out.id,
@@ -156,51 +170,50 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
         ..Outcome::default()
     };
 
-    let mut ready = platform
-        .open_files()
-        .map_err(|error| format!("Could not check whether it is in use: {error}"))
-        .and_then(|open_files| {
-            let history = History::open(platform.data_dir())
-                .map_err(|error| format!("Could not open the history file: {error}"))?;
-            Ok((open_files, history))
-        });
-
-    for step in plan.steps {
-        let (result, recorded) = match &mut ready {
-            Err(reason) => (
-                StepResult::Skipped {
-                    reason: reason.clone(),
-                },
-                Ok(()),
-            ),
-            Ok((open_files, history)) => {
-                let result = run(platform, &step, open_files);
-                let recorded = history.record(&step, &result);
-                (result, recorded)
+    let mut history = History::open(platform.data_dir())
+        .map_err(|error| format!("Could not open the history file: {error}"));
+    for item in items {
+        let id = item.id.clone();
+        let result = match &mut history {
+            Err(reason) => StepResult::Skipped {
+                reason: reason.clone(),
+            },
+            Ok(file) => {
+                let measurement = measure(&item.path, |_, _| {});
+                let step = step(item, measurement.size);
+                let result = run(platform, &step, &measurement);
+                if let Err(error) = file.record(&step, &result) {
+                    history = Err(format!(
+                        "Reclaim stopped because it could not write the history file: {error}"
+                    ));
+                }
+                if let StepResult::Done { freed } | StepResult::Failed { freed, .. } = result {
+                    outcome.estimated.0 += step.size.0;
+                    outcome.freed.0 += freed.0;
+                }
+                result
             }
         };
-        if let Err(error) = recorded {
-            ready = Err(format!(
-                "Reclaim stopped because it could not write the history file: {error}"
-            ));
-        }
-        if let StepResult::Done { freed } | StepResult::Failed { freed, .. } = result {
-            outcome.estimated.0 += step.size.0;
-            outcome.freed.0 += freed.0;
-        }
-        outcome.steps.push(StepOutcome {
-            id: step.id,
-            result,
-        });
+        outcome.steps.push(StepOutcome { id, result });
     }
     Ok(outcome)
 }
 
-fn run(platform: &dyn Platform, step: &PlanStep, open_files: &[PathBuf]) -> StepResult {
+fn run(platform: &dyn Platform, step: &PlanStep, measurement: &Measurement) -> StepResult {
     let skipped = |reason: String| StepResult::Skipped { reason };
     if let Some(reason) = changed(&step.path) {
         return skipped(reason.to_owned());
     }
+    if measurement.other_volumes > 0 {
+        return skipped(
+            "It holds another disk or volume mounted inside it, which Reclaim never deletes."
+                .to_owned(),
+        );
+    }
+    let open_files = match platform.open_files() {
+        Ok(open_files) => open_files,
+        Err(error) => return skipped(format!("Could not check whether it is in use: {error}")),
+    };
     if let Some(file) = open_files.iter().find(|file| file.starts_with(&step.path)) {
         return skipped(format!("It is in use: {} is open.", file.display()));
     }
@@ -371,7 +384,7 @@ mod tests {
     #[test]
     fn skips_a_folder_with_a_file_open_inside() {
         let (mut platform, folder, id) = platform_with_cache(10);
-        platform.open_files = Some(vec![folder.join("data/blob")]);
+        platform.open_files = vec![Some(vec![folder.join("data/blob")])];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
@@ -383,7 +396,7 @@ mod tests {
     #[test]
     fn a_file_open_in_a_sibling_with_a_longer_name_does_not_block() {
         let (mut platform, folder, id) = platform_with_cache(10);
-        platform.open_files = Some(vec![platform.cache.join("com.example.app2/file")]);
+        platform.open_files = vec![Some(vec![platform.cache.join("com.example.app2/file")])];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
@@ -395,13 +408,66 @@ mod tests {
     #[test]
     fn skips_everything_when_it_cannot_check_what_is_in_use() {
         let (mut platform, folder, id) = platform_with_cache(10);
-        platform.open_files = None;
+        platform.open_files = vec![None];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
 
         assert!(is_skipped(results(&outcome)[0]));
         assert!(folder.exists());
+    }
+
+    /// A platform with two app cache folders, `a` and `b`, of 10 bytes each.
+    fn platform_with_two_caches() -> (FakePlatform, [PathBuf; 2], [ItemId; 2]) {
+        let platform = FakePlatform::new();
+        let folders = ["a", "b"].map(|name| platform.cache.join(name));
+        for folder in &folders {
+            write_bytes(&folder.join("blob"), 10);
+        }
+        let ids = folders
+            .clone()
+            .map(|folder| ItemId::new("app-cache", &folder));
+        (platform, folders, ids)
+    }
+
+    #[test]
+    fn catches_a_file_opened_after_the_cleanup_started() {
+        let (mut platform, [_, b], ids) = platform_with_two_caches();
+        platform.open_files = vec![Some(Vec::new()), Some(vec![b.join("blob")])];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &ids).unwrap();
+
+        assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
+        assert!(is_skipped(results(&outcome)[1]));
+        assert!(b.join("blob").exists());
+    }
+
+    #[test]
+    fn skips_only_the_step_whose_in_use_check_failed() {
+        let (mut platform, [a, b], ids) = platform_with_two_caches();
+        platform.open_files = vec![None, Some(Vec::new())];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &ids).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(matches!(results(&outcome)[1], StepResult::Done { .. }));
+        assert!(a.join("blob").exists());
+        assert!(!b.exists());
+    }
+
+    #[test]
+    fn counts_a_repeated_id_once() {
+        let (platform, _, id) = platform_with_cache(300);
+        let registry = registry(platform);
+        let ids = [id.clone(), id];
+
+        let plan = plan(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids).unwrap();
+
+        assert_eq!((plan.steps.len(), plan.total), (1, Bytes(300)));
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
     }
 
     #[test]

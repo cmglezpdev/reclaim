@@ -22,6 +22,9 @@ pub struct Measurement {
     pub files: u64,
     /// Entries that could not be read, usually for lack of permission.
     pub unreadable: u64,
+    /// Folders inside that belong to another volume, such as a disk mounted
+    /// there. The walk does not enter them.
+    pub other_volumes: u64,
 }
 
 /// What a scan reports while it measures items.
@@ -140,6 +143,9 @@ fn measure_every(
             continue;
         };
         if metadata.is_dir() {
+            if metadata.dev() != root_device {
+                total.other_volumes += 1;
+            }
             continue;
         }
         if metadata.nlink() > 1 && !seen_links.insert((metadata.dev(), metadata.ino())) {
@@ -206,7 +212,8 @@ mod tests {
             Measurement {
                 size: Bytes(100),
                 files: 4,
-                unreadable: 0
+                unreadable: 0,
+                other_volumes: 0
             }
         );
     }
@@ -258,7 +265,8 @@ mod tests {
             Measurement {
                 size: Bytes(10),
                 files: 1,
-                unreadable: 1
+                unreadable: 1,
+                other_volumes: 0
             }
         );
     }
