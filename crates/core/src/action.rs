@@ -1,10 +1,13 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
+use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rustix::fs::{Dir, Mode, OFlags};
 use serde::Serialize;
 use specta::Type;
 
@@ -345,7 +348,7 @@ fn run(
     }
 
     let cleaned = match &step.action {
-        StepAction::Delete => fs::remove_dir_all(&step.path).map_err(|error| error.to_string()),
+        StepAction::Delete => delete(&step.path).map_err(|error| error.to_string()),
         StepAction::RunTool {
             command,
             executable,
@@ -361,6 +364,51 @@ fn run(
         Ok(()) => StepResult::Done { freed },
         Err(error) => StepResult::Failed { error, freed },
     })
+}
+
+/// Deletes the folder at `path` and everything in it. When a folder inside is
+/// read-only, as Go makes the folders of its module cache, it lets the owner
+/// write in and enter every folder inside and tries once more.
+fn delete(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let Ok(folder) = rustix::fs::open(path, NO_FOLLOW_DIR, Mode::empty()) else {
+                return Err(error);
+            };
+            allow_owner_writes_inside(&folder);
+            fs::remove_dir_all(path)
+        }
+        result => result,
+    }
+}
+
+/// Opens only a real folder, never a link to one.
+const NO_FOLLOW_DIR: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+/// Adds owner write and execute permission to every folder inside `folder`,
+/// opening each from its parent and never through a link, so nothing outside
+/// `folder` changes. What cannot be changed is left as it is.
+fn allow_owner_writes_inside(folder: impl AsFd) {
+    let Ok(entries) = Dir::read_from(&folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let Ok(inside) = rustix::fs::openat(&folder, name, NO_FOLLOW_DIR, Mode::empty()) else {
+            continue;
+        };
+        if let Ok(stat) = rustix::fs::fstat(&inside) {
+            let mode = Mode::from_raw_mode(stat.st_mode) | Mode::WUSR | Mode::XUSR;
+            let _ = rustix::fs::fchmod(&inside, mode);
+        }
+        allow_owner_writes_inside(inside);
+    }
 }
 
 /// Why Reclaim may not clean the folder at `path` now, if it may not.
@@ -471,7 +519,7 @@ fn changed(path: &Path) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
@@ -549,6 +597,42 @@ mod tests {
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
         assert_eq!((outcome.estimated, outcome.freed), (Bytes(300), Bytes(300)));
         assert!(!folder.exists());
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn deletes_a_cache_with_a_read_only_folder_inside() {
+        let (platform, folder, id) = platform_with_cache(300);
+        set_mode(&folder.join("data"), 0o555);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn never_makes_a_folder_outside_writable_through_a_link() {
+        let (platform, folder, id) = platform_with_cache(10);
+        let elsewhere = TempDir::new().unwrap();
+        let outside = elsewhere.path().join("read-only");
+        fs::create_dir(&outside).unwrap();
+        set_mode(&outside, 0o555);
+        symlink(&outside, folder.join("data/link")).unwrap();
+        set_mode(&folder.join("data"), 0o555);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let mode = fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+        set_mode(&outside, 0o755);
+        assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
+        assert!(!folder.exists());
+        assert_eq!(mode, 0o555);
     }
 
     #[test]
