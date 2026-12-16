@@ -41,7 +41,7 @@ const searching = {
 };
 
 export default function App() {
-  const { items, measurements, scanning, error, rescan } = useScan();
+  const { items, measurements, scanning, listing, error, rescan } = useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
@@ -111,7 +111,7 @@ export default function App() {
     const sectionItems = items.filter((item) => item.section === view);
     if (sectionItems.length === 0) {
       const empty =
-        scanning && view === "projects" ? searching : emptyViews[view];
+        listing && view === "projects" ? searching : emptyViews[view];
       return (
         <Empty>
           <EmptyHeader>

@@ -13,6 +13,8 @@ type ScanState = {
   items: Item[];
   measurements: Measurements;
   scanning: boolean;
+  /** True until the engine has listed the items, which includes the search for projects. */
+  listing: boolean;
   /** Why the last scan stopped early, or null. */
   error: string | null;
 };
@@ -26,7 +28,7 @@ type ScanAction =
 function reduce(state: ScanState, action: ScanAction): ScanState {
   switch (action.type) {
     case "requested":
-      return { ...state, scanning: true, error: null };
+      return { ...state, scanning: true, listing: true, error: null };
     case "listed":
       return {
         items: action.items,
@@ -34,10 +36,16 @@ function reduce(state: ScanState, action: ScanAction): ScanState {
           action.items.map((item) => [item.id, { status: "pending" }]),
         ),
         scanning: true,
+        listing: false,
         error: null,
       };
     case "failed":
-      return { ...state, scanning: false, error: action.error };
+      return {
+        ...state,
+        scanning: false,
+        listing: false,
+        error: action.error,
+      };
     case "progress":
       return withMeasurement(state, action.id, {
         status: "measuring",
@@ -76,6 +84,7 @@ export function useScan() {
     items: [],
     measurements: {},
     scanning: true,
+    listing: true,
     error: null,
   });
 
