@@ -97,17 +97,16 @@ impl Provider for CatalogCaches {
             .iter()
             .zip(self.located(platform))
             .filter_map(|(entry, located)| {
-                let defaults = entry
-                    .paths
-                    .get(platform.id())
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|template| expand(template, platform));
-                let path = located
-                    .clone()
-                    .into_iter()
-                    .chain(defaults)
-                    .find_map(real_folder)?;
+                let path = match located {
+                    Some(located) => real_folder(located.clone()),
+                    None => entry
+                        .paths
+                        .get(platform.id())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|template| expand(template, platform))
+                        .find_map(real_folder),
+                }?;
                 Some(entry.item(path))
             })
             .collect()
@@ -364,6 +363,18 @@ paths.fake = ["~/x"]"#;
         );
 
         assert_eq!(paths(&items(TWO_PLACES, &platform)), [moved.join("data")]);
+    }
+
+    #[test]
+    fn trusts_only_the_tool_when_it_answers() {
+        let platform = FakePlatform::new();
+        fs::create_dir_all(platform.root.join("default")).unwrap();
+        platform.install_tool(
+            "tool",
+            &format!("echo {}", platform.root.join("gone").display()),
+        );
+
+        assert!(items(TWO_PLACES, &platform).is_empty());
     }
 
     #[test]

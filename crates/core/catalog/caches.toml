@@ -6,10 +6,12 @@
 # regenerates  How the cache comes back after cleaning.
 # risk         "low", "medium" or "high".
 # locate       Optional. A command that prints where the cache is. Reclaim asks it once,
-#              when the tool is installed, and adds `subfolder` to what it prints.
-# paths.<os>   Where the cache is by default, tried in order after `locate`. A path starts
-#              with `/`, `~/` (the home folder) or `$VAR/` (an environment variable that
-#              must be set). <os> is a platform id: "macos" (later "linux", "windows").
+#              when the tool is installed, and adds `subfolder` to what it prints. When
+#              the tool answers, its answer is the only place Reclaim looks.
+# paths.<os>   Where the cache is by default, tried in order when `locate` gets no answer.
+#              A path starts with `/`, `~/` (the home folder) or `$VAR/` (an environment
+#              variable that must be set). <os> is a platform id: "macos" (later "linux",
+#              "windows").
 # clean        Optional. The tool's own clean command. Without it, cleaning deletes the
 #              folder. If the tool is not installed, Reclaim cleans nothing.
 #
@@ -77,7 +79,6 @@ regenerates = "Yes, Homebrew downloads again what it reinstalls"
 risk = "low"
 locate = { command = ["brew", "--cache"] }
 paths.macos = ["~/Library/Caches/Homebrew"]
-clean = ["brew", "cleanup", "--prune=all"]
 
 [[cache]]
 id = "go-build"
