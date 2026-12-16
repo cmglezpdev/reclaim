@@ -1,10 +1,11 @@
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::process::{Pid, Signal, kill_process_group};
+use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
 /// How long a stopped command gets to exit after `SIGTERM` before `SIGKILL`.
 const GRACE: Duration = Duration::from_secs(5);
@@ -16,15 +17,21 @@ pub(crate) struct Finished {
     pub stderr: Vec<u8>,
 }
 
-/// A child process in its own process group. Dropping it kills the group and
-/// reaps the child, so no early return leaves the child, or what it started,
-/// running.
+/// A child process in its own session, and so its own process group.
+/// Dropping it kills the group and reaps the child, so no early return leaves
+/// the child, or what it started, running.
 pub(crate) struct Reaped(Child);
 
 impl Reaped {
-    /// Starts `command` in a new process group.
+    /// Starts `command` in a new session, with no controlling terminal, so a
+    /// shell that reads or sets up the terminal never stops waiting for it.
     pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
-        command.process_group(0).spawn().map(Self)
+        // SAFETY: setsid is async-signal-safe and the error is an errno, so the
+        // closure allocates nothing between fork and exec.
+        unsafe {
+            command.pre_exec(|| setsid().map(drop).map_err(Into::into));
+        }
+        command.spawn().map(Self)
     }
 
     /// Sends `signal` to the child's process group. A group that is already
@@ -44,10 +51,13 @@ impl Drop for Reaped {
 /// Runs `command` with no input and stops it if it runs longer than `limit`.
 ///
 /// The command runs in its own process group. Whatever it started and left
-/// running is killed once it exits, so nothing holds its output open. Fails
-/// with `TimedOut` when it had to be stopped: it gets `SIGTERM` first, then
-/// `SIGKILL` if it is still running after a grace period.
+/// running in that group is killed once it exits. Fails with `TimedOut` when
+/// it had to be stopped: it gets `SIGTERM` first, then `SIGKILL` if it is
+/// still running after a grace period. Also fails with `TimedOut` when
+/// something it started outside its group still holds its output open at the
+/// time limit; that output is lost.
 pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Finished> {
+    let deadline = Instant::now() + limit;
     let mut child = Reaped::spawn(
         command
             .stdin(Stdio::null())
@@ -56,29 +66,41 @@ pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Finished
     )?;
     let stdout = read_all(child.0.stdout.take().expect("stdout is piped"));
     let stderr = read_all(child.0.stderr.take().expect("stderr is piped"));
+    let timed_out = |what: &str| {
+        io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{what} longer than {} seconds", limit.as_secs()),
+        )
+    };
 
     let Some(status) = wait(&mut child.0, limit)? else {
         child.signal(Signal::TERM);
         wait(&mut child.0, GRACE)?;
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            format!("it ran longer than {} seconds", limit.as_secs()),
-        ));
+        return Err(timed_out("it ran"));
     };
     drop(child);
+    let output = |reader: Receiver<io::Result<Vec<u8>>>| {
+        reader
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| timed_out("its output stayed open"))?
+    };
     Ok(Finished {
         status,
-        stdout: stdout.join().expect("the reader never panics")?,
-        stderr: stderr.join().expect("the reader never panics")?,
+        stdout: output(stdout)?,
+        stderr: output(stderr)?,
     })
 }
 
-/// Reads a pipe to its end on its own thread, so a full pipe never blocks the child.
-fn read_all(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<io::Result<Vec<u8>>> {
+/// Reads a pipe to its end on its own thread, so a full pipe never blocks the
+/// child. The thread sends what it read once the pipe closes; nobody waits
+/// for a pipe that never closes.
+fn read_all(mut pipe: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
         let mut output = Vec::new();
-        pipe.read_to_end(&mut output).map(|_| output)
-    })
+        let _ = sender.send(pipe.read_to_end(&mut output).map(|_| output));
+    });
+    receiver
 }
 
 /// The child's exit status, or `None` if it is still running after `limit`.
@@ -99,7 +121,7 @@ fn wait(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
 mod tests {
     use std::fs;
 
-    use rustix::process::test_kill_process;
+    use rustix::process::{kill_process, test_kill_process};
     use tempfile::TempDir;
 
     use super::*;
@@ -129,6 +151,30 @@ mod tests {
 
         assert_eq!(finished.stdout, b"done\n");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn returns_by_the_time_limit_when_something_outside_its_group_holds_its_output() {
+        let dir = TempDir::new().unwrap();
+        let pid_file = dir.path().join("pid");
+        let script = format!(
+            "use POSIX; if (my $pid = fork) {{ open my $f, '>', '{}'; print $f $pid; close $f; \
+             print qq(done\\n) }} else {{ POSIX::setsid(); sleep 30; exit }}",
+            pid_file.display()
+        );
+        let started = Instant::now();
+
+        let error = run(
+            Command::new("/usr/bin/perl").args(["-e", &script]),
+            Duration::from_secs(1),
+        )
+        .err()
+        .unwrap();
+
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let escaped: i32 = fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        let _ = kill_process(Pid::from_raw(escaped).unwrap(), Signal::KILL);
     }
 
     #[test]
