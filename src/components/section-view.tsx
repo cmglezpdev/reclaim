@@ -49,7 +49,8 @@ export function SectionView({
   const [unchanged, setUnchanged] = useState({ days: 0, before: 0 });
   const isShown = (item: Item) =>
     unchanged.days === 0 ||
-    (item.lastChange != null && item.lastChange < unchanged.before);
+    item.lastChange == null ||
+    item.lastChange < unchanged.before;
   const shown = items.filter(isShown);
   const hiddenSelected = items
     .filter((item) => selected.has(item.id) && !isShown(item))
