@@ -1,19 +1,30 @@
 import { useEffect, useState } from "react";
-import { type ActionKind, commands, type Item, type Risk } from "./bindings";
+import { type ActionKind, commands, type Item, type Risk } from "@/bindings";
+import { Badge } from "@/components/ui/badge";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 
-const riskLabel: Record<Risk, string> = {
-  low: "Riesgo bajo",
-  medium: "Riesgo medio",
-  high: "Riesgo alto",
+const riskBadge: Record<
+  Risk,
+  { label: string; variant: "secondary" | "outline" | "destructive" }
+> = {
+  low: { label: "Low risk", variant: "secondary" },
+  medium: { label: "Medium risk", variant: "outline" },
+  high: { label: "High risk", variant: "destructive" },
 };
 
 const actionLabel: Record<ActionKind, string> = {
-  reveal: "Mostrar en Finder",
-  delete: "Borrar",
+  reveal: "Show in Finder",
+  delete: "Delete",
 };
 
 function formatSize(size: Item["size"]) {
-  return size == null ? "sin medir" : `${size} bytes`;
+  return size == null ? "Not measured" : `${size} bytes`;
 }
 
 export default function App() {
@@ -24,23 +35,37 @@ export default function App() {
   }, []);
 
   return (
-    <main className="h-screen overflow-y-auto bg-neutral-950 p-8 text-neutral-100">
-      <h1 className="text-3xl font-semibold tracking-tight">Reclaim</h1>
+    <main className="h-screen overflow-y-auto bg-background p-8 text-foreground">
+      <h1 className="font-heading text-3xl font-semibold tracking-tight">
+        Reclaim
+      </h1>
       {items === null ? (
-        <p className="mt-4 text-sm text-neutral-400">Conectando con el motor…</p>
+        <p className="mt-4 text-sm text-muted-foreground">
+          Connecting to the engine…
+        </p>
       ) : (
         <ul className="mt-6 flex flex-col gap-3">
           {items.map((item) => (
-            <li key={item.id} className="rounded-lg border border-neutral-800 p-4">
-              <div className="flex items-baseline justify-between gap-4">
-                <span className="font-medium">{item.name}</span>
-                <span className="text-sm text-neutral-400">{formatSize(item.size)}</span>
-              </div>
-              <p className="mt-1 font-mono text-xs text-neutral-500">{item.path}</p>
-              <p className="mt-2 text-xs text-neutral-400">
-                {item.kind} · {riskLabel[item.risk]} ·{" "}
-                {item.actions.map((action) => actionLabel[action]).join(", ")}
-              </p>
+            <li key={item.id}>
+              <Card>
+                <CardHeader>
+                  <CardTitle>{item.name}</CardTitle>
+                  <CardDescription className="font-mono text-xs">
+                    {item.path}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="flex flex-wrap items-center gap-2">
+                  <Badge variant={riskBadge[item.risk].variant}>
+                    {riskBadge[item.risk].label}
+                  </Badge>
+                  <Badge variant="outline">{formatSize(item.size)}</Badge>
+                  {item.actions.map((action) => (
+                    <Badge key={action} variant="ghost">
+                      {actionLabel[action]}
+                    </Badge>
+                  ))}
+                </CardContent>
+              </Card>
             </li>
           ))}
         </ul>
