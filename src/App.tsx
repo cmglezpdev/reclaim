@@ -3,9 +3,9 @@ import { useState } from "react";
 import type { Item, ItemId, Section } from "@/bindings";
 import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
 import { ItemDetails } from "@/components/item-details";
-import { ItemsTable } from "@/components/items-table";
 import { Overview } from "@/components/overview";
 import { PlanDialog } from "@/components/plan-dialog";
+import { SectionView } from "@/components/section-view";
 import { SelectionTray } from "@/components/selection-tray";
 import { Button } from "@/components/ui/button";
 import {
@@ -124,8 +124,10 @@ export default function App() {
       );
     }
     return (
-      <ItemsTable
+      <SectionView
+        key={view}
         items={sectionItems}
+        all={items}
         measurements={measurements}
         selected={selected}
         onSelect={select}
@@ -142,7 +144,7 @@ export default function App() {
           onViewChange={setView}
           sectionSizes={sectionSizes}
         />
-        <SidebarInset className="min-h-0">
+        <SidebarInset className="min-h-0 min-w-0">
           <header className="flex items-center gap-4 border-b px-6 py-4">
             <div>
               <h1 className="font-heading text-xl font-semibold">

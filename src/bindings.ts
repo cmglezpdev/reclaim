@@ -115,6 +115,12 @@ export type Item = {
 	 *  around a nested repo. Its size already includes this item's size.
 	 */
 	parent?: ItemId | null,
+	/**
+	 *  When the user last changed the work the item belongs to, if Reclaim
+	 *  knows: the newest file or folder of its project, leaving out build
+	 *  junk and the folders the search skips.
+	 */
+	lastChange?: Timestamp | null,
 };
 
 /**
@@ -152,10 +158,7 @@ export type Plan = {
 	steps: PlanStep[],
 	/**  Items the plan leaves out, and why. */
 	leftOut: LeftOut[],
-	/**
-	 *  What the steps hold now, so the most the plan can free. A step inside
-	 *  another step's folder counts once, in the outer step.
-	 */
+	/**  What the steps hold now, so the most the plan can free. */
 	total: Bytes,
 };
 
@@ -214,6 +217,9 @@ export type StepResult =
 { type: "skipped"; reason: string } | 
 /**  The step stopped partway after freeing `freed`. */
 { type: "failed"; error: string; freed: Bytes };
+
+/**  A moment in time, in whole seconds since 1970-01-01 UTC. */
+export type Timestamp = number;
 
 /**
  *  A command-line tool and its arguments, such as `npm cache clean --force`.

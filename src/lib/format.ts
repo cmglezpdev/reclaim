@@ -31,3 +31,19 @@ export function formatCount(count: number) {
 export function formatFact(fact: Fact) {
   return fact.value.text ?? formatBytes(fact.value.bytes ?? 0);
 }
+
+const relative = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+
+/** How long ago a moment was, such as "3 months ago". */
+export function formatAge(seconds: number, now = Date.now()) {
+  const days = Math.round((now / 1000 - seconds) / 86_400);
+  if (days < 30) return relative.format(-days, "day");
+  if (days < 365) return relative.format(-Math.round(days / 30), "month");
+  return relative.format(-Math.round(days / 365), "year");
+}
+
+export function formatDate(seconds: number) {
+  return new Date(seconds * 1000).toLocaleDateString("en-US", {
+    dateStyle: "medium",
+  });
+}
