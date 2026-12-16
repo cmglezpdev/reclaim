@@ -416,14 +416,20 @@ impl<'a> Facts<'a> {
     /// leaving out the ones the catalog ignores. `None` if git cannot tell.
     ///
     /// `git status` runs the clean filters the repo's config names on files
-    /// whose times changed, so each one is set to nothing first. A filter
-    /// whose name holds `=` cannot be set that way, so git is not asked.
+    /// whose times changed, so each one is set to nothing first. Filters the
+    /// user set up for all repos, such as Git LFS, are theirs and stay. A
+    /// filter whose name holds `=` cannot be set that way, and git would run
+    /// a submodule's own filters, so then git is not asked.
     fn changes(&self, path: &Path) -> Option<u64> {
         let git = self.git?;
+        if path.join(".gitmodules").exists() {
+            return None;
+        }
         let filters = match git.ask(
             path,
             &[
                 "config",
+                "--show-scope",
                 "--name-only",
                 "--get-regexp",
                 r"^filter\..*\.(clean|process|required)$",
@@ -433,7 +439,11 @@ impl<'a> Facts<'a> {
             Answer::No => String::new(),
         };
         let mut args = Vec::new();
-        for name in filters.lines() {
+        for line in filters.lines() {
+            let (scope, name) = line.split_once('\t')?;
+            if scope == "global" || scope == "system" {
+                continue;
+            }
             let (_, setting) = name.rsplit_once('.')?;
             if name.contains('=') {
                 return None;
@@ -442,7 +452,14 @@ impl<'a> Facts<'a> {
             args.extend(["-c".to_owned(), format!("{name}={value}")]);
         }
         args.extend(
-            ["status", "--porcelain=v1", "-z", "--untracked-files=normal"].map(str::to_owned),
+            [
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=normal",
+                "--ignore-submodules=dirty",
+            ]
+            .map(str::to_owned),
         );
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let Answer::Yes(status) = git.ask(path, &args)? else {
@@ -855,6 +872,57 @@ mod tests {
 
         assert!(!ran.exists(), "git ran the repo's clean filter");
         assert_eq!(fact(&item, "Uncommitted changes"), "1");
+    }
+
+    #[test]
+    fn runs_the_filters_the_user_set_up_for_every_repo() {
+        let platform = FakePlatform::with_git();
+        let app = platform.root.join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join(".gitattributes"), "a filter=pointer\n").unwrap();
+        fs::write(app.join("a"), "content").unwrap();
+        let pointer = ["-c", "filter.pointer.clean=echo pointer"];
+        git(&app, &["init", "--quiet", "--initial-branch=main"]);
+        git(&app, &[&pointer[..], &["add", "."]].concat());
+        git(
+            &app,
+            &[&pointer[..], &["commit", "--quiet", "-m", "first"]].concat(),
+        );
+        let wt = platform.root.join("wt");
+        let wt_arg = wt.to_str().unwrap();
+        git(
+            &app,
+            &[
+                &pointer[..],
+                &["worktree", "add", "--quiet", "-b", "wt", wt_arg],
+            ]
+            .concat(),
+        );
+        fs::write(
+            platform.root.join(".gitconfig"),
+            "[filter \"pointer\"]\n\tclean = echo pointer\n",
+        )
+        .unwrap();
+        // As big as the "pointer" it cleans to, so git reads it again.
+        fs::write(wt.join("a"), "POINTER\n").unwrap();
+
+        let item = described(&platform, detect(&wt).unwrap());
+
+        assert_eq!(fact(&item, "Uncommitted changes"), "None");
+    }
+
+    #[test]
+    fn does_not_count_the_changes_of_a_worktree_with_submodules() {
+        let platform = FakePlatform::with_git();
+        let app = pushed_repo(&platform);
+        let wt = platform.root.join("wt");
+        let item = worktree(&app, &wt, &["-b", "wt"]);
+        fs::write(wt.join(".gitmodules"), "").unwrap();
+
+        let item = described(&platform, item);
+
+        assert_eq!(fact(&item, "Uncommitted changes"), "Unknown");
+        assert_eq!(item.risk, Risk::High);
     }
 
     #[test]
