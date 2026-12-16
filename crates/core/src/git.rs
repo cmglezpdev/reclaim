@@ -65,8 +65,9 @@ impl<'a> Git<'a> {
     ///
     /// Exit code 1 is git's way to say "no" to a question, such as "is there a
     /// remote?". `--no-optional-locks` keeps git from writing anything.
-    /// `log.showSignature=false` keeps `git log` from running the signature
-    /// program that the repo's own config may name.
+    /// `log.showSignature=false` and `core.fsmonitor=false` keep `git log` and
+    /// `git status` from running the signature program or the file monitor
+    /// hook that the repo's own config may name.
     pub(crate) fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
         let mut command = user_command(&self.executable, self.platform);
         for name in REPO_ENV {
@@ -77,6 +78,7 @@ impl<'a> Git<'a> {
                 .arg("-C")
                 .arg(path)
                 .args(["--no-optional-locks", "-c", "log.showSignature=false"])
+                .args(["-c", "core.fsmonitor=false"])
                 .args(args)
                 .env("GIT_TERMINAL_PROMPT", "0"),
             GIT_TIME_LIMIT,
@@ -324,6 +326,29 @@ mod tests {
 
         assert!(!ran.exists(), "git ran the repo's gpg.program");
         assert_eq!(values(&facts)[0], ("Last commit", "2026-11-02"));
+    }
+
+    #[test]
+    fn never_runs_the_file_monitor_hook_the_repo_config_names() {
+        let platform = FakePlatform::with_git();
+        let repo = TempDir::new().unwrap();
+        git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
+        fs::write(repo.path().join("a"), "a").unwrap();
+        let ran = repo.path().join("ran");
+        let hook = repo.path().join("monitor.sh");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", ran.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        git(
+            repo.path(),
+            &["config", "core.fsmonitor", hook.to_str().unwrap()],
+        );
+
+        let status = Git::find(&platform)
+            .unwrap()
+            .ask(repo.path(), &["status", "--porcelain=v1"]);
+
+        assert!(!ran.exists(), "git ran the repo's core.fsmonitor hook");
+        assert!(matches!(status, Some(Answer::Yes(text)) if text.contains("a")));
     }
 
     #[test]
