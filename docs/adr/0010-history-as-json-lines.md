@@ -4,6 +4,8 @@
 
 Proposed — PR #6 (CMG-127).
 
+Updated by [ADR 0029](0029-worktree-backups-as-commits.md) in PR #13. A line has a `backup` key when its step made a backup.
+
 ## Context
 
 After a cleanup, the user may ask what Reclaim deleted, when, and how much it freed. A future history view and a future undo need the same record. The record must survive a crash in the middle of a cleanup.

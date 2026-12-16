@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #1 (CMG-124). PRs #8 to #11 add fields.
 
+Updated by [ADR 0031](0031-docker-items-path-and-size.md) in PR #15. `Item.size` comes back as an optional size that the item's source knows, and `ItemId::named` names items that are not folders.
+
 ## Context
 
 Reclaim lists many kinds of things: app caches, tool caches, repos, projects, build folders and worktrees, with Docker next. Each kind has its own facts and actions. If the UI knew each kind, every new kind would need new screens and new branches in React code.

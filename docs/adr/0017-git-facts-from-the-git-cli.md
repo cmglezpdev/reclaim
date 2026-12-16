@@ -4,6 +4,8 @@
 
 Proposed — PR #8 (CMG-129). PRs #10 and #11 add questions.
 
+Superseded in part by [ADR 0026](0026-remove-worktrees-with-git.md) in PR #13. `Git::run` now changes repos, to remove worktrees and make backups. `Git::ask` stays read-only.
+
 ## Context
 
 A repo row needs its last commit, its remote and its branch. A worktree also needs its uncommitted changes and unpushed commits. Reading these must never change the repo. Even `git status` normally refreshes the index file, which is a write.

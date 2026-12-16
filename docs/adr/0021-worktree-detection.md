@@ -4,6 +4,8 @@
 
 Proposed — PR #10 (CMG-131).
 
+Updated by [ADR 0026](0026-remove-worktrees-with-git.md) in PR #13. Linked and prunable worktrees offer `RemoveWorktree`, and orphans offer `Delete`. `Discovery::confirm` accepts a prunable record while git lists it. An orphan whose repo moved gets a `Repair` fact with the `git worktree repair` command, which Reclaim still never runs.
+
 ## Context
 
 AI coding tools and `git worktree add` leave many worktrees behind, each with a full checkout and often its own `node_modules`. They live anywhere: inside the repo (`.claude/worktrees`), in tool folders (`~/.t3/worktrees`, `~/.codex/worktrees`), or in `/tmp`. Some outlive their repo. Some are gone from disk while the repo still keeps a record of them. The user needs to see all of them, grouped by the repo they came from.

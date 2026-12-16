@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #2 (CMG-126).
 
+Updated by [ADR 0031](0031-docker-items-path-and-size.md) in PR #15. A missing root that macOS hides counts as unreadable, not empty, and `scan` reports items that carry `Item.size` without walking them.
+
 ## Context
 
 Reclaim must show how big each item is, while the user watches. Some items hold hundreds of thousands of files. A size that counts a file twice, follows a link out of the folder, or walks into another disk is wrong in a way the user cannot see.

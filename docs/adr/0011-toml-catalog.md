@@ -4,6 +4,8 @@
 
 Proposed — PR #7 (CMG-128). PRs #8, #9 and #10 add `catalog/projects.toml` and its tables.
 
+PR #15 adds `catalog/docker.toml` (see [ADR 0033](0033-docker-engine-and-listing.md)).
+
 ## Context
 
 Much of what Reclaim knows is data, not logic: where npm keeps its cache, which command cleans it, which file marks a Rust project, which folders a build makes. That list grows often, with Yarn, bun or Flutter next. If each entry were Rust code, adding one would need a Rust change and a code review of logic that has none.

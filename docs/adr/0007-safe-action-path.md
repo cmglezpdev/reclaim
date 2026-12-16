@@ -4,6 +4,8 @@
 
 Proposed — PR #6 (CMG-127). PR #7 adds tool commands as steps, and PR #9 adds the nesting rule.
 
+Updated by [ADR 0028](0028-identity-token.md) in PR #13. Each step carries an identity, and `execute` takes `Approved { id, identity }`. That closes the gap this ADR left open for worktrees. [ADR 0026](0026-remove-worktrees-with-git.md) and [ADR 0034](0034-remove-docker-objects-one-by-one.md) add the `RemoveWorktree`, `PruneWorktree` and `Docker` steps.
+
 ## Context
 
 A cleanup can lose the user's data for good. Between the moment the user reviews a list and the moment they press **Delete**, a folder can vanish, become a symlink, or start being used. The UI could also hold a stale or wrong list. Each kind of item must not invent its own deletion code, with its own gaps.

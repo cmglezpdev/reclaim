@@ -4,6 +4,8 @@
 
 Proposed — PR #11 (CMG-132).
 
+Updated by [ADR 0027](0027-removal-policy-by-verdict.md) in PR #13. The verdict is made again at plan and execute time, and decides each removal's risk and backup.
+
 ## Context
 
 Risk (see [ADR 0021](0021-worktree-detection.md)) says how much a worktree could lose. It does not say whether its work already landed somewhere. Users delete worktrees after their pull request merges. Reclaim should say, for each worktree, whether that point has come, and show why.

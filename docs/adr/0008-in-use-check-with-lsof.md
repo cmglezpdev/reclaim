@@ -4,6 +4,8 @@
 
 Proposed — PR #6 (CMG-127). PR #10 adds `working_folders`.
 
+Updated by [ADR 0034](0034-remove-docker-objects-one-by-one.md) in PR #15. Docker steps skip this check, because the VM disk is always open.
+
 ## Context
 
 Deleting a folder that a running program uses can break that program or corrupt what it writes. Before each step of a cleanup, Reclaim needs to know whether any process has something open inside the folder. The check runs right before the delete, so it must be fast.

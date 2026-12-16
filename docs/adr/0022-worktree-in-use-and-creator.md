@@ -4,6 +4,8 @@
 
 Proposed — PR #10 (CMG-131). PR #11 gives "in use" a type.
 
+Updated by [ADR 0027](0027-removal-policy-by-verdict.md) in PR #13. A worktree in use is left out of every removal plan.
+
 ## Context
 
 Before a user deletes a worktree, two questions matter. Is anything working in it right now? And which tool made it? A worktree that an AI agent uses may have no file open at the moment, but the agent will come back to it. The creator tells the user whether a tool will clean the worktree up itself, or whether it was made by hand.

@@ -4,6 +4,8 @@
 
 Proposed — PR #11 (CMG-132).
 
+Updated by [ADR 0027](0027-removal-policy-by-verdict.md) in PR #13. `Registry::removals` makes the verdict again for the planned worktrees only, right before a cleanup.
+
 ## Context
 
 A verdict needs network calls to GitHub or Azure DevOps (see [ADR 0024](0024-safe-to-delete-verdict.md)). They take seconds. Discovery already takes about two seconds, and the user should not wait for both before seeing anything. The detectors stay cheap because the expensive facts come later.

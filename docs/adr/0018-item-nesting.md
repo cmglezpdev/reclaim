@@ -4,6 +4,8 @@
 
 Proposed — PR #8 (CMG-129). PR #9 applies the rule to plans.
 
+Updated by [ADR 0031](0031-docker-items-path-and-size.md) in PR #15. A Docker object's `parent` is its VM disk, set by Docker's listing and not by path. The plan's rule for nested items ignores Docker steps.
+
 ## Context
 
 PR #2 kept items from nesting (see [ADR 0006](0006-app-caches-one-item-per-folder.md)). Repos break that rule. A repo can hold another repo, a worktree, or a `node_modules` folder. The size of a folder includes everything inside it, because that is what deleting the folder frees. If the UI adds up a repo and the repo inside it, the inner one counts twice.
