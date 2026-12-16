@@ -58,7 +58,7 @@ function plural(count: number, word: string) {
 
 /**
  * Plans deleting the items, shows the plan and runs it when the user agrees.
- * Calls `onDeleted` when the disk may have changed, with the ids it deleted.
+ * Calls `onDeleted` after a run or an unknown result, with the ids it deleted.
  */
 export function PlanDialog({
   ids,
@@ -99,13 +99,11 @@ export function PlanDialog({
         plan.steps.map((step) => step.id),
       );
       setStage({ step: "done", plan, outcome });
-      if (outcome.steps.some((step) => step.result.type !== "skipped")) {
-        onDeleted(
-          outcome.steps
-            .filter((step) => step.result.type === "done")
-            .map((step) => step.id),
-        );
-      }
+      onDeleted(
+        outcome.steps
+          .filter((step) => step.result.type === "done")
+          .map((step) => step.id),
+      );
     } catch (error) {
       // Only a PlanError comes before anything is touched.
       if (isPlanError(error)) {

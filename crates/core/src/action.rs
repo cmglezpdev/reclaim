@@ -582,7 +582,6 @@ mod tests {
 
         assert!(plan.steps.is_empty());
         assert_eq!(plan.left_out.len(), 1);
-        eprintln!("REASON {}", plan.left_out[0].reason);
         assert!(is_skipped(results(&outcome)[0]));
         assert!(temp.join("scratch").exists());
     }

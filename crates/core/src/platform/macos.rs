@@ -81,11 +81,13 @@ impl Platform for MacOs {
     }
 
     fn free_space(&self, path: &Path) -> io::Result<Bytes> {
-        let stats = rustix::fs::statvfs(path)?;
-        Ok(Bytes(stats.f_bavail * stats.f_frsize))
+        let stats = rustix::fs::statfs(path)?;
+        Ok(Bytes(stats.f_bavail * u64::from(stats.f_bsize)))
     }
 
-    /// Lists open files with `lsof`, which sees only the user's own processes.
+    /// Lists the files other processes have open, with `lsof`, which sees only
+    /// the user's own processes. Reclaim's own files, such as the folders a
+    /// running scan holds open, are left out.
     fn open_files(&self) -> io::Result<Vec<OpenFile>> {
         let mut lsof = Reaped(
             Command::new("/usr/sbin/lsof")
@@ -119,9 +121,16 @@ impl Platform for MacOs {
             return Err(io::Error::other(format!("lsof failed with {status}")));
         }
 
+        let own = format!("p{}", std::process::id()).into_bytes();
+        let mut ours = false;
         Ok(output
             .split(|byte| *byte == b'\n')
-            .filter_map(|line| line.strip_prefix(b"n"))
+            .filter_map(|line| {
+                if line.starts_with(b"p") {
+                    ours = line == own;
+                }
+                line.strip_prefix(b"n").filter(|_| !ours)
+            })
             .filter(|name| name.starts_with(b"/"))
             .map(read_name)
             .collect())
@@ -275,14 +284,41 @@ mod tests {
     }
 
     #[test]
-    fn open_files_lists_a_file_this_process_holds_open() {
+    fn open_files_lists_a_file_another_process_holds_open() {
+        let dir = TempDir::new().unwrap();
+        let path = fs::canonicalize(dir.path()).unwrap().join("held");
+        let _held = held_open(std::slice::from_ref(&path));
+
+        let open_files = MacOs::new().unwrap().open_files().unwrap();
+
+        assert!(open_files.contains(&OpenFile::Path(path)));
+    }
+
+    #[test]
+    fn open_files_leaves_out_what_reclaim_itself_holds_open() {
         let dir = TempDir::new().unwrap();
         let path = fs::canonicalize(dir.path()).unwrap().join("held");
         let _held = File::create(&path).unwrap();
 
         let open_files = MacOs::new().unwrap().open_files().unwrap();
 
-        assert!(open_files.contains(&OpenFile::Path(path)));
+        assert!(!open_files.contains(&OpenFile::Path(path)));
+    }
+
+    /// Another process that holds `paths` open until this is dropped.
+    fn held_open(paths: &[PathBuf]) -> Reaped {
+        for path in paths {
+            File::create(path).unwrap();
+        }
+        let tail = Command::new("/usr/bin/tail")
+            .arg("-f")
+            .args(paths)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(300));
+        Reaped(tail)
     }
 
     #[test]
@@ -292,7 +328,7 @@ mod tests {
             .unwrap()
             .join("Library/Caches/café");
         fs::create_dir_all(&folder).unwrap();
-        let _held = File::create(folder.join("held")).unwrap();
+        let _held = held_open(&[folder.join("held")]);
         let registry = Registry::new(Box::new(MacOs::at(home.path())), vec![Box::new(AppCaches)]);
 
         let results = execute_all(&registry);
@@ -307,10 +343,7 @@ mod tests {
         let dir = fs::canonicalize(temp.path()).unwrap();
         let paths =
             ["café", "zero\u{200b}width", "back\\x41slash", "new\nline"].map(|name| dir.join(name));
-        let _held: Vec<File> = paths
-            .iter()
-            .map(|path| File::create(path).unwrap())
-            .collect();
+        let _held = held_open(&paths);
 
         let open_files = MacOs::new().unwrap().open_files().unwrap();
 
@@ -328,7 +361,7 @@ mod tests {
         let dir = fs::canonicalize(temp.path()).unwrap();
         let folder = dir.join("escape\u{1b}");
         fs::create_dir(&folder).unwrap();
-        let _held = File::create(folder.join("held")).unwrap();
+        let _held = held_open(&[folder.join("held")]);
 
         let open_files = MacOs::new().unwrap().open_files().unwrap();
 
