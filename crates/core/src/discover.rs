@@ -894,7 +894,7 @@ mod tests {
     fn a_folder_whose_git_folder_is_kept_elsewhere_is_a_repo() {
         let platform = FakePlatform::with_git();
         let app = mkdir(&platform, "code/app");
-        let git_dir = mkdir(&platform, "git-dirs").join("app");
+        let git_dir = mkdir(&platform, "modules").join("app.git");
         git(
             &app,
             &[

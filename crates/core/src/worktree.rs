@@ -100,12 +100,16 @@ fn git_file_target(dir: &Path) -> Option<PathBuf> {
 /// worktree record or a submodule's folder in `.git/modules`.
 pub(crate) fn has_separate_git_dir(dir: &Path) -> bool {
     git_file_target(dir).is_some_and(|target| {
-        target.is_dir()
-            && !target
-                .components()
-                .any(|component| component.as_os_str() == "modules")
-            && link(dir).is_none()
+        target.is_dir() && !target.ancestors().any(is_submodules_folder) && link(dir).is_none()
     })
+}
+
+/// Whether `dir` is the `modules` folder where a repo keeps its submodules.
+fn is_submodules_folder(dir: &Path) -> bool {
+    dir.file_name() == Some(OsStr::new("modules"))
+        && dir
+            .parent()
+            .is_some_and(|git| git.ends_with(".git") || git.join("HEAD").is_file())
 }
 
 /// The worktree folder that the record at `record` names, which is where the
