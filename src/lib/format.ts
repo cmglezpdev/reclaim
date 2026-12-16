@@ -36,10 +36,11 @@ const relative = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 
 /** How long ago a moment was, such as "3 months ago". */
 export function formatAge(seconds: number, now = Date.now()) {
-  const days = Math.round((now / 1000 - seconds) / 86_400);
+  const days = Math.max(0, Math.floor((now / 1000 - seconds) / 86_400));
+  const months = Math.round(days / 30);
   if (days < 30) return relative.format(-days, "day");
-  if (days < 365) return relative.format(-Math.round(days / 30), "month");
-  return relative.format(-Math.round(days / 365), "year");
+  if (months < 12) return relative.format(-months, "month");
+  return relative.format(-Math.max(1, Math.round(days / 365)), "year");
 }
 
 export function formatDate(seconds: number) {
