@@ -27,3 +27,13 @@ cd app
 pnpm install
 pnpm tauri dev
 ```
+
+Checks for the frontend, run from `app/`:
+
+```sh
+pnpm lint          # Oxlint
+pnpm format        # Prettier, writes changes
+pnpm format:check  # Prettier, fails on unformatted files
+```
+
+UI components come from [shadcn/ui](https://ui.shadcn.com) (preset Nova). Add new ones with `pnpm dlx shadcn@latest add <name>`.
