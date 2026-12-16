@@ -771,6 +771,56 @@ mod tests {
     }
 
     #[test]
+    fn a_prunable_worktree_whose_folder_is_still_there_or_on_a_missing_disk_is_high_risk() {
+        let platform = FakePlatform::with_git();
+        let app = repo(&platform, "code/app");
+        let (gone, kept, external) = ["gone", "kept", "external"]
+            .map(|name| platform.root.join("code").join(name))
+            .into();
+        for (path, branch) in [(&gone, "gone"), (&kept, "kept"), (&external, "external")] {
+            add_worktree(&app, path, branch);
+        }
+        fs::remove_dir_all(&gone).unwrap();
+        fs::remove_file(kept.join(".git")).unwrap();
+        fs::remove_dir_all(&external).unwrap();
+        let on_disk = Path::new("/Volumes/reclaim-test-missing-disk/external");
+        fs::write(
+            app.join(".git/worktrees/external/gitdir"),
+            format!("{}\n", on_disk.join(".git").display()),
+        )
+        .unwrap();
+
+        let items = discover(&platform, &[]);
+
+        let prunable = |path: &Path| {
+            let item = items.iter().find(|item| item.path == path).unwrap();
+            assert_eq!(item.kind, "prunable-worktree");
+            (item.risk, fact(item, "Folder").unwrap().to_owned())
+        };
+        assert_eq!(
+            prunable(&gone),
+            (
+                crate::Risk::Low,
+                "Gone, only the repo's record of it is left".to_owned()
+            )
+        );
+        assert_eq!(
+            prunable(&kept),
+            (
+                crate::Risk::High,
+                "Still there, but without the .git file that links it to the repo".to_owned()
+            )
+        );
+        assert_eq!(
+            prunable(on_disk),
+            (
+                crate::Risk::High,
+                "On a disk that is not connected".to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn lists_a_worktree_moved_by_hand_once_where_it_is_now() {
         let platform = FakePlatform::with_git();
         let app = repo(&platform, "code/app");

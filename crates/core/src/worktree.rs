@@ -81,6 +81,15 @@ pub(crate) fn link(dir: &Path) -> Option<Link> {
     })
 }
 
+/// Whether `path` is on a disk macOS would mount in `/Volumes` that is not
+/// mounted now.
+fn on_missing_disk(path: &Path) -> bool {
+    path.strip_prefix("/Volumes")
+        .ok()
+        .and_then(|inside| inside.iter().next())
+        .is_some_and(|disk| fs::symlink_metadata(Path::new("/Volumes").join(disk)).is_err())
+}
+
 /// The worktree folder that the record at `record` names, which is where the
 /// worktree was when git last looked. Newer git can write it relative to the
 /// record.
@@ -355,11 +364,26 @@ impl<'a> Facts<'a> {
                 ]);
             }
             State::Prunable => {
-                item.risk = Risk::Low;
+                // Git calls a worktree prunable when it cannot reach its
+                // `.git` file, which does not always mean the folder is gone.
+                let reachable = if fs::symlink_metadata(path).is_ok() {
+                    Some("Still there, but without the .git file that links it to the repo")
+                } else if on_missing_disk(path) {
+                    Some("On a disk that is not connected")
+                } else {
+                    None
+                };
+                item.risk = if reachable.is_some() {
+                    Risk::High
+                } else {
+                    Risk::Low
+                };
                 facts.extend([
                     text(
                         "Folder",
-                        "Gone, only the repo's record of it is left".to_owned(),
+                        reachable
+                            .unwrap_or("Gone, only the repo's record of it is left")
+                            .to_owned(),
                     ),
                     text("Created by", self.creator(path)),
                     text("Repo", repo_text),
