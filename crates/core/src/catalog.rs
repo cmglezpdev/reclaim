@@ -48,11 +48,26 @@ struct Locate {
     subfolder: Option<String>,
 }
 
+/// What asking an entry's tool where its cache is found out.
+enum Located {
+    /// The entry has no `locate`.
+    NotAsked,
+    /// The tool printed this folder.
+    At(PathBuf),
+    /// The tool ran but printed no folder, as `go env GOCACHE` prints `off`:
+    /// it keeps no cache.
+    Nowhere,
+    /// The tool is not in the user's `PATH`.
+    Missing,
+    /// The tool failed or took too long.
+    Failed,
+}
+
 /// The tool caches the catalog describes that exist on this computer.
 pub struct CatalogCaches {
     entries: Vec<CacheEntry>,
     /// Where each entry's tool says its cache is, asked once.
-    located: OnceLock<Vec<Option<PathBuf>>>,
+    located: OnceLock<Vec<Located>>,
 }
 
 impl CatalogCaches {
@@ -70,7 +85,7 @@ impl CatalogCaches {
     }
 
     /// Asks every installed tool where its cache is, all at once, the first time.
-    fn located(&self, platform: &dyn Platform) -> &[Option<PathBuf>] {
+    fn located(&self, platform: &dyn Platform) -> &[Located] {
         self.located.get_or_init(|| {
             thread::scope(|scope| {
                 let asking: Vec<_> = self
@@ -98,8 +113,9 @@ impl Provider for CatalogCaches {
             .zip(self.located(platform))
             .filter_map(|(entry, located)| {
                 let path = match located {
-                    Some(located) => real_folder(located.clone()),
-                    None => entry
+                    Located::At(path) => real_folder(path.clone()),
+                    Located::Nowhere => None,
+                    Located::NotAsked | Located::Missing | Located::Failed => entry
                         .paths
                         .get(platform.id())
                         .into_iter()
@@ -114,23 +130,27 @@ impl Provider for CatalogCaches {
 }
 
 impl CacheEntry {
-    /// Where the tool says the cache is, if the tool is installed and answers.
-    fn locate(&self, platform: &dyn Platform) -> Option<PathBuf> {
-        let locate = self.locate.as_ref()?;
-        let executable = locate.command.find(platform)?;
-        let printed = locate
-            .command
-            .run(&executable, platform, LOCATE_TIME_LIMIT)
-            .ok()?;
+    /// Asks the tool where the cache is. The last line it prints is the answer.
+    fn locate(&self, platform: &dyn Platform) -> Located {
+        let Some(locate) = &self.locate else {
+            return Located::NotAsked;
+        };
+        let Some(executable) = locate.command.find(platform) else {
+            return Located::Missing;
+        };
+        let Ok(printed) = locate.command.run(&executable, platform, LOCATE_TIME_LIMIT) else {
+            return Located::Failed;
+        };
         let line = printed
             .trim_ascii()
             .split(|byte| *byte == b'\n')
-            .next_back()?;
+            .next_back()
+            .unwrap_or_default();
         let path = PathBuf::from(OsStr::from_bytes(line.trim_ascii()));
         if !path.is_absolute() {
-            return None;
+            return Located::Nowhere;
         }
-        Some(match &locate.subfolder {
+        Located::At(match &locate.subfolder {
             Some(subfolder) => path.join(subfolder),
             None => path,
         })
@@ -378,15 +398,24 @@ paths.fake = ["~/x"]"#;
     }
 
     #[test]
-    fn uses_the_default_path_when_the_tool_is_missing_or_does_not_answer() {
+    fn uses_the_default_path_when_the_tool_is_missing_or_fails() {
         let platform = FakePlatform::new();
         let default = platform.root.join("default");
         fs::create_dir_all(&default).unwrap();
 
         assert_eq!(paths(&items(TWO_PLACES, &platform)), [default.as_path()]);
 
-        platform.install_tool("tool", "echo not-a-path");
+        platform.install_tool("tool", &format!("echo {}; exit 1", default.display()));
         assert_eq!(paths(&items(TWO_PLACES, &platform)), [default.as_path()]);
+    }
+
+    #[test]
+    fn lists_nothing_when_the_tool_answers_without_a_folder() {
+        let platform = FakePlatform::new();
+        fs::create_dir_all(platform.root.join("default")).unwrap();
+        platform.install_tool("tool", "echo off");
+
+        assert!(items(TWO_PLACES, &platform).is_empty());
     }
 
     #[test]

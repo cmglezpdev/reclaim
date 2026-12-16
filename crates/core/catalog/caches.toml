@@ -7,8 +7,10 @@
 # risk         "low", "medium" or "high".
 # locate       Optional. A command that prints where the cache is. Reclaim asks it once,
 #              when the tool is installed, and adds `subfolder` to what it prints. When
-#              the tool answers, its answer is the only place Reclaim looks.
-# paths.<os>   Where the cache is by default, tried in order when `locate` gets no answer.
+#              the tool answers, its answer is the only place Reclaim looks. When it
+#              prints no absolute path, such as `off`, the tool keeps no cache.
+# paths.<os>   Where the cache is by default, tried in order when the tool is missing,
+#              fails or takes too long.
 #              A path starts with `/`, `~/` (the home folder) or `$VAR/` (an environment
 #              variable that must be set). <os> is a platform id: "macos" (later "linux",
 #              "windows").
