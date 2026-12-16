@@ -1,6 +1,6 @@
 # Caches that tools keep and can recreate. Each [[cache]] becomes one item in Caches,
-# listed only when its folder exists and is not, nor holds, a folder other apps share,
-# such as the home folder or ~/Library/Caches.
+# listed only when its folder exists and is not, nor holds, a folder with the user's files
+# or one other apps share, such as the home folder, ~/Downloads or ~/Library/Caches.
 #
 # id           The item's kind. Unique.
 # name, tool   What the app shows.

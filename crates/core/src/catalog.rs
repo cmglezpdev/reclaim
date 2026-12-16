@@ -484,14 +484,20 @@ paths.fake = ["~/x"]"#;
     }
 
     #[test]
-    fn never_lists_a_folder_other_apps_share_so_the_caches_inside_stay_listed() {
+    fn never_lists_a_shared_or_personal_folder_so_the_caches_inside_stay_listed() {
         let mut platform = FakePlatform::new();
         let app = platform.cache.join("com.example.app");
         fs::create_dir(&app).unwrap();
+        fs::create_dir(platform.root.join("Downloads")).unwrap();
+        fs::create_dir(platform.root.join("Documents")).unwrap();
         platform
             .env
             .insert("TOOL_HOME".into(), platform.cache.clone().into());
+        platform
+            .env
+            .insert("PACKAGES".into(), platform.root.join("Documents").into());
         platform.install_tool("tool", r#"echo "$HOME""#);
+        platform.install_tool("fetcher", r#"echo "$HOME/Downloads""#);
         let catalog = CatalogCaches::parse(
             r#"
             [[cache]]
@@ -509,6 +515,22 @@ paths.fake = ["~/x"]"#;
             regenerates = "Yes"
             risk = "low"
             locate = { command = ["tool", "where"] }
+
+            [[cache]]
+            id = "in-downloads"
+            name = "In Downloads"
+            tool = "Fetcher"
+            regenerates = "Yes"
+            risk = "low"
+            locate = { command = ["fetcher", "where"] }
+
+            [[cache]]
+            id = "in-documents"
+            name = "In Documents"
+            tool = "Packages"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["$PACKAGES"]
             "#,
         )
         .unwrap();

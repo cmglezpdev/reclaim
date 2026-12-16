@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -113,8 +114,9 @@ pub enum StepResult {
 /// Plans cleaning the items with these ids, measuring each one now.
 ///
 /// Repeated ids count once. Items that are gone, cannot be cleaned, or whose
-/// folder Reclaim may no longer delete are left out, and so is a folder that
-/// other apps share, such as the home folder, or one that holds such a folder.
+/// folder Reclaim may no longer delete are left out, and so is a folder with
+/// the user's files or one other apps share, such as the home folder or
+/// `~/Downloads`, or one that holds such a folder.
 /// Fails when the plan would clean a high-risk item together with any other
 /// item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
@@ -215,8 +217,8 @@ fn step(item: Item, action: StepAction, size: Bytes) -> PlanStep {
 /// Selects the items again from their ids and cleans them one at a time.
 ///
 /// Right before each step it measures the folder, checks again that it is the
-/// same folder, that it neither is nor holds a folder other apps share or
-/// another volume, and that no process
+/// same folder, that it neither is nor holds a folder with the user's files,
+/// one other apps share or another volume, and that no process
 /// has a file open inside it, and skips the step otherwise. When it cannot tell
 /// what is open, it skips that step and every one after it. Every step that
 /// gets as far as these checks is recorded in the history.
@@ -346,8 +348,9 @@ fn run(
 fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
     if holds_shared_folder(path, platform) {
         return Some(
-            "It is or holds a folder other apps share, such as your home, Library, \
-             cache or temporary folder, which Reclaim never cleans.",
+            "It is or holds a folder with your files or one other apps share, such as \
+             your home, Downloads, Library, cache or temporary folder, which Reclaim \
+             never cleans.",
         );
     }
     changed(path).or_else(|| {
@@ -356,20 +359,65 @@ fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
     })
 }
 
-/// Whether `path` is a folder other apps share, such as the home folder or
-/// `~/Library/Caches`, or a folder that holds one.
+/// Folders that hold the user's files or the system's, or that other apps
+/// share. `~` is the home folder.
+const SHARED_FOLDERS: &[&str] = &[
+    "/",
+    "/Applications",
+    "/Library",
+    "/System",
+    "/Users",
+    "/Volumes",
+    "/etc",
+    "/opt",
+    "/opt/homebrew",
+    "/private",
+    "/tmp",
+    "/usr",
+    "/usr/local",
+    "/var",
+    "~",
+    "~/.cache",
+    "~/.config",
+    "~/.local",
+    "~/.local/share",
+    "~/.ssh",
+    "~/Applications",
+    "~/Desktop",
+    "~/Documents",
+    "~/Downloads",
+    "~/Library",
+    "~/Library/Application Support",
+    "~/Library/Caches",
+    "~/Movies",
+    "~/Music",
+    "~/Pictures",
+    "~/Public",
+];
+
+/// Whether `path` is one of [`SHARED_FOLDERS`], the cache, temp or
+/// `$XDG_CACHE_HOME` folder, or a folder that holds one, at its own or its
+/// real location.
 pub(crate) fn holds_shared_folder(path: &Path, platform: &dyn Platform) -> bool {
     let home = platform.home_dir();
-    [
-        Path::new("/"),
-        home,
-        &home.join("Library"),
-        platform.cache_dir(),
-        &home.join(".cache"),
-        platform.temp_dir(),
-    ]
-    .iter()
-    .any(|shared| shared.starts_with(path))
+    let xdg_cache = platform
+        .user_env()
+        .get(OsStr::new("XDG_CACHE_HOME"))
+        .map(PathBuf::from);
+    SHARED_FOLDERS
+        .iter()
+        .map(|folder| match Path::new(folder).strip_prefix("~") {
+            Ok(rest) => home.join(rest),
+            Err(_) => PathBuf::from(folder),
+        })
+        .chain([
+            platform.cache_dir().to_owned(),
+            platform.temp_dir().to_owned(),
+        ])
+        .chain(xdg_cache)
+        .flat_map(|shared| [fs::canonicalize(&shared).ok(), Some(shared)])
+        .flatten()
+        .any(|shared| shared.starts_with(path))
 }
 
 /// Whether `path` is where another disk or volume is mounted, so it sits on a
@@ -747,16 +795,22 @@ mod tests {
     }
 
     #[test]
-    fn never_cleans_a_folder_other_apps_share_or_one_that_holds_one() {
-        for case in 0..5 {
-            let platform = FakePlatform::new();
-            let root = &platform.root;
+    fn never_cleans_a_shared_or_personal_folder_or_one_that_holds_one() {
+        for case in 0..8 {
+            let mut platform = FakePlatform::new();
+            let root = platform.root.clone();
+            platform
+                .env
+                .insert("XDG_CACHE_HOME".into(), root.join("xdg").into());
             let (folder, runs_tool) = [
                 (root.clone(), false),
                 (root.join("Library"), false),
                 (platform.cache.clone(), true),
                 (root.join(".cache"), false),
                 (platform.temp.clone(), true),
+                (root.join("Downloads"), true),
+                (root.join("Documents"), false),
+                (root.join("xdg"), false),
             ][case]
                 .clone();
             write_bytes(&folder.join("blob"), 10);
@@ -792,6 +846,30 @@ mod tests {
             assert!(is_skipped(results(&outcome)[0]), "{folder:?}");
             assert!(folder.join("blob").exists(), "{folder:?}");
         }
+    }
+
+    #[test]
+    fn never_cleans_a_system_folder_or_one_above_it() {
+        let platform = FakePlatform::new();
+
+        for folder in [
+            "/",
+            "/usr",
+            "/usr/local",
+            "/opt",
+            "/Users",
+            "/private/tmp",
+            "/private/var",
+        ] {
+            assert!(
+                holds_shared_folder(Path::new(folder), &platform),
+                "{folder}"
+            );
+        }
+        assert!(!holds_shared_folder(
+            &platform.root.join("tool-cache"),
+            &platform
+        ));
     }
 
     /// A tool cache whose clean command is `cleaner --all`, holding a 400-byte
