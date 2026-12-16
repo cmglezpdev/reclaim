@@ -152,7 +152,10 @@ export type Plan = {
 	steps: PlanStep[],
 	/**  Items the plan leaves out, and why. */
 	leftOut: LeftOut[],
-	/**  What the steps hold now, so the most the plan can free. */
+	/**
+	 *  What the steps hold now, so the most the plan can free. A step inside
+	 *  another step's folder counts once, in the outer step.
+	 */
 	total: Bytes,
 };
 

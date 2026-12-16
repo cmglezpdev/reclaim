@@ -28,7 +28,8 @@ pub struct Plan {
     pub steps: Vec<PlanStep>,
     /// Items the plan leaves out, and why.
     pub left_out: Vec<LeftOut>,
-    /// What the steps hold now, so the most the plan can free.
+    /// What the steps hold now, so the most the plan can free. A step inside
+    /// another step's folder counts once, in the outer step.
     pub total: Bytes,
 }
 
@@ -141,7 +142,17 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
             }
         }
     }
-    let total = Bytes(steps.iter().map(|step| step.size.0).sum());
+    let total = Bytes(
+        steps
+            .iter()
+            .filter(|step| {
+                !steps
+                    .iter()
+                    .any(|outer| outer.id != step.id && step.path.starts_with(&outer.path))
+            })
+            .map(|step| step.size.0)
+            .sum(),
+    );
     Ok(Plan {
         steps,
         left_out,
@@ -916,6 +927,25 @@ mod tests {
             })
         );
         assert_eq!(alone.unwrap().steps.len(), 1);
+    }
+
+    #[test]
+    fn counts_a_folder_inside_another_step_once_in_the_total() {
+        let platform = FakePlatform::new();
+        let outer = deletable(&platform.root, "outer", Risk::Low);
+        let inner = deletable(&outer.path, "inner", Risk::Low);
+        write_bytes(&outer.path.join("a"), 100);
+        write_bytes(&inner.path.join("b"), 50);
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![inner.clone(), outer.clone()]))],
+            Discovery::none(),
+        );
+
+        let plan = plan(&registry, &[inner.id, outer.id]).unwrap();
+
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.total, Bytes(150));
     }
 
     #[test]
