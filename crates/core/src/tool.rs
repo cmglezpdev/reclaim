@@ -63,7 +63,8 @@ impl ToolCommand {
     }
 
     /// Runs `executable` with this command's arguments and the user's
-    /// environment, from `/` so no project's settings apply.
+    /// environment, from `/` so no project's settings apply. Corepack and Go
+    /// may not download a tool to run it.
     ///
     /// Returns what it printed, or why it failed.
     pub(crate) fn run(
@@ -78,7 +79,10 @@ impl ToolCommand {
                 .current_dir("/")
                 .env_clear()
                 .envs(platform.user_env())
-                .env("NO_COLOR", "1"),
+                .env("NO_COLOR", "1")
+                .env("COREPACK_ENABLE_NETWORK", "0")
+                .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+                .env("GOTOOLCHAIN", "local"),
             limit,
         )
         .map_err(|error| format!("{self} did not finish: {error}."))?;
@@ -175,6 +179,27 @@ mod tests {
             error("loud"),
             "loud now failed with exit status: 1. out of disk"
         );
+    }
+
+    #[test]
+    fn a_tool_runs_with_downloads_of_other_tools_turned_off() {
+        let mut platform = FakePlatform::new();
+        platform.env.insert("GOTOOLCHAIN".into(), "go1.99.0".into());
+        platform.install_tool(
+            "tool",
+            r#"echo "$COREPACK_ENABLE_NETWORK $COREPACK_ENABLE_DOWNLOAD_PROMPT $GOTOOLCHAIN""#,
+        );
+
+        let printed = command(&["tool"])
+            .unwrap()
+            .run(
+                &platform.bin.join("tool"),
+                &platform,
+                Duration::from_secs(10),
+            )
+            .unwrap();
+
+        assert_eq!(String::from_utf8(printed).unwrap(), "0 0 local\n");
     }
 
     #[test]
