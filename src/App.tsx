@@ -18,7 +18,7 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knownSize, useScan } from "@/hooks/use-scan";
 import { formatCount } from "@/lib/format";
-import { outermost } from "@/lib/items";
+import { outermost, parentsOf } from "@/lib/items";
 
 const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
   projects: {
@@ -56,8 +56,9 @@ export default function App() {
   const measuredCount = items.filter(
     (item) => measurements[item.id]?.status === "done",
   ).length;
+  const parents = parentsOf(items);
   const sizeOf = (list: Item[]) =>
-    outermost(list, items).reduce(
+    outermost(list, parents).reduce(
       (sum, item) => sum + knownSize(measurements[item.id]),
       0,
     );

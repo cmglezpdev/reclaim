@@ -16,7 +16,13 @@ import {
 } from "@/components/ui/table";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatAge, formatBytes, formatDate, formatFact } from "@/lib/format";
-import { cleanable, outermost, type TreeRow, tree } from "@/lib/items";
+import {
+  cleanable,
+  outermost,
+  parentsOf,
+  type TreeRow,
+  tree,
+} from "@/lib/items";
 import { cn } from "@/lib/utils";
 
 /** Measured items first, biggest first; the rest keep the engine's order. */
@@ -64,13 +70,14 @@ export function ItemsTable({
   onOpen: (id: ItemId) => void;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<ItemId>>(new Set());
-  const rows = tree(items, all, (list) => sortBySize(list, measurements));
+  const parents = parentsOf(all);
+  const rows = tree(items, parents, (list) => sortBySize(list, measurements));
   const biggest = Math.max(
     1,
     ...items.map((item) => knownSize(measurements[item.id])),
   );
   const sizeOf = (list: Item[]) =>
-    outermost(list, all).reduce(
+    outermost(list, parents).reduce(
       (sum, item) => sum + knownSize(measurements[item.id]),
       0,
     );

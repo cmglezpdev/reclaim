@@ -1,12 +1,18 @@
 import type { Item, ItemId } from "@/bindings";
 
+/** The parent of each item, by id. */
+export type Parents = ReadonlyMap<ItemId, ItemId | null>;
+
+export function parentsOf(all: Item[]): Parents {
+  return new Map(all.map((item) => [item.id, item.parent ?? null]));
+}
+
 /**
  * The items of `list` that no other item of `list` holds. Their sizes add up
  * without counting a folder twice: a repo's size already includes the repos
  * inside it.
  */
-export function outermost(list: Item[], all: Item[]) {
-  const parents = new Map(all.map((item) => [item.id, item.parent]));
+export function outermost(list: Item[], parents: Parents) {
   const listed = new Set(list.map((item) => item.id));
   return list.filter((item) => {
     for (let id = item.parent; id; id = parents.get(id) ?? null) {
@@ -38,16 +44,17 @@ export type TreeRow = {
  */
 export function tree(
   list: Item[],
-  all: Item[],
+  parents: Parents,
   order: (items: Item[]) => Item[],
 ): TreeRow[] {
-  const parents = new Map(all.map((item) => [item.id, item.parent]));
   const listed = new Set(list.map((item) => item.id));
   const children = new Map<ItemId | null, Item[]>();
   for (const item of list) {
     let parent = item.parent ?? null;
     while (parent && !listed.has(parent)) parent = parents.get(parent) ?? null;
-    children.set(parent, [...(children.get(parent) ?? []), item]);
+    const siblings = children.get(parent);
+    if (siblings) siblings.push(item);
+    else children.set(parent, [item]);
   }
   const rows: TreeRow[] = [];
   const add = (parent: Item | null, depth: number) => {

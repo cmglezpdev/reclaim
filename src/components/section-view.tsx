@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/select";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatBytes, formatCount } from "@/lib/format";
-import { cleanable, outermost } from "@/lib/items";
+import { cleanable, outermost, parentsOf } from "@/lib/items";
 
 const ages = [
   { label: "Any time", value: 0 },
@@ -54,16 +54,19 @@ export function SectionView({
           (item) =>
             item.lastChange != null && item.lastChange < unchanged.before,
         );
+  const parents = parentsOf(all);
   const kinds = new Map<string, Item[]>();
   for (const item of shown.filter(cleanable)) {
-    kinds.set(item.kind, [...(kinds.get(item.kind) ?? []), item]);
+    const list = kinds.get(item.kind);
+    if (list) list.push(item);
+    else kinds.set(item.kind, [item]);
   }
   const totals = [...kinds]
     .filter(([, list]) => list.length > 1)
     .map(([kind, list]) => ({
       kind,
       list,
-      size: outermost(list, all).reduce(
+      size: outermost(list, parents).reduce(
         (sum, item) => sum + knownSize(measurements[item.id]),
         0,
       ),
