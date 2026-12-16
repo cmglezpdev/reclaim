@@ -7,6 +7,26 @@ use crate::{Fact, FactValue, Platform, ToolCommand, process};
 /// The longest one git command may take before Reclaim stops it.
 const GIT_TIME_LIMIT: Duration = Duration::from_secs(10);
 
+/// Variables that point git at a repo other than the one at `-C <path>`, as
+/// `git rev-parse --local-env-vars` lists them. The user's shell may set them.
+const REPO_ENV: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+];
+
 /// The user's `git`, which Reclaim only asks questions that change nothing.
 pub(crate) struct Git<'a> {
     executable: PathBuf,
@@ -36,8 +56,12 @@ impl<'a> Git<'a> {
     /// `log.showSignature=false` keeps `git log` from running the signature
     /// program that the repo's own config may name.
     fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
+        let mut command = user_command(&self.executable, self.platform);
+        for name in REPO_ENV {
+            command.env_remove(name);
+        }
         let finished = process::run(
-            user_command(&self.executable, self.platform)
+            command
                 .arg("-C")
                 .arg(path)
                 .args(["--no-optional-locks", "-c", "log.showSignature=false"])
@@ -296,6 +320,22 @@ mod tests {
 
         assert!(!ran.exists(), "git ran the repo's gpg.program");
         assert_eq!(values(&facts)[0], ("Last commit", "2026-11-02"));
+    }
+
+    #[test]
+    fn asks_about_the_repo_at_the_path_even_when_the_shell_names_another() {
+        let mut platform = platform_with_git();
+        let repo = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        git(repo.path(), &["init", "--quiet", "--initial-branch=main"]);
+        git(other.path(), &["init", "--quiet", "--initial-branch=other"]);
+        platform
+            .env
+            .insert("GIT_DIR".into(), other.path().join(".git").into());
+
+        let facts = facts(Git::find(&platform).as_ref(), repo.path());
+
+        assert_eq!(values(&facts)[2], ("Branch", "main"));
     }
 
     #[test]
