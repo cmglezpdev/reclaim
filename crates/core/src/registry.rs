@@ -78,6 +78,16 @@ impl Registry {
             .expect("no one panics holding the lock") = found;
     }
 
+    /// The worktrees of the last search, each with its verdict: whether
+    /// deleting it is safe.
+    ///
+    /// Slow: asks git about each worktree, and GitHub or Azure DevOps about
+    /// the pull request of each branch, over the network. Run it after
+    /// [`Registry::discover`], so the list shows before it ends.
+    pub fn inspect(&self) -> Vec<Item> {
+        self.discovery.inspect(self.platform(), &self.items())
+    }
+
     /// Items from every provider and from the last search, one per folder:
     /// when two list the same folder, the one that comes first wins.
     ///
@@ -277,6 +287,7 @@ mod tests {
                     parent: None,
                     last_change: None,
                     group: None,
+                    verdict: None,
                 })
                 .collect()
         }

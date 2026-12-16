@@ -16,9 +16,10 @@ use crate::detect::{
     BuildJunk, Detection, Detector, DirView, Entry, EntryKind, GitRepos, JunkEntry, Marker,
     NamePattern, ProjectMarkers, folder_item,
 };
+use crate::forge::{self, Forge};
 use crate::git::{self, Git};
-use crate::worktree;
 use crate::{Fact, FactValue, Item, Platform, Timestamp};
+use crate::{verdict, worktree};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
@@ -47,11 +48,15 @@ struct Skip {
 /// Finds the user's repos, worktrees and projects wherever they keep them,
 /// by searching the home folder once and showing each folder to every
 /// detector, then asking each repo found for the worktrees it knows.
+///
+/// Asks forges about the pull requests of worktrees only in
+/// [`Discovery::inspect`], after the search, since that waits on the network.
 #[derive(Default)]
 pub struct Discovery {
     detectors: Vec<Box<dyn Detector>>,
     skip: Skip,
     worktrees: worktree::Catalog,
+    forges: Vec<Box<dyn Forge>>,
 }
 
 /// A folder in which at least one detector recognized something.
@@ -102,6 +107,7 @@ impl Discovery {
             ],
             skip: file.skip,
             worktrees: file.worktrees,
+            forges: forge::builtin(),
         })
     }
 
@@ -181,6 +187,24 @@ impl Discovery {
             items.extend(elsewhere);
             items
         })
+    }
+
+    /// The worktrees among `items`, each with its verdict: whether deleting
+    /// it is safe.
+    ///
+    /// Slow: asks git about each worktree, and its forge about the pull
+    /// request of each branch, over the network.
+    pub(crate) fn inspect(&self, platform: &dyn Platform, items: &[Item]) -> Vec<Item> {
+        if !items
+            .iter()
+            .any(|item| worktree::State::of(&item.kind).is_some())
+        {
+            return Vec::new();
+        }
+        let git = Git::find(platform);
+        let working = platform.working_folders().ok();
+        let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
+        verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items)
     }
 
     /// Whether the item's folder is still what the last search found there,
@@ -369,9 +393,9 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
                 Detection::Item(mut item) if item.path == folder.path => {
                     item.last_change = folder.newest;
                     owners.push((folder.path.clone(), items.len(), folder.newest));
-                    items.push((item, Vec::new()));
+                    items.push((*item, Vec::new()));
                 }
-                Detection::Item(item) => inside.push(item),
+                Detection::Item(item) => inside.push(*item),
                 Detection::ProjectKind(kind) => kinds.push(kind),
             }
         }

@@ -60,7 +60,7 @@ pub enum Detection {
     ///
     /// The search never enters an entry that is an item, such as
     /// `node_modules`: the scan measures it, and nothing in it is the user's.
-    Item(Item),
+    Item(Box<Item>),
     /// The folder holds a project of this kind, such as `Node`. The kind
     /// becomes a fact of the item the folder belongs to. A folder that
     /// belongs to no item becomes a project item of its own.
@@ -82,19 +82,19 @@ impl Detector for GitRepos {
     fn detect(&self, dir: &DirView) -> Vec<Detection> {
         match dir.entry(".git") {
             Some(EntryKind::Folder) if dir.in_tool_folder => Vec::new(),
-            Some(EntryKind::Folder) => vec![Detection::Item(folder_item(
+            Some(EntryKind::Folder) => vec![Detection::Item(Box::new(folder_item(
                 "git-repo",
                 dir.path,
                 Vec::new(),
-            ))],
+            )))],
             Some(EntryKind::File) => match worktree::detect(dir.path) {
-                Some(worktree) => vec![Detection::Item(worktree)],
+                Some(worktree) => vec![Detection::Item(Box::new(worktree))],
                 None if !dir.in_tool_folder && worktree::has_separate_git_dir(dir.path) => {
-                    vec![Detection::Item(folder_item(
+                    vec![Detection::Item(Box::new(folder_item(
                         "git-repo",
                         dir.path,
                         Vec::new(),
-                    ))]
+                    )))]
                 }
                 None => Vec::new(),
             },
@@ -196,7 +196,10 @@ impl Detector for BuildJunk {
                 }
             }
         }
-        found.into_iter().map(Detection::Item).collect()
+        found
+            .into_iter()
+            .map(|item| Detection::Item(Box::new(item)))
+            .collect()
     }
 }
 
@@ -225,6 +228,7 @@ impl JunkEntry {
             parent: None,
             last_change: None,
             group: None,
+            verdict: None,
         }
     }
 }
@@ -276,6 +280,7 @@ pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
         parent: None,
         last_change: None,
         group: None,
+        verdict: None,
     }
 }
 

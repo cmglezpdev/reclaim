@@ -31,6 +31,10 @@ pub struct Item {
     /// the same group, such as the folder of the repo a worktree belongs to.
     /// The repo can be anywhere, or gone.
     pub group: Option<String>,
+    /// Whether removing the item loses nothing the user could want, once
+    /// Reclaim has checked. `None` until it has, or if it never checks
+    /// items of this kind.
+    pub verdict: Option<Verdict>,
 }
 
 /// Stable identity of an item, made from its kind and path.
@@ -85,6 +89,65 @@ pub struct Fact {
 pub enum FactValue {
     Text(String),
     Bytes(Bytes),
+}
+
+/// Whether removing an item is safe, and the checks that decided it.
+///
+/// Its safety is always the worst safety of its checks, so a single check
+/// that is not safe, or that Reclaim could not make, keeps the item.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Verdict {
+    safety: Safety,
+    checks: Vec<Check>,
+}
+
+impl Verdict {
+    /// The verdict of these checks. With no checks it is unknown.
+    pub(crate) fn new(checks: Vec<Check>) -> Self {
+        let safety = checks
+            .iter()
+            .map(|check| check.safety)
+            .max()
+            .unwrap_or(Safety::Unknown);
+        Self { safety, checks }
+    }
+
+    pub fn safety(&self) -> Safety {
+        self.safety
+    }
+
+    pub fn checks(&self) -> &[Check] {
+        &self.checks
+    }
+}
+
+/// How safe removing an item is, from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Safety {
+    Safe,
+    /// Reclaim could not check, so it keeps the item.
+    Unknown,
+    NotSafe,
+}
+
+/// One thing Reclaim checked before calling an item safe to remove, such as
+/// "No uncommitted changes".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Check {
+    pub safety: Safety,
+    pub text: String,
+}
+
+impl Check {
+    pub(crate) fn new(safety: Safety, text: impl Into<String>) -> Self {
+        Self {
+            safety,
+            text: text.into(),
+        }
+    }
 }
 
 /// An action the UI may offer for an item.

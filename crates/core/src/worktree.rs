@@ -88,6 +88,19 @@ fn on_missing_disk(path: &Path) -> bool {
         .is_some_and(|disk| fs::symlink_metadata(Path::new("/Volumes").join(disk)).is_err())
 }
 
+/// Where the folder of a prunable worktree stands when it may still hold
+/// files, or `None` if it is gone. Git calls a worktree prunable when it
+/// cannot reach its `.git` file, which does not always mean the folder is gone.
+pub(crate) fn prunable_folder(path: &Path) -> Option<&'static str> {
+    if fs::symlink_metadata(path).is_ok() {
+        Some("Still there, but without the .git file that links it to the repo")
+    } else if on_missing_disk(path) {
+        Some("On a disk that is not connected")
+    } else {
+        None
+    }
+}
+
 /// Where the `.git` file of `dir` points.
 fn git_file_target(dir: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(dir.join(".git")).ok()?;
@@ -369,7 +382,7 @@ impl<'a> Facts<'a> {
                         "Unpushed commits",
                         unpushed.map_or(UNKNOWN.to_owned(), |u| u.text()),
                     ),
-                    text("In use", self.in_use(path, repo)),
+                    text("In use", in_use_text(self.in_use(path, repo))),
                     text("Created by", self.creator(path)),
                     text("Repo", repo_text),
                 ]);
@@ -385,20 +398,12 @@ impl<'a> Facts<'a> {
                 };
                 facts.extend([
                     text("Repo", repo_text),
-                    text("In use", self.in_use(path, repo)),
+                    text("In use", in_use_text(self.in_use(path, repo))),
                     text("Created by", self.creator(path)),
                 ]);
             }
             State::Prunable => {
-                // Git calls a worktree prunable when it cannot reach its
-                // `.git` file, which does not always mean the folder is gone.
-                let reachable = if fs::symlink_metadata(path).is_ok() {
-                    Some("Still there, but without the .git file that links it to the repo")
-                } else if on_missing_disk(path) {
-                    Some("On a disk that is not connected")
-                } else {
-                    None
-                };
+                let reachable = prunable_folder(path);
                 item.risk = if reachable.is_some() {
                     Risk::High
                 } else {
@@ -428,7 +433,7 @@ impl<'a> Facts<'a> {
     /// user set up for all repos, such as Git LFS, are theirs and stay. A
     /// filter whose name holds `=` cannot be set that way, and git would run
     /// a submodule's own filters, so then git is not asked.
-    fn changes(&self, path: &Path) -> Option<u64> {
+    pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
         let git = self.git?;
         if path.join(".gitmodules").exists() {
             return None;
@@ -544,31 +549,26 @@ impl<'a> Facts<'a> {
         })
     }
 
-    /// Whether a process works in the worktree or a recent chat used it. A
+    /// Whether a process works in the worktree or a recent chat used it, or
+    /// `None` if the working folders of processes could not be listed. A
     /// chat of the repo around the worktree may have used it too, as Claude
     /// Code's agents do from their own worktrees.
-    fn in_use(&self, path: &Path, repo: &Path) -> String {
-        let Some(working) = &self.working else {
-            return UNKNOWN.to_owned();
-        };
+    pub(crate) fn in_use(&self, path: &Path, repo: &Path) -> Option<InUse<'a>> {
+        let working = self.working.as_ref()?;
         if working.iter().any(|dir| dir.may_be_in(path)) {
-            return "Yes, a process works in it".to_owned();
+            return Some(InUse::Process);
         }
         if let Some((chats, folder)) = &self.chats {
-            if recent_chat(&folder.join(chat_folder(path)), chats.hours) {
-                return format!(
-                    "Yes, a {} chat worked in it in the last {} hours",
-                    chats.tool, chats.hours
-                );
+            let tool = chats.tool.as_str();
+            let hours = chats.hours;
+            if recent_chat(&folder.join(chat_folder(path)), hours) {
+                return Some(InUse::Chat { tool, hours });
             }
-            if path.starts_with(repo) && recent_chat(&folder.join(chat_folder(repo)), chats.hours) {
-                return format!(
-                    "Maybe, a {} chat worked in the repo around it in the last {} hours",
-                    chats.tool, chats.hours
-                );
+            if path.starts_with(repo) && recent_chat(&folder.join(chat_folder(repo)), hours) {
+                return Some(InUse::RepoChat { tool, hours });
             }
         }
-        "No".to_owned()
+        Some(InUse::No)
     }
 
     fn creator(&self, path: &Path) -> String {
@@ -577,6 +577,38 @@ impl<'a> Facts<'a> {
             .find(|(_, places)| places.iter().any(|place| place.holds(path)))
             .map_or("By hand", |(name, _)| name)
             .to_owned()
+    }
+}
+
+/// Who works in a worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InUse<'a> {
+    No,
+    Process,
+    /// A chat of `tool` changed in the last `hours`.
+    Chat {
+        tool: &'a str,
+        hours: u64,
+    },
+    /// A chat of `tool` in the repo around the worktree changed in the last
+    /// `hours`, so it may have worked in the worktree too.
+    RepoChat {
+        tool: &'a str,
+        hours: u64,
+    },
+}
+
+fn in_use_text(in_use: Option<InUse>) -> String {
+    match in_use {
+        None => UNKNOWN.to_owned(),
+        Some(InUse::No) => "No".to_owned(),
+        Some(InUse::Process) => "Yes, a process works in it".to_owned(),
+        Some(InUse::Chat { tool, hours }) => {
+            format!("Yes, a {tool} chat worked in it in the last {hours} hours")
+        }
+        Some(InUse::RepoChat { tool, hours }) => {
+            format!("Maybe, a {tool} chat worked in the repo around it in the last {hours} hours")
+        }
     }
 }
 

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use crate::forge::Remote;
 use crate::tool::user_command;
 use crate::{Fact, FactValue, Platform, ToolCommand, process};
 
@@ -135,11 +136,27 @@ pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
     .collect()
 }
 
+/// What is checked out in a checkout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Head {
+    Branch(String),
+    /// A commit, not a branch.
+    Detached,
+}
+
+/// What is checked out at `path`, or `None` if git cannot tell.
+pub(crate) fn head(git: Option<&Git>, path: &Path) -> Option<Head> {
+    match git?.ask(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])? {
+        Answer::Yes(branch) => Some(Head::Branch(branch)),
+        Answer::No => Some(Head::Detached),
+    }
+}
+
 /// The branch checked out at `path`.
 pub(crate) fn branch(git: Option<&Git>, path: &Path) -> String {
-    match git.and_then(|git| git.ask(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])) {
-        Some(Answer::Yes(branch)) => branch,
-        Some(Answer::No) => "None, a commit is checked out".to_owned(),
+    match head(git, path) {
+        Some(Head::Branch(branch)) => branch,
+        Some(Head::Detached) => "None, a commit is checked out".to_owned(),
         None => UNKNOWN.to_owned(),
     }
 }
@@ -156,34 +173,15 @@ fn has_developer_tools() -> bool {
 
 /// The hosts of the remote URLs in `git config --get-regexp` output, each once.
 fn remote_hosts(lines: &str) -> String {
-    let mut hosts: Vec<&str> = Vec::new();
+    let mut hosts: Vec<String> = Vec::new();
     for (_, url) in lines.lines().filter_map(|line| line.split_once(' ')) {
-        let host = host(url.trim()).unwrap_or("a local folder");
+        let host =
+            Remote::parse(url.trim()).map_or("a local folder".to_owned(), |remote| remote.host);
         if !hosts.contains(&host) {
             hosts.push(host);
         }
     }
     hosts.join(", ")
-}
-
-/// The host in a remote URL, such as `github.com`, or `None` for a folder.
-///
-/// Remotes come as `scheme://user@host:port/path`, as `user@host:path`, or as
-/// a path on this computer.
-fn host(url: &str) -> Option<&str> {
-    let authority = match url.split_once("://") {
-        Some((_, rest)) => rest.split('/').next()?,
-        None => {
-            let (authority, _) = url.split_once(':')?;
-            if authority.contains('/') {
-                return None;
-            }
-            authority
-        }
-    };
-    let host = authority.rsplit('@').next()?;
-    let host = host.split(':').next()?;
-    (!host.is_empty()).then_some(host)
 }
 
 #[cfg(test)]
@@ -385,22 +383,5 @@ mod tests {
         let facts = facts(Git::find(&platform).as_ref(), repo.path());
 
         assert!(values(&facts).iter().all(|(_, value)| *value == UNKNOWN));
-    }
-
-    #[test]
-    fn finds_the_host_of_each_kind_of_remote_url() {
-        assert_eq!(host("git@github.com:me/app.git"), Some("github.com"));
-        assert_eq!(host("https://github.com/me/app"), Some("github.com"));
-        assert_eq!(
-            host("ssh://git@ssh.dev.azure.com:22/v3/me/app"),
-            Some("ssh.dev.azure.com")
-        );
-        assert_eq!(
-            host("https://me@dev.azure.com/me/app"),
-            Some("dev.azure.com")
-        );
-        assert_eq!(host("/Users/me/backup/app.git"), None);
-        assert_eq!(host("../app.git"), None);
-        assert_eq!(host("file:///Users/me/app.git"), None);
     }
 }

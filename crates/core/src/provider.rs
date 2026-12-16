@@ -83,5 +83,6 @@ fn regenerable_folder(
         parent: None,
         last_change: None,
         group: None,
+        verdict: None,
     }
 }
