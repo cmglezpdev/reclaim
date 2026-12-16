@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -7,7 +8,7 @@ use specta::Type;
 
 use crate::history::History;
 use crate::measure::measure_whole;
-use crate::{ActionKind, Bytes, Item, ItemId, Measurement, Platform, Registry, Risk};
+use crate::{ActionKind, Bytes, Item, ItemId, Measurement, OpenFile, Platform, Registry, Risk};
 
 /// What cleaning some items would do. Making a plan touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -152,9 +153,10 @@ fn step(item: Item, size: Bytes) -> PlanStep {
 /// Selects the items again from their ids and cleans them one at a time.
 ///
 /// Right before each step it measures the folder, checks again that it is the
-/// same folder, that it holds no other volume and that no process has a file
-/// open inside it, and skips the step otherwise. Every step that gets that far
-/// is recorded in the history.
+/// same folder, that it neither is nor holds another volume and that no process
+/// has a file open inside it, and skips the step otherwise. When it cannot tell
+/// what is open, it skips that step and every one after it. Every step that
+/// gets as far as these checks is recorded in the history.
 pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
     let (items, left_out) = select(registry, ids)?;
     let platform = registry.platform();
@@ -171,6 +173,7 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
         ..Outcome::default()
     };
 
+    // Holds why every remaining step is skipped, once one is.
     let mut history = History::open(platform.data_dir())
         .map_err(|error| format!("Could not open the history file: {error}"));
     for item in items {
@@ -182,11 +185,21 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
             Ok(file) => {
                 let measurement = measure_whole(&item.path);
                 let step = step(item, measurement.size);
-                let result = run(platform, &step, &measurement);
+                let (result, stop) = match run(platform, &step, &measurement) {
+                    Ok(result) => (result, None),
+                    Err(reason) => (
+                        StepResult::Skipped {
+                            reason: reason.clone(),
+                        },
+                        Some(reason),
+                    ),
+                };
                 if let Err(error) = file.record(&step, &result) {
                     history = Err(format!(
                         "Reclaim stopped because it could not write the history file: {error}"
                     ));
+                } else if let Some(reason) = stop {
+                    history = Err(reason);
                 }
                 if let StepResult::Done { freed } | StepResult::Failed { freed, .. } = result {
                     outcome.estimated.0 += step.size.0;
@@ -200,27 +213,46 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
     Ok(outcome)
 }
 
-fn run(platform: &dyn Platform, step: &PlanStep, measurement: &Measurement) -> StepResult {
-    let skipped = |reason: String| StepResult::Skipped { reason };
+/// Checks the step again and runs it.
+///
+/// Fails, touching nothing, when it cannot tell what is open: the next steps
+/// could not be checked either.
+fn run(
+    platform: &dyn Platform,
+    step: &PlanStep,
+    measurement: &Measurement,
+) -> Result<StepResult, String> {
+    let skipped = |reason: &str| {
+        Ok(StepResult::Skipped {
+            reason: reason.to_owned(),
+        })
+    };
     if let Some(reason) = changed(&step.path) {
-        return skipped(reason.to_owned());
+        return skipped(reason);
+    }
+    if mounted_at(&step.path) {
+        return skipped("Another disk or volume is mounted at it, which Reclaim never deletes.");
     }
     if measurement.other_volumes > 0 {
         return skipped(
-            "It holds another disk or volume mounted inside it, which Reclaim never deletes."
-                .to_owned(),
+            "It holds another disk or volume mounted inside it, which Reclaim never deletes.",
         );
     }
-    let open_files = match platform.open_files() {
-        Ok(open_files) => open_files,
-        Err(error) => return skipped(format!("Could not check whether it is in use: {error}")),
-    };
-    if let Some(file) = open_files.iter().find(|file| file.starts_with(&step.path)) {
-        return skipped(format!("It is in use: {} is open.", file.display()));
+    let open_files = platform
+        .open_files()
+        .map_err(|error| format!("Could not check whether it is in use: {error}"))?;
+    if let Some(file) = open_files.iter().find(|file| file.may_be_in(&step.path)) {
+        return skipped(&match file {
+            OpenFile::Path(path) => format!("It is in use: {} is open.", path.display()),
+            OpenFile::StartsWith(start) => format!(
+                "It may be in use: a file whose path starts with {} is open.",
+                Path::new(start).display()
+            ),
+        });
     }
     let volume = step.path.parent().unwrap_or(&step.path);
     let Ok(before) = platform.free_space(volume) else {
-        return skipped("Could not read the free space on its disk.".to_owned());
+        return skipped("Could not read the free space on its disk.");
     };
 
     let removed = match step.action {
@@ -230,13 +262,25 @@ fn run(platform: &dyn Platform, step: &PlanStep, measurement: &Measurement) -> S
 
     let after = platform.free_space(volume).unwrap_or(before);
     let freed = Bytes(after.0.saturating_sub(before.0));
-    match removed {
+    Ok(match removed {
         Ok(()) => StepResult::Done { freed },
         Err(error) => StepResult::Failed {
             error: error.to_string(),
             freed,
         },
-    }
+    })
+}
+
+/// Whether `path` is where another disk or volume is mounted, so it sits on a
+/// different volume than its parent folder. Also true when either cannot be read.
+fn mounted_at(path: &Path) -> bool {
+    let device = |path: &Path| {
+        fs::symlink_metadata(path)
+            .map(|metadata| metadata.dev())
+            .ok()
+    };
+    let own = device(path);
+    own.is_none() || path.parent().and_then(device) != own
 }
 
 /// Why the folder at `path` is no longer the one that was planned, if it is not.
@@ -385,7 +429,7 @@ mod tests {
     #[test]
     fn skips_a_folder_with_a_file_open_inside() {
         let (mut platform, folder, id) = platform_with_cache(10);
-        platform.open_files = vec![Some(vec![folder.join("data/blob")])];
+        platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("data/blob"))])];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
@@ -397,7 +441,9 @@ mod tests {
     #[test]
     fn a_file_open_in_a_sibling_with_a_longer_name_does_not_block() {
         let (mut platform, folder, id) = platform_with_cache(10);
-        platform.open_files = vec![Some(vec![platform.cache.join("com.example.app2/file")])];
+        platform.open_files = vec![Some(vec![OpenFile::Path(
+            platform.cache.join("com.example.app2/file"),
+        )])];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
@@ -434,7 +480,7 @@ mod tests {
     #[test]
     fn catches_a_file_opened_after_the_cleanup_started() {
         let (mut platform, [_, b], ids) = platform_with_two_caches();
-        platform.open_files = vec![Some(Vec::new()), Some(vec![b.join("blob")])];
+        platform.open_files = vec![Some(Vec::new()), Some(vec![OpenFile::Path(b.join("blob"))])];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &ids).unwrap();
@@ -445,9 +491,25 @@ mod tests {
     }
 
     #[test]
-    fn skips_only_the_step_whose_in_use_check_failed() {
+    fn skips_every_step_left_once_the_in_use_check_fails() {
         let (mut platform, [a, b], ids) = platform_with_two_caches();
         platform.open_files = vec![None, Some(Vec::new())];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &ids).unwrap();
+
+        let reason = "Could not check whether it is in use: lsof is missing".to_owned();
+        let skipped = StepResult::Skipped { reason };
+        assert_eq!(results(&outcome), [&skipped, &skipped]);
+        assert!(a.join("blob").exists());
+        assert!(b.join("blob").exists());
+    }
+
+    #[test]
+    fn skips_a_folder_an_unreadable_open_name_may_be_in() {
+        let (mut platform, [a, b], ids) = platform_with_two_caches();
+        let start = platform.cache.join("a").into_os_string();
+        platform.open_files = vec![Some(vec![OpenFile::StartsWith(start)])];
         let registry = registry(platform);
 
         let outcome = execute(&registry, &ids).unwrap();

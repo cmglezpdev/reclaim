@@ -3,8 +3,10 @@ pub(crate) mod fake;
 #[cfg(target_os = "macos")]
 mod macos;
 
+use std::ffi::OsString;
 use std::fmt;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use crate::Bytes;
@@ -23,7 +25,32 @@ pub trait Platform: Send + Sync {
     fn free_space(&self, path: &Path) -> io::Result<Bytes>;
     /// Every file and folder the user's processes have open right now,
     /// including each process's working folder.
-    fn open_files(&self) -> io::Result<Vec<PathBuf>>;
+    fn open_files(&self) -> io::Result<Vec<OpenFile>>;
+}
+
+/// A file or folder that a process has open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OpenFile {
+    /// Its full path.
+    Path(PathBuf),
+    /// Its name could not be read for sure. Its path starts with these bytes,
+    /// which may end partway through a file name.
+    StartsWith(OsString),
+}
+
+impl OpenFile {
+    /// Whether this may be `folder` itself or lie inside it.
+    pub fn may_be_in(&self, folder: &Path) -> bool {
+        match self {
+            Self::Path(path) => path.starts_with(folder),
+            Self::StartsWith(start) => {
+                let start = start.as_bytes();
+                let mut folder = folder.as_os_str().as_bytes().to_vec();
+                folder.push(b'/');
+                folder.starts_with(start) || start.starts_with(&folder)
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

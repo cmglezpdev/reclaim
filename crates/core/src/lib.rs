@@ -16,6 +16,6 @@ pub use action::{
 };
 pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
 pub use measure::{Measurement, ScanEvent, measure, scan};
-pub use platform::{Platform, PlatformError};
+pub use platform::{OpenFile, Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};
 pub use registry::Registry;

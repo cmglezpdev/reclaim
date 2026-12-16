@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tempfile::TempDir;
 
-use super::Platform;
+use super::{OpenFile, Platform};
 use crate::Bytes;
 use crate::measure::measure_whole;
 
@@ -24,7 +24,7 @@ pub struct FakePlatform {
     pub data: PathBuf,
     /// What each call to `open_files` reports, in turn, the last one again
     /// once they run out; `None` makes that call fail.
-    pub open_files: Vec<Option<Vec<PathBuf>>>,
+    pub open_files: Vec<Option<Vec<OpenFile>>>,
     open_files_calls: AtomicUsize,
 }
 
@@ -73,7 +73,7 @@ impl Platform for FakePlatform {
         Ok(Bytes(CAPACITY - measure_whole(&self.root).size.0))
     }
 
-    fn open_files(&self) -> io::Result<Vec<PathBuf>> {
+    fn open_files(&self) -> io::Result<Vec<OpenFile>> {
         let call = self.open_files_calls.fetch_add(1, Ordering::Relaxed);
         self.open_files[call.min(self.open_files.len() - 1)]
             .clone()

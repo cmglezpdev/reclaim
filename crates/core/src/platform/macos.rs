@@ -1,12 +1,12 @@
-use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::io::{self, Read};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Platform, PlatformError};
+use super::{OpenFile, Platform, PlatformError};
 use crate::Bytes;
 
 /// The app's bundle identifier, which names its folder in Application Support.
@@ -86,10 +86,11 @@ impl Platform for MacOs {
     }
 
     /// Lists open files with `lsof`, which sees only the user's own processes.
-    fn open_files(&self) -> io::Result<Vec<PathBuf>> {
+    fn open_files(&self) -> io::Result<Vec<OpenFile>> {
         let mut lsof = Reaped(
             Command::new("/usr/sbin/lsof")
                 .args(["-n", "-P", "-w", "-F", "n"])
+                .env("LC_ALL", "en_US.UTF-8")
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()?,
@@ -121,9 +122,46 @@ impl Platform for MacOs {
         Ok(output
             .split(|byte| *byte == b'\n')
             .filter_map(|line| line.strip_prefix(b"n"))
-            .map(|name| PathBuf::from(OsStr::from_bytes(name)))
+            .filter(|name| name.starts_with(b"/"))
+            .map(read_name)
             .collect())
     }
+}
+
+/// Reads a file name as `lsof` prints it.
+///
+/// `lsof` prints a byte it will not show as `\\`, `\b`, `\f`, `\n`, `\r`, `\t`
+/// or `\xNN`, which read back exactly. Other control bytes become `^` and a
+/// character, which a name can also hold as it is, so from the first such pair
+/// on the name is unknown.
+fn read_name(printed: &[u8]) -> OpenFile {
+    let mut name = Vec::with_capacity(printed.len());
+    let mut rest = printed;
+    while let Some((&byte, after)) = rest.split_first() {
+        let read = match (byte, after) {
+            (b'\\', [b'\\', ..]) => Some((b'\\', 1)),
+            (b'\\', [b'b', ..]) => Some((0x08, 1)),
+            (b'\\', [b'f', ..]) => Some((0x0c, 1)),
+            (b'\\', [b'n', ..]) => Some((b'\n', 1)),
+            (b'\\', [b'r', ..]) => Some((b'\r', 1)),
+            (b'\\', [b't', ..]) => Some((b'\t', 1)),
+            (b'\\', [b'x', high, low, ..]) => hex_byte(*high, *low).map(|byte| (byte, 3)),
+            (b'\\', _) => None,
+            (b'^', [next, ..]) if (b'@'..=b'_').contains(next) || *next == b'?' => None,
+            _ => Some((byte, 0)),
+        };
+        let Some((byte, skipped)) = read else {
+            return OpenFile::StartsWith(OsString::from_vec(name));
+        };
+        name.push(byte);
+        rest = &after[skipped..];
+    }
+    OpenFile::Path(PathBuf::from(OsString::from_vec(name)))
+}
+
+fn hex_byte(high: u8, low: u8) -> Option<u8> {
+    let digit = |byte: u8| char::from(byte).to_digit(16);
+    Some((digit(high)? * 16 + digit(low)?) as u8)
 }
 
 #[cfg(test)]
@@ -166,6 +204,26 @@ mod tests {
         assert!(!folder.exists());
     }
 
+    /// A scratch disk image mounted at a folder, detached when this is dropped.
+    struct Mounted(PathBuf);
+
+    impl Mounted {
+        fn at(mount: &Path, scratch: &Path) -> Self {
+            let image = scratch.join("disk.dmg");
+            hdiutil(&["create", "-size", "1m", "-fs", "HFS+"], &image);
+            let mount_point = mount.to_str().unwrap();
+            hdiutil(&["attach", "-nobrowse", "-mountpoint", mount_point], &image);
+            fs::write(mount.join("on-the-volume"), "x").unwrap();
+            Self(mount.to_owned())
+        }
+    }
+
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            hdiutil(&["detach"], &self.0);
+        }
+    }
+
     #[test]
     #[ignore = "mounts a disk image with hdiutil"]
     fn skips_a_folder_with_a_volume_mounted_inside() {
@@ -173,24 +231,35 @@ mod tests {
         let (registry, folder) = registry_with_cache(home.path(), home.path());
         let mount = folder.join("mounted");
         fs::create_dir(&mount).unwrap();
-        let image = home.path().join("disk.dmg");
-        hdiutil(&["create", "-size", "1m", "-fs", "HFS+"], &image);
-        hdiutil(
-            &[
-                "attach",
-                "-nobrowse",
-                "-mountpoint",
-                mount.to_str().unwrap(),
-            ],
-            &image,
-        );
-        fs::write(mount.join("on-the-volume"), "x").unwrap();
+        let mounted = Mounted::at(&mount, home.path());
 
         let results = execute_all(&registry);
         let kept = mount.join("on-the-volume").exists();
-        hdiutil(&["detach"], &mount);
+        drop(mounted);
 
         assert!(matches!(results[..], [StepResult::Skipped { .. }]));
+        assert!(kept);
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    #[ignore = "mounts a disk image with hdiutil"]
+    fn skips_a_folder_that_is_a_mount_point() {
+        let home = TempDir::new().unwrap();
+        let (registry, folder) = registry_with_cache(home.path(), home.path());
+        let mounted = Mounted::at(&folder, home.path());
+
+        let results = execute_all(&registry);
+        let kept = folder.join("on-the-volume").exists();
+        drop(mounted);
+
+        let reason = "Another disk or volume is mounted at it, which Reclaim never deletes.";
+        assert_eq!(
+            results,
+            [StepResult::Skipped {
+                reason: reason.to_owned()
+            }]
+        );
         assert!(kept);
         assert!(folder.join("blob").exists());
     }
@@ -213,6 +282,73 @@ mod tests {
 
         let open_files = MacOs::new().unwrap().open_files().unwrap();
 
-        assert!(open_files.contains(&path));
+        assert!(open_files.contains(&OpenFile::Path(path)));
+    }
+
+    #[test]
+    fn skips_a_cache_with_an_accented_name_while_a_file_in_it_is_open() {
+        let home = TempDir::new().unwrap();
+        let folder = fs::canonicalize(home.path())
+            .unwrap()
+            .join("Library/Caches/café");
+        fs::create_dir_all(&folder).unwrap();
+        let _held = File::create(folder.join("held")).unwrap();
+        let registry = Registry::new(Box::new(MacOs::at(home.path())), vec![Box::new(AppCaches)]);
+
+        let results = execute_all(&registry);
+
+        assert!(matches!(results[..], [StepResult::Skipped { .. }]));
+        assert!(folder.join("held").exists());
+    }
+
+    #[test]
+    fn open_files_reads_names_that_lsof_escapes() {
+        let temp = TempDir::new().unwrap();
+        let dir = fs::canonicalize(temp.path()).unwrap();
+        let paths =
+            ["café", "zero\u{200b}width", "back\\x41slash", "new\nline"].map(|name| dir.join(name));
+        let _held: Vec<File> = paths
+            .iter()
+            .map(|path| File::create(path).unwrap())
+            .collect();
+
+        let open_files = MacOs::new().unwrap().open_files().unwrap();
+
+        for path in paths {
+            assert!(
+                open_files.contains(&OpenFile::Path(path.clone())),
+                "{path:?} is missing"
+            );
+        }
+    }
+
+    #[test]
+    fn open_files_marks_a_name_it_cannot_read_as_unsure() {
+        let temp = TempDir::new().unwrap();
+        let dir = fs::canonicalize(temp.path()).unwrap();
+        let folder = dir.join("escape\u{1b}");
+        fs::create_dir(&folder).unwrap();
+        let _held = File::create(folder.join("held")).unwrap();
+
+        let open_files = MacOs::new().unwrap().open_files().unwrap();
+
+        assert!(open_files.iter().any(|file| file.may_be_in(&folder)));
+        assert!(
+            !open_files
+                .iter()
+                .any(|file| file.may_be_in(&dir.join("other")))
+        );
+    }
+
+    #[test]
+    fn reads_back_what_lsof_escapes() {
+        let path = |name: &[u8]| OpenFile::Path(PathBuf::from(OsString::from_vec(name.to_vec())));
+        let unsure = |start: &[u8]| OpenFile::StartsWith(OsString::from_vec(start.to_vec()));
+
+        assert_eq!(read_name(br"/a/caf\xc3\xa9"), path("/a/café".as_bytes()));
+        assert_eq!(read_name(br"/a/b\\x41\n\t"), path(b"/a/b\\x41\n\t"));
+        assert_eq!(read_name(b"/a/caret^x^"), path(b"/a/caret^x^"));
+        assert_eq!(read_name(b"/a/escape^[/held"), unsure(b"/a/escape"));
+        assert_eq!(read_name(br"/a/odd\q"), unsure(b"/a/odd"));
     }
 }
