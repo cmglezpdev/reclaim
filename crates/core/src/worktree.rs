@@ -367,7 +367,7 @@ impl<'a> Facts<'a> {
                         "Unpushed commits",
                         unpushed.map_or(UNKNOWN.to_owned(), |u| u.text()),
                     ),
-                    text("In use", self.in_use(path)),
+                    text("In use", self.in_use(path, repo)),
                     text("Created by", self.creator(path)),
                     text("Repo", repo_text),
                 ]);
@@ -383,7 +383,7 @@ impl<'a> Facts<'a> {
                 };
                 facts.extend([
                     text("Repo", repo_text),
-                    text("In use", self.in_use(path)),
+                    text("In use", self.in_use(path, repo)),
                     text("Created by", self.creator(path)),
                 ]);
             }
@@ -535,21 +535,29 @@ impl<'a> Facts<'a> {
         })
     }
 
-    /// Whether a process works in the worktree or a recent chat used it.
-    fn in_use(&self, path: &Path) -> String {
+    /// Whether a process works in the worktree or a recent chat used it. A
+    /// chat of the repo around the worktree may have used it too, as Claude
+    /// Code's agents do from their own worktrees.
+    fn in_use(&self, path: &Path, repo: &Path) -> String {
         let Some(working) = &self.working else {
             return UNKNOWN.to_owned();
         };
         if working.iter().any(|dir| dir.may_be_in(path)) {
             return "Yes, a process works in it".to_owned();
         }
-        if let Some((chats, folder)) = &self.chats
-            && recent_chat(&folder.join(chat_folder(path)), chats.hours)
-        {
-            return format!(
-                "Yes, a {} chat worked in it in the last {} hours",
-                chats.tool, chats.hours
-            );
+        if let Some((chats, folder)) = &self.chats {
+            if recent_chat(&folder.join(chat_folder(path)), chats.hours) {
+                return format!(
+                    "Yes, a {} chat worked in it in the last {} hours",
+                    chats.tool, chats.hours
+                );
+            }
+            if path.starts_with(repo) && recent_chat(&folder.join(chat_folder(repo)), chats.hours) {
+                return format!(
+                    "Maybe, a {} chat worked in the repo around it in the last {} hours",
+                    chats.tool, chats.hours
+                );
+            }
         }
         "No".to_owned()
     }
@@ -954,28 +962,33 @@ mod tests {
         let app = pushed_repo(&platform);
         let busy = platform.root.join("busy");
         let chatted = platform.root.join("chatted");
+        let agent = app.join(".claude/worktrees/agent");
         let idle = platform.root.join("idle");
         let items = [
             worktree(&app, &busy, &["-b", "busy"]),
             worktree(&app, &chatted, &["-b", "chatted"]),
+            worktree(&app, &agent, &["-b", "agent"]),
             worktree(&app, &idle, &["-b", "idle"]),
         ];
         platform.working_folders = Some(vec![OpenFile::Path(busy.join("src"))]);
-        let chats = platform.root.join("chats").join(chat_folder(&chatted));
-        fs::create_dir_all(&chats).unwrap();
-        fs::write(chats.join("session.jsonl"), "{}").unwrap();
+        for chatted in [&chatted, &app] {
+            let chats = platform.root.join("chats").join(chat_folder(chatted));
+            fs::create_dir_all(&chats).unwrap();
+            fs::write(chats.join("session.jsonl"), "{}").unwrap();
+        }
 
         let in_use = items
             .clone()
             .map(|item| fact(&described(&platform, item), "In use").to_owned());
         platform.working_folders = None;
-        let unknown = described(&platform, items[2].clone());
+        let unknown = described(&platform, items[3].clone());
 
         assert_eq!(
             in_use,
             [
                 "Yes, a process works in it",
                 "Yes, a Claude Code chat worked in it in the last 12 hours",
+                "Maybe, a Claude Code chat worked in the repo around it in the last 12 hours",
                 "No",
             ]
         );
