@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::{Mutex, RwLock};
+use std::sync::{Mutex, RwLock, TryLockError};
 
 use crate::platform;
 use crate::{
@@ -15,8 +15,7 @@ pub struct Registry {
     /// What the last search of the home folder found. It only says where to
     /// look: [`Registry::find`] checks the folder again.
     discovered: RwLock<Vec<Item>>,
-    /// Held while a search runs, so searches run one after another and the
-    /// one that started last also writes `discovered` last.
+    /// Held while a search runs.
     searching: Mutex<()>,
 }
 
@@ -59,12 +58,17 @@ impl Registry {
     /// it finds for [`Registry::items`].
     ///
     /// Slow: it reads every folder the search does not skip and asks `git`
-    /// about each repo.
+    /// about each repo. When a search is already running, waits for it and
+    /// keeps what it finds instead of starting another.
     pub fn discover(&self) {
-        let _one_at_a_time = self
-            .searching
-            .lock()
-            .expect("no one panics holding the lock");
+        let _searching = match self.searching.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                let _finished = self.searching.lock();
+                return;
+            }
+        };
         let listed: Vec<PathBuf> = self.provided().into_iter().map(|item| item.path).collect();
         let found = self.discovery.discover(self.platform(), &listed);
         *self
@@ -134,6 +138,8 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::thread;
+    use std::time::Duration;
 
     use tempfile::TempDir;
 
@@ -379,6 +385,27 @@ mod tests {
         fs::remove_dir(repo.join(".git")).unwrap();
         assert!(registry.items().iter().any(|item| item.id == id));
         assert_eq!(registry.find(&id), None);
+    }
+
+    #[test]
+    fn a_search_asked_for_while_one_runs_waits_for_it_instead() {
+        let platform = FakePlatform::new();
+        let calls = platform.root.join("git-calls");
+        platform.install_tool(
+            "git",
+            &format!("echo call >> '{}'; /bin/sleep 0.3", calls.display()),
+        );
+        fs::create_dir_all(platform.root.join("code/app/.git")).unwrap();
+        let registry = discovering(platform);
+
+        thread::scope(|scope| {
+            scope.spawn(|| registry.discover());
+            thread::sleep(Duration::from_millis(100));
+            registry.discover();
+        });
+
+        assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), 3);
+        assert_eq!(registry.items().len(), 1);
     }
 
     #[test]
