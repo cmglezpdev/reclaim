@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 
 use crate::platform;
 use crate::{
@@ -15,6 +15,9 @@ pub struct Registry {
     /// What the last search of the home folder found. It only says where to
     /// look: [`Registry::find`] checks the folder again.
     discovered: RwLock<Vec<Item>>,
+    /// Held while a search runs, so searches run one after another and the
+    /// one that started last also writes `discovered` last.
+    searching: Mutex<()>,
 }
 
 impl Registry {
@@ -28,6 +31,7 @@ impl Registry {
             providers,
             discovery,
             discovered: RwLock::new(Vec::new()),
+            searching: Mutex::new(()),
         }
     }
 
@@ -57,6 +61,10 @@ impl Registry {
     /// Slow: it reads every folder the search does not skip and asks `git`
     /// about each repo.
     pub fn discover(&self) {
+        let _one_at_a_time = self
+            .searching
+            .lock()
+            .expect("no one panics holding the lock");
         let listed: Vec<PathBuf> = self.provided().into_iter().map(|item| item.path).collect();
         let found = self.discovery.discover(self.platform(), &listed);
         *self
