@@ -506,6 +506,8 @@ mod tests {
         for dependency in [
             "node_modules/dep",
             ".venv/src/dep",
+            "venv/src/dep",
+            "bower_components/dep",
             "vendor/dep",
             "Pods/Dep",
             ".build/checkouts/dep",

@@ -55,7 +55,8 @@ names = ["composer.json"]
 [skip]
 # Dependency and build folders hold other people's code, often as git clones.
 names = [
-  "node_modules", ".venv", "vendor", "Pods", ".build", ".terraform", "target",
-  ".git", "*.app", "*.photoslibrary", "*.musiclibrary", "*.tvlibrary",
+  "node_modules", "bower_components", ".venv", "venv", "vendor", "Pods", ".build",
+  ".terraform", "target", ".git", "*.app", "*.photoslibrary", "*.musiclibrary",
+  "*.tvlibrary",
 ]
 paths.macos = ["~/Library", "~/.Trash"]
