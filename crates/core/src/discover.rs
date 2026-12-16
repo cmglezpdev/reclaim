@@ -111,19 +111,26 @@ impl Discovery {
             device,
             found: Mutex::new(Vec::new()),
         };
-        rayon::scope(|scope| search.visit(scope, home.to_owned()));
-        let found = search.found.into_inner().expect("no folder panics");
+        // Its own threads: waiting on git there must not stall a measurement,
+        // which gives up when the shared threads stay busy for a second.
+        let Ok(pool) = rayon::ThreadPoolBuilder::new().build() else {
+            return Vec::new();
+        };
+        pool.install(|| {
+            rayon::scope(|scope| search.visit(scope, home.to_owned()));
+            let found = search.found.into_inner().expect("no folder panics");
 
-        let mut items = resolve(found);
-        let git = Git::find(platform);
-        items.par_iter_mut().for_each(|item| {
-            if fs::symlink_metadata(item.path.join(".git")).is_ok() {
-                let mut facts = git::facts(git.as_ref(), &item.path);
-                facts.append(&mut item.facts);
-                item.facts = facts;
-            }
-        });
-        items
+            let mut items = resolve(found);
+            let git = Git::find(platform);
+            items.par_iter_mut().for_each(|item| {
+                if fs::symlink_metadata(item.path.join(".git")).is_ok() {
+                    let mut facts = git::facts(git.as_ref(), &item.path);
+                    facts.append(&mut item.facts);
+                    item.facts = facts;
+                }
+            });
+            items
+        })
     }
 
     /// Whether the item's folder is still what the last search found there.
@@ -289,11 +296,14 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+    use std::thread;
+    use std::time::Duration;
 
     use tempfile::TempDir;
 
     use super::*;
     use crate::Section;
+    use crate::measure::measure_whole;
     use crate::platform::fake::FakePlatform;
 
     const CATALOG: &str = r#"
@@ -512,6 +522,25 @@ mod tests {
             kinds_and_paths(&items),
             [("git-repo", platform.root.join("app").as_path())]
         );
+    }
+
+    #[test]
+    fn a_search_waiting_on_git_leaves_measuring_its_threads() {
+        let platform = FakePlatform::new();
+        platform.install_tool("git", "/bin/sleep 1");
+        for repo in 0..rayon::current_num_threads() {
+            mkdir(&platform, &format!("repo-{repo}/.git"));
+        }
+        let folder = TempDir::new().unwrap();
+        fs::write(folder.path().join("file"), "data").unwrap();
+
+        let measurement = thread::scope(|scope| {
+            scope.spawn(|| discover(&platform, &[]));
+            thread::sleep(Duration::from_millis(300));
+            measure_whole(folder.path())
+        });
+
+        assert_eq!((measurement.files, measurement.unreadable), (1, 0));
     }
 
     #[test]
