@@ -19,7 +19,7 @@ use crate::{
 const BUILTIN: &str = include_str!("../catalog/caches.toml");
 
 /// The longest a tool may take to say where its cache is.
-const LOCATE_TIME_LIMIT: Duration = Duration::from_secs(30);
+const LOCATE_TIME_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
