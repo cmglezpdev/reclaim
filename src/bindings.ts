@@ -11,7 +11,8 @@ export const commands = {
 	/**
 	 * Measures every item on a background thread and streams what it finds.
 	 * 
-	 * Returns at once; the last event on `on_event` is `finished`.
+	 * Returns at once; the last event on `on_event` is `finished`. The scan stops
+	 * early, without `finished`, when the page goes away or a newer scan starts.
 	 */
 	measureItems: (onEvent: Channel<ScanEvent>, options?: InvokeOptions) => __TAURI_INVOKE<void>("measure_items", { onEvent }, options),
 	/** Shows the item in Finder. */
