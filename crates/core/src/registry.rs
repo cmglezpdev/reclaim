@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, RwLock, TryLockError};
 
@@ -84,27 +85,37 @@ impl Registry {
     /// sizes only of items whose parent is not added too, so that no size
     /// counts twice.
     pub fn items(&self) -> Vec<Item> {
-        let discovered = self
-            .discovered
-            .read()
-            .expect("no one panics holding the lock")
-            .clone();
-        let mut items: Vec<Item> = Vec::new();
-        for item in self.provided().into_iter().chain(discovered) {
-            if items.iter().all(|kept| kept.path != item.path) {
-                items.push(item);
-            }
-        }
-        link_parents(&mut items);
-        items
+        self.merged(self.provided())
     }
 
     /// The item with this id, if a provider still lists it, or if the search
     /// found it and its folder is still what the search found there.
     pub fn find(&self, id: &ItemId) -> Option<Item> {
-        let item = self.items().into_iter().find(|item| &item.id == id)?;
-        let provided = self.provided().iter().any(|listed| &listed.id == id);
-        (provided || self.discovery.confirm(self.platform(), &item)).then_some(item)
+        let provided = self.provided();
+        let is_provided = provided.iter().any(|listed| &listed.id == id);
+        let item = self
+            .merged(provided)
+            .into_iter()
+            .find(|item| &item.id == id)?;
+        (is_provided || self.discovery.confirm(self.platform(), &item)).then_some(item)
+    }
+
+    /// `provided` followed by what the last search found, one item per
+    /// folder, with parents linked.
+    fn merged(&self, provided: Vec<Item>) -> Vec<Item> {
+        let discovered = self
+            .discovered
+            .read()
+            .expect("no one panics holding the lock")
+            .clone();
+        let mut folders = HashSet::new();
+        let mut items: Vec<Item> = provided
+            .into_iter()
+            .chain(discovered)
+            .filter(|item| folders.insert(item.path.clone()))
+            .collect();
+        link_parents(&mut items);
+        items
     }
 
     fn provided(&self) -> Vec<Item> {
