@@ -1,6 +1,6 @@
 import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
-import type { ItemId, Section } from "@/bindings";
+import type { Item, ItemId, Section } from "@/bindings";
 import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
 import { ItemDetails } from "@/components/item-details";
 import { ItemsTable } from "@/components/items-table";
@@ -18,13 +18,26 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knownSize, useScan } from "@/hooks/use-scan";
 import { formatCount } from "@/lib/format";
+import { outermost } from "@/lib/items";
 
-const comingSoon: Partial<Record<Section, string>> = {
-  projects:
-    "Reclaim will find your projects and the build folders they can regenerate.",
-  worktrees:
-    "Reclaim will list git worktrees and tell you which ones are merged.",
-  docker: "Reclaim will show Docker images, containers and volumes.",
+const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
+  projects: {
+    title: "No projects found",
+    text: "Reclaim found no git repos or projects in your home folder.",
+  },
+  worktrees: {
+    title: "Coming soon",
+    text: "Reclaim will list git worktrees and tell you which ones are merged.",
+  },
+  docker: {
+    title: "Coming soon",
+    text: "Reclaim will show Docker images, containers and volumes.",
+  },
+};
+
+const searching = {
+  title: "Searching…",
+  text: "Reclaim is looking for repos and projects in your home folder.",
 };
 
 export default function App() {
@@ -43,17 +56,20 @@ export default function App() {
   const measuredCount = items.filter(
     (item) => measurements[item.id]?.status === "done",
   ).length;
+  const sizeOf = (list: Item[]) =>
+    outermost(list, items).reduce(
+      (sum, item) => sum + knownSize(measurements[item.id]),
+      0,
+    );
   const sectionSizes: Partial<Record<Section, number>> = {};
-  for (const item of items) {
-    sectionSizes[item.section] =
-      (sectionSizes[item.section] ?? 0) + knownSize(measurements[item.id]);
+  for (const section of new Set(items.map((item) => item.section))) {
+    sectionSizes[section] = sizeOf(
+      items.filter((item) => item.section === section),
+    );
   }
   // A rescan can drop items, so count only selected ids that are still listed.
   const selectedItems = items.filter((item) => selected.has(item.id));
-  const selectedSize = selectedItems.reduce(
-    (sum, item) => sum + knownSize(measurements[item.id]),
-    0,
-  );
+  const selectedSize = sizeOf(selectedItems);
   const detailsItem = details
     ? items.find((item) => item.id === details.id)
     : undefined;
@@ -94,12 +110,14 @@ export default function App() {
     }
     const sectionItems = items.filter((item) => item.section === view);
     if (sectionItems.length === 0) {
+      const empty =
+        scanning && view === "projects" ? searching : emptyViews[view];
       return (
         <Empty>
           <EmptyHeader>
-            <EmptyTitle>Coming soon</EmptyTitle>
+            <EmptyTitle>{empty?.title ?? "Nothing here"}</EmptyTitle>
             <EmptyDescription>
-              {comingSoon[view] ?? "Nothing here yet."}
+              {empty?.text ?? "Nothing here yet."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
