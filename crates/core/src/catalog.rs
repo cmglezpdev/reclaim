@@ -225,13 +225,14 @@ impl CacheEntry {
                 fact("Cleaning", &cleaning),
             ],
             actions: vec![ActionKind::Reveal, action],
+            parent: None,
         }
     }
 }
 
 /// Turns a catalog path into an absolute path: `~` is the home folder and
 /// `$VAR` an environment variable. `None` if the variable is not set.
-fn expand(template: &str, platform: &dyn Platform) -> Option<PathBuf> {
+pub(crate) fn expand(template: &str, platform: &dyn Platform) -> Option<PathBuf> {
     let (head, rest) = template.split_once('/').unwrap_or((template, ""));
     let base = if head.is_empty() {
         PathBuf::from("/")
@@ -267,7 +268,7 @@ mod tests {
 
     use super::*;
     use crate::platform::fake::FakePlatform;
-    use crate::{AppCaches, Registry};
+    use crate::{AppCaches, Discovery, Registry};
 
     const PLATFORMS: [&str; 3] = ["macos", "linux", "windows"];
 
@@ -550,6 +551,7 @@ paths.fake = ["~/x"]"#;
         let registry = Registry::new(
             Box::new(platform),
             vec![Box::new(catalog), Box::new(AppCaches)],
+            Discovery::none(),
         );
 
         assert_eq!(paths(&registry.items()), [app.as_path()]);

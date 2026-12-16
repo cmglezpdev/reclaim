@@ -73,19 +73,8 @@ impl ToolCommand {
         platform: &dyn Platform,
         limit: Duration,
     ) -> Result<Vec<u8>, String> {
-        let finished = process::run(
-            Command::new(executable)
-                .args(&self.0[1..])
-                .current_dir("/")
-                .env_clear()
-                .envs(platform.user_env())
-                .env("NO_COLOR", "1")
-                .env("COREPACK_ENABLE_NETWORK", "0")
-                .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
-                .env("GOTOOLCHAIN", "local"),
-            limit,
-        )
-        .map_err(|error| format!("{self} did not finish: {error}."))?;
+        let finished = process::run(user_command(executable, platform).args(&self.0[1..]), limit)
+            .map_err(|error| format!("{self} did not finish: {error}."))?;
         if finished.status.success() {
             return Ok(finished.stdout);
         }
@@ -96,6 +85,21 @@ impl ToolCommand {
             stderr => format!("{failed} {}", tail(stderr, 500)),
         })
     }
+}
+
+/// A command for `executable` with the user's environment, run from `/` so no
+/// project's settings apply.
+pub(crate) fn user_command(executable: &Path, platform: &dyn Platform) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .current_dir("/")
+        .env_clear()
+        .envs(platform.user_env())
+        .env("NO_COLOR", "1")
+        .env("COREPACK_ENABLE_NETWORK", "0")
+        .env("COREPACK_ENABLE_DOWNLOAD_PROMPT", "0")
+        .env("GOTOOLCHAIN", "local");
+    command
 }
 
 fn is_executable(path: &Path) -> bool {

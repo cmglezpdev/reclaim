@@ -5,6 +5,9 @@
 
 mod action;
 mod catalog;
+mod detect;
+mod discover;
+mod git;
 mod history;
 mod item;
 mod measure;
@@ -18,6 +21,8 @@ pub use action::{
     LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult, execute, plan,
 };
 pub use catalog::{CatalogCaches, Locate};
+pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
+pub use discover::Discovery;
 pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
 pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{OpenFile, Platform, PlatformError};

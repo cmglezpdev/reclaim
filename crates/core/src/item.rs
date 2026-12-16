@@ -20,6 +20,9 @@ pub struct Item {
     pub facts: Vec<Fact>,
     /// What the UI may offer to do with the item.
     pub actions: Vec<ActionKind>,
+    /// The nearest listed item whose folder holds this one, such as the repo
+    /// around a nested repo. Its size already includes this item's size.
+    pub parent: Option<ItemId>,
 }
 
 /// Stable identity of an item, made from its kind and path.

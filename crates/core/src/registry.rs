@@ -1,23 +1,38 @@
+use std::path::PathBuf;
+use std::sync::RwLock;
+
 use crate::platform;
 use crate::{
-    AppCaches, CatalogCaches, Item, ItemId, Platform, PlatformError, Provider, SystemFolders,
+    AppCaches, CatalogCaches, Discovery, Item, ItemId, Platform, PlatformError, Provider,
+    SystemFolders,
 };
 
 /// Everything the engine knows how to find, wired once at startup.
 pub struct Registry {
     platform: Box<dyn Platform>,
     providers: Vec<Box<dyn Provider>>,
+    discovery: Discovery,
+    /// What the last search of the home folder found. It only says where to
+    /// look: [`Registry::find`] checks the folder again.
+    discovered: RwLock<Vec<Item>>,
 }
 
 impl Registry {
-    pub fn new(platform: Box<dyn Platform>, providers: Vec<Box<dyn Provider>>) -> Self {
+    pub fn new(
+        platform: Box<dyn Platform>,
+        providers: Vec<Box<dyn Provider>>,
+        discovery: Discovery,
+    ) -> Self {
         Self {
             platform,
             providers,
+            discovery,
+            discovered: RwLock::new(Vec::new()),
         }
     }
 
-    /// The registry for the current platform with every built-in provider.
+    /// The registry for the current platform with every built-in provider
+    /// and detector.
     ///
     /// The catalog comes first, so its caches win over generic app caches.
     pub fn with_defaults() -> Result<Self, PlatformError> {
@@ -28,6 +43,7 @@ impl Registry {
                 Box::new(AppCaches),
                 Box::new(SystemFolders),
             ],
+            Discovery::builtin(),
         ))
     }
 
@@ -35,27 +51,73 @@ impl Registry {
         self.platform.as_ref()
     }
 
-    /// Items from every provider, in order, leaving out an item whose folder
-    /// is the same as, or inside, the folder of an item listed before it. A
-    /// later item whose folder holds an earlier one stays listed, so the bytes
-    /// of the inner folder count in both.
+    /// Searches the home folder again for repos and projects, and keeps what
+    /// it finds for [`Registry::items`].
+    ///
+    /// Slow: it reads every folder the search does not skip and asks `git`
+    /// about each repo.
+    pub fn discover(&self) {
+        let listed: Vec<PathBuf> = self.provided().into_iter().map(|item| item.path).collect();
+        let found = self.discovery.discover(self.platform(), &listed);
+        *self
+            .discovered
+            .write()
+            .expect("no one panics holding the lock") = found;
+    }
+
+    /// Items from every provider and from the last search, one per folder:
+    /// when two list the same folder, the one that comes first wins.
+    ///
+    /// Each item's `parent` is the nearest item whose folder holds it. Add
+    /// sizes only of items whose parent is not added too, so that no size
+    /// counts twice.
     pub fn items(&self) -> Vec<Item> {
+        let discovered = self
+            .discovered
+            .read()
+            .expect("no one panics holding the lock")
+            .clone();
         let mut items: Vec<Item> = Vec::new();
-        for item in self
-            .providers
-            .iter()
-            .flat_map(|provider| provider.items(self.platform.as_ref()))
-        {
-            if !items.iter().any(|kept| item.path.starts_with(&kept.path)) {
+        for item in self.provided().into_iter().chain(discovered) {
+            if items.iter().all(|kept| kept.path != item.path) {
                 items.push(item);
             }
         }
+        link_parents(&mut items);
         items
     }
 
-    /// The item with this id, if a provider still lists it.
+    /// The item with this id, if a provider still lists it, or if the search
+    /// found it and its folder is still what the search found there.
     pub fn find(&self, id: &ItemId) -> Option<Item> {
-        self.items().into_iter().find(|item| &item.id == id)
+        let item = self.items().into_iter().find(|item| &item.id == id)?;
+        let provided = self.provided().iter().any(|listed| &listed.id == id);
+        (provided || self.discovery.confirm(self.platform(), &item)).then_some(item)
+    }
+
+    fn provided(&self) -> Vec<Item> {
+        self.providers
+            .iter()
+            .flat_map(|provider| provider.items(self.platform.as_ref()))
+            .collect()
+    }
+}
+
+/// Sets each item's parent to the nearest item whose folder holds it.
+fn link_parents(items: &mut [Item]) {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&a, &b| items[a].path.cmp(&items[b].path));
+    // The items whose folders hold the current one, outermost first.
+    let mut open: Vec<usize> = Vec::new();
+    for index in order {
+        while open
+            .last()
+            .is_some_and(|&outer| !items[index].path.starts_with(&items[outer].path))
+        {
+            open.pop();
+        }
+        items[index].parent = open.last().map(|&outer| items[outer].id.clone());
+        open.push(index);
     }
 }
 
@@ -75,6 +137,7 @@ mod tests {
         Registry::new(
             Box::new(platform),
             vec![Box::new(AppCaches), Box::new(SystemFolders)],
+            Discovery::none(),
         )
     }
 
@@ -149,6 +212,7 @@ mod tests {
         let registry = Registry::new(
             Box::new(platform),
             vec![Box::new(catalog), Box::new(AppCaches)],
+            Discovery::none(),
         );
 
         let kinds: Vec<(String, PathBuf)> = registry
@@ -185,13 +249,14 @@ mod tests {
                     risk: Risk::Low,
                     facts: Vec::new(),
                     actions: Vec::new(),
+                    parent: None,
                 })
                 .collect()
         }
     }
 
     #[test]
-    fn leaves_out_a_folder_inside_one_already_listed_but_keeps_one_around_it() {
+    fn lists_a_folder_once_and_links_folders_inside_it_to_it() {
         let first = Listed(vec![
             PathBuf::from("/caches/npm/_cacache"),
             PathBuf::from("/caches/pnpm"),
@@ -205,17 +270,24 @@ mod tests {
         let registry = Registry::new(
             Box::new(FakePlatform::new()),
             vec![Box::new(first), Box::new(second)],
+            Discovery::none(),
         );
 
-        let paths: Vec<PathBuf> = registry.items().into_iter().map(|item| item.path).collect();
+        let parents: Vec<(PathBuf, Option<ItemId>)> = registry
+            .items()
+            .into_iter()
+            .map(|item| (item.path, item.parent))
+            .collect();
 
+        let listed = |path: &str| Some(ItemId::new("listed", Path::new(path)));
         assert_eq!(
-            paths,
+            parents,
             [
-                PathBuf::from("/caches/npm/_cacache"),
-                PathBuf::from("/caches/pnpm"),
-                PathBuf::from("/caches/npm"),
-                PathBuf::from("/caches/npm-other"),
+                (PathBuf::from("/caches/npm/_cacache"), listed("/caches/npm")),
+                (PathBuf::from("/caches/pnpm"), None),
+                (PathBuf::from("/caches/npm"), None),
+                (PathBuf::from("/caches/pnpm/v10"), listed("/caches/pnpm")),
+                (PathBuf::from("/caches/npm-other"), None),
             ]
         );
     }
@@ -241,6 +313,7 @@ mod tests {
         let registry = Registry::new(
             Box::new(platform),
             vec![Box::new(catalog), Box::new(SystemFolders)],
+            Discovery::none(),
         );
 
         let kinds: Vec<(String, PathBuf)> = registry
@@ -273,5 +346,60 @@ mod tests {
             registry.find(&ItemId::new("app-cache", Path::new("/nope"))),
             None
         );
+    }
+
+    fn discovering(platform: FakePlatform) -> Registry {
+        Registry::new(
+            Box::new(platform),
+            vec![Box::new(AppCaches)],
+            Discovery::builtin(),
+        )
+    }
+
+    #[test]
+    fn lists_repos_from_the_last_search_and_finds_them_while_they_last() {
+        let platform = FakePlatform::new();
+        let repo = platform.root.join("code/app");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let registry = discovering(platform);
+        let id = ItemId::new("git-repo", &repo);
+
+        assert_eq!(registry.find(&id), None);
+        registry.discover();
+        assert_eq!(registry.find(&id).map(|item| item.path), Some(repo.clone()));
+
+        fs::remove_dir(repo.join(".git")).unwrap();
+        assert!(registry.items().iter().any(|item| item.id == id));
+        assert_eq!(registry.find(&id), None);
+    }
+
+    #[test]
+    fn the_parent_of_an_item_is_the_nearest_item_around_it() {
+        let platform = FakePlatform::new();
+        let outer = platform.root.join("outer");
+        let middle = outer.join("libs/middle");
+        let inner = middle.join("vendor/inner");
+        let beside = platform.root.join("outer-2");
+        for repo in [&outer, &middle, &inner, &beside] {
+            fs::create_dir_all(repo.join(".git")).unwrap();
+        }
+        fs::create_dir(platform.cache.join("com.example.a")).unwrap();
+        let registry = discovering(platform);
+        registry.discover();
+
+        let parents: Vec<(PathBuf, Option<ItemId>)> = registry
+            .items()
+            .into_iter()
+            .map(|item| (item.path, item.parent))
+            .collect();
+
+        let repo = |path: &Path| Some(ItemId::new("git-repo", path));
+        assert!(parents.contains(&(outer.clone(), None)));
+        assert!(parents.contains(&(middle.clone(), repo(&outer))));
+        assert!(parents.contains(&(inner, repo(&middle))));
+        assert!(parents.contains(&(beside, None)));
+        assert!(parents.iter().all(|(path, parent)| {
+            !path.starts_with(registry.platform().cache_dir()) || parent.is_none()
+        }));
     }
 }

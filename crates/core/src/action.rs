@@ -533,7 +533,7 @@ mod tests {
     use super::*;
     use crate::history::HISTORY_FILE;
     use crate::platform::fake::FakePlatform;
-    use crate::{AppCaches, CatalogCaches, Provider, Section, SystemFolders};
+    use crate::{AppCaches, CatalogCaches, Discovery, Provider, Section, SystemFolders};
 
     fn write_bytes(path: &Path, len: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -544,6 +544,7 @@ mod tests {
         Registry::new(
             Box::new(platform),
             vec![Box::new(AppCaches), Box::new(SystemFolders)],
+            Discovery::none(),
         )
     }
 
@@ -890,6 +891,7 @@ mod tests {
             risk,
             facts: Vec::new(),
             actions: vec![ActionKind::Delete],
+            parent: None,
         }
     }
 
@@ -901,6 +903,7 @@ mod tests {
         let registry = Registry::new(
             Box::new(platform),
             vec![Box::new(Fixed(vec![risky.clone(), safe.clone()]))],
+            Discovery::none(),
         );
 
         let bulk = plan(&registry, &[risky.id.clone(), safe.id.clone()]);
@@ -954,10 +957,12 @@ mod tests {
                 } else {
                     ActionKind::Delete
                 }],
+                parent: None,
             };
             let registry = Registry::new(
                 Box::new(platform),
                 vec![Box::new(Fixed(vec![item.clone()]))],
+                Discovery::none(),
             );
 
             let plan = plan(&registry, std::slice::from_ref(&item.id)).unwrap();
@@ -1032,7 +1037,11 @@ mod tests {
             "#,
         )
         .unwrap();
-        Registry::new(Box::new(platform), vec![Box::new(catalog)])
+        Registry::new(
+            Box::new(platform),
+            vec![Box::new(catalog)],
+            Discovery::none(),
+        )
     }
 
     #[test]

@@ -245,14 +245,18 @@ mod tests {
 
     use super::*;
     use crate::process::Reaped;
-    use crate::{AppCaches, Registry, StepResult, execute};
+    use crate::{AppCaches, Discovery, Registry, StepResult, execute};
 
     /// A registry over a home at `home` that holds one app cache folder.
     fn registry_with_cache(home: &Path, real_home: &Path) -> (Registry, PathBuf) {
         let folder = real_home.join("Library/Caches/com.example.app");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("blob"), "x").unwrap();
-        let registry = Registry::new(Box::new(MacOs::at(home)), vec![Box::new(AppCaches)]);
+        let registry = Registry::new(
+            Box::new(MacOs::at(home)),
+            vec![Box::new(AppCaches)],
+            Discovery::none(),
+        );
         (registry, folder)
     }
 
@@ -413,7 +417,11 @@ mod tests {
             .join("Library/Caches/café");
         fs::create_dir_all(&folder).unwrap();
         let _held = held_open(&[folder.join("held")]);
-        let registry = Registry::new(Box::new(MacOs::at(home.path())), vec![Box::new(AppCaches)]);
+        let registry = Registry::new(
+            Box::new(MacOs::at(home.path())),
+            vec![Box::new(AppCaches)],
+            Discovery::none(),
+        );
 
         let results = execute_all(&registry);
 

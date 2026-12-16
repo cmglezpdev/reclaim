@@ -196,6 +196,7 @@ mod tests {
             risk: crate::Risk::Low,
             facts: Vec::new(),
             actions: Vec::new(),
+            parent: None,
         }
     }
 

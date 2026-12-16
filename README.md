@@ -46,6 +46,12 @@ To time a full scan of this Mac:
 cargo run --release -p reclaim-core --example scan
 ```
 
+To list the repos and projects Reclaim finds in your home folder, and time the search:
+
+```sh
+cargo run --release -p reclaim-core --example discover
+```
+
 Checks for the frontend:
 
 ```sh
