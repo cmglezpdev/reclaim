@@ -28,7 +28,8 @@ pub struct Plan {
     pub steps: Vec<PlanStep>,
     /// Items the plan leaves out, and why.
     pub left_out: Vec<LeftOut>,
-    /// What the steps hold now, so the most the plan can free.
+    /// What the steps hold now, so the most the plan can free. A step inside
+    /// another step's folder counts once, in the outer step.
     pub total: Bytes,
 }
 
@@ -124,17 +125,27 @@ pub enum StepResult {
 /// folder Reclaim may no longer delete are left out, and so is a folder with
 /// the user's files or one other apps share, such as the home folder or
 /// `~/Downloads`, or one that holds such a folder. So are items inside the
-/// folder of another item the plan cleans, so no folder counts twice.
+/// folder of another item the plan deletes, so no folder counts twice.
 /// Fails when the plan would clean a high-risk item together with any other
 /// item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids)?;
-    let mut steps = Vec::new();
+    let mut steps: Vec<PlanStep> = Vec::new();
     for (item, action) in items {
-        match off_limits(&item.path, registry.platform()) {
+        let outer = steps
+            .iter()
+            .find(|outer| outer.action == StepAction::Delete && item.path.starts_with(&outer.path));
+        let reason = match outer {
+            Some(outer) => Some(format!(
+                "It is inside {}, which the plan deletes.",
+                outer.name
+            )),
+            None => off_limits(&item.path, registry.platform()).map(str::to_owned),
+        };
+        match reason {
             Some(reason) => left_out.push(LeftOut {
                 id: item.id,
-                reason: reason.to_owned(),
+                reason,
             }),
             None => {
                 let size = measure_whole(&item.path).size;
@@ -142,7 +153,17 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
             }
         }
     }
-    let total = Bytes(steps.iter().map(|step| step.size.0).sum());
+    let total = Bytes(
+        steps
+            .iter()
+            .filter(|step| {
+                !steps
+                    .iter()
+                    .any(|outer| outer.id != step.id && step.path.starts_with(&outer.path))
+            })
+            .map(|step| step.size.0)
+            .sum(),
+    );
     Ok(Plan {
         steps,
         left_out,
@@ -175,33 +196,18 @@ fn select(
         }
     }
 
+    // Outer folders first: a step inside an earlier one finds it gone.
     found.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
-    let mut items: Vec<Cleanable> = Vec::new();
-    for (item, action) in found {
-        match items
-            .iter()
-            .find(|(outer, _)| item.path.starts_with(&outer.path))
-        {
-            Some((outer, _)) => left_out.push(LeftOut {
-                id: item.id,
-                reason: format!(
-                    "It is inside {}, which the plan cleans already.",
-                    outer.name
-                ),
-            }),
-            None => items.push((item, action)),
-        }
-    }
 
-    let high_risk: Vec<String> = items
+    let high_risk: Vec<String> = found
         .iter()
         .filter(|(item, _)| item.risk == Risk::High)
         .map(|(item, _)| item.name.clone())
         .collect();
-    if items.len() > 1 && !high_risk.is_empty() {
+    if found.len() > 1 && !high_risk.is_empty() {
         return Err(PlanError::BulkHighRisk { names: high_risk });
     }
-    Ok((items, left_out))
+    Ok((found, left_out))
 }
 
 /// How the item would be cleaned, or why it cannot be.
@@ -960,11 +966,60 @@ mod tests {
         assert_eq!(planned, [&outer.id]);
         assert_eq!(left_out, [&inner.id]);
         assert_eq!(plan.total, Bytes(750));
+        assert!(plan.left_out[0].reason.contains("inside app"));
         assert!(
-            matches!(results(&outcome)[..], [StepResult::Skipped { reason }, StepResult::Done { .. }] if reason.contains("inside app")),
+            matches!(results(&outcome)[..], [StepResult::Done { .. }, StepResult::Skipped { reason }] if reason == "It no longer exists."),
             "{outcome:?}"
         );
         assert!(!outer.path.exists());
+    }
+
+    #[test]
+    fn cleans_a_folder_inside_one_that_is_skipped() {
+        let mut platform = FakePlatform::new();
+        let outer = deletable(&platform.root, "app", Risk::Low);
+        let inner = deletable(&outer.path, "node_modules", Risk::Low);
+        write_bytes(&inner.path.join("dep/index.js"), 700);
+        write_bytes(&outer.path.join("package.json"), 50);
+        platform.open_files = vec![Some(vec![OpenFile::Path(outer.path.join("package.json"))])];
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![outer.clone(), inner.clone()]))],
+            Discovery::none(),
+        );
+
+        let outcome = execute(&registry, &[outer.id, inner.id]).unwrap();
+
+        assert!(
+            matches!(
+                results(&outcome)[..],
+                [StepResult::Skipped { .. }, StepResult::Done { .. }]
+            ),
+            "{outcome:?}"
+        );
+        assert!(!inner.path.exists());
+        assert!(outer.path.join("package.json").exists());
+    }
+
+    #[test]
+    fn a_high_risk_item_inside_another_still_counts_as_high_risk() {
+        let platform = FakePlatform::new();
+        let outer = deletable(&platform.root, "app", Risk::Low);
+        let risky = deletable(&outer.path, "risky", Risk::High);
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![outer.clone(), risky.clone()]))],
+            Discovery::none(),
+        );
+
+        let planned = plan(&registry, &[outer.id, risky.id]);
+
+        assert_eq!(
+            planned.map(|plan| plan.steps.len()),
+            Err(PlanError::BulkHighRisk {
+                names: vec!["risky".to_owned()]
+            })
+        );
     }
 
     #[test]
@@ -1119,6 +1174,11 @@ mod tests {
     }
 
     fn tool_registry(platform: FakePlatform) -> Registry {
+        tool_registry_and(platform, Vec::new())
+    }
+
+    /// [`tool_registry`] that also lists `items`.
+    fn tool_registry_and(platform: FakePlatform, items: Vec<Item>) -> Registry {
         let catalog = CatalogCaches::parse(
             r#"
             [[cache]]
@@ -1135,9 +1195,24 @@ mod tests {
         .unwrap();
         Registry::new(
             Box::new(platform),
-            vec![Box::new(catalog)],
+            vec![Box::new(catalog), Box::new(Fixed(items))],
             Discovery::none(),
         )
+    }
+
+    #[test]
+    fn plans_a_folder_inside_a_tool_cache_as_its_own_step() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        install_cleaner(&platform, "/bin/rm \"$HOME/tool-cache/blob\"");
+        let inner = deletable(&folder, "sub", Risk::Low);
+        write_bytes(&inner.path.join("file"), 50);
+        let registry = tool_registry_and(platform, vec![inner.clone()]);
+
+        let plan = plan(&registry, &[id, inner.id]).unwrap();
+
+        assert_eq!(plan.steps.len(), 2, "{plan:?}");
+        assert!(plan.left_out.is_empty());
+        assert_eq!(plan.total, Bytes(550));
     }
 
     #[test]
