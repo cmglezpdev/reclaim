@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::action::holds_shared_folder;
 use crate::{
     ActionKind, Fact, FactValue, Item, ItemId, Platform, Provider, Risk, Section, ToolCommand,
 };
@@ -133,7 +134,7 @@ impl Provider for CatalogCaches {
                         .filter_map(|template| expand(template, platform))
                         .find_map(real_folder),
                 }?;
-                Some(entry.item(path, located))
+                (!holds_shared_folder(&path, platform)).then(|| entry.item(path, located))
             })
             .collect()
     }
@@ -254,6 +255,7 @@ mod tests {
 
     use super::*;
     use crate::platform::fake::FakePlatform;
+    use crate::{AppCaches, Registry};
 
     const PLATFORMS: [&str; 3] = ["macos", "linux", "windows"];
 
@@ -464,6 +466,43 @@ paths.fake = ["~/x"]"#;
 
         assert_eq!(paths(&unset), [platform.root.join("default")]);
         assert_eq!(paths(&set), [elsewhere.join("cache")]);
+    }
+
+    #[test]
+    fn never_lists_a_folder_other_apps_share_so_the_caches_inside_stay_listed() {
+        let mut platform = FakePlatform::new();
+        let app = platform.cache.join("com.example.app");
+        fs::create_dir(&app).unwrap();
+        platform
+            .env
+            .insert("TOOL_HOME".into(), platform.cache.clone().into());
+        platform.install_tool("tool", r#"echo "$HOME""#);
+        let catalog = CatalogCaches::parse(
+            r#"
+            [[cache]]
+            id = "from-env"
+            name = "From env"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["$TOOL_HOME"]
+
+            [[cache]]
+            id = "from-tool"
+            name = "From tool"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            locate = { command = ["tool", "where"] }
+            "#,
+        )
+        .unwrap();
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(catalog), Box::new(AppCaches)],
+        );
+
+        assert_eq!(paths(&registry.items()), [app.as_path()]);
     }
 
     #[test]

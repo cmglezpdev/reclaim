@@ -113,13 +113,15 @@ pub enum StepResult {
 /// Plans cleaning the items with these ids, measuring each one now.
 ///
 /// Repeated ids count once. Items that are gone, cannot be cleaned, or whose
-/// folder Reclaim may no longer delete are left out. Fails when the plan would clean a high-risk item together with any
-/// other item.
+/// folder Reclaim may no longer delete are left out, and so is a folder that
+/// other apps share, such as the home folder, or one that holds such a folder.
+/// Fails when the plan would clean a high-risk item together with any other
+/// item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids)?;
     let mut steps = Vec::new();
     for (item, action) in items {
-        match moved(&item.path) {
+        match off_limits(&item.path, registry.platform()) {
             Some(reason) => left_out.push(LeftOut {
                 id: item.id,
                 reason: reason.to_owned(),
@@ -213,7 +215,8 @@ fn step(item: Item, action: StepAction, size: Bytes) -> PlanStep {
 /// Selects the items again from their ids and cleans them one at a time.
 ///
 /// Right before each step it measures the folder, checks again that it is the
-/// same folder, that it neither is nor holds another volume and that no process
+/// same folder, that it neither is nor holds a folder other apps share or
+/// another volume, and that no process
 /// has a file open inside it, and skips the step otherwise. When it cannot tell
 /// what is open, it skips that step and every one after it. Every step that
 /// gets as far as these checks is recorded in the history.
@@ -246,7 +249,7 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
                 reason: reason.clone(),
             },
             Ok(file) => {
-                let measurement = match moved(&item.path) {
+                let measurement = match off_limits(&item.path, platform) {
                     None => measure_whole(&item.path),
                     Some(_) => Measurement::default(),
                 };
@@ -293,7 +296,7 @@ fn run(
             reason: reason.to_owned(),
         })
     };
-    if let Some(reason) = moved(&step.path) {
+    if let Some(reason) = off_limits(&step.path, platform) {
         return skipped(reason);
     }
     if measurement.other_volumes > 0 {
@@ -317,7 +320,7 @@ fn run(
     let Ok(before) = platform.free_space(volume) else {
         return skipped("Could not read the free space on its disk.");
     };
-    if let Some(reason) = moved(&step.path) {
+    if let Some(reason) = off_limits(&step.path, platform) {
         return skipped(reason);
     }
 
@@ -339,12 +342,34 @@ fn run(
     })
 }
 
-/// Why the folder at `path` is no longer one Reclaim may delete, if it is not.
-fn moved(path: &Path) -> Option<&'static str> {
+/// Why Reclaim may not clean the folder at `path` now, if it may not.
+fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
+    if holds_shared_folder(path, platform) {
+        return Some(
+            "It is or holds a folder other apps share, such as your home, Library, \
+             cache or temporary folder, which Reclaim never cleans.",
+        );
+    }
     changed(path).or_else(|| {
         mounted_at(path)
             .then_some("Another disk or volume is mounted at it, which Reclaim never deletes.")
     })
+}
+
+/// Whether `path` is a folder other apps share, such as the home folder or
+/// `~/Library/Caches`, or a folder that holds one.
+pub(crate) fn holds_shared_folder(path: &Path, platform: &dyn Platform) -> bool {
+    let home = platform.home_dir();
+    [
+        Path::new("/"),
+        home,
+        &home.join("Library"),
+        platform.cache_dir(),
+        &home.join(".cache"),
+        platform.temp_dir(),
+    ]
+    .iter()
+    .any(|shared| shared.starts_with(path))
 }
 
 /// Whether `path` is where another disk or volume is mounted, so it sits on a
@@ -719,6 +744,54 @@ mod tests {
             })
         );
         assert_eq!(alone.unwrap().steps.len(), 1);
+    }
+
+    #[test]
+    fn never_cleans_a_folder_other_apps_share_or_one_that_holds_one() {
+        for case in 0..5 {
+            let platform = FakePlatform::new();
+            let root = &platform.root;
+            let (folder, runs_tool) = [
+                (root.clone(), false),
+                (root.join("Library"), false),
+                (platform.cache.clone(), true),
+                (root.join(".cache"), false),
+                (platform.temp.clone(), true),
+            ][case]
+                .clone();
+            write_bytes(&folder.join("blob"), 10);
+            platform.install_tool("cleaner", &format!("/bin/rm {}/blob", folder.display()));
+            let command = ToolCommand::try_from(vec!["cleaner".to_owned()]).unwrap();
+            let item = Item {
+                id: ItemId::new("fixed", &folder),
+                kind: "fixed".to_owned(),
+                name: "Shared".to_owned(),
+                path: folder.clone(),
+                section: Section::Caches,
+                risk: Risk::Low,
+                facts: Vec::new(),
+                actions: vec![if runs_tool {
+                    ActionKind::RunTool { command }
+                } else {
+                    ActionKind::Delete
+                }],
+            };
+            let registry = Registry::new(
+                Box::new(platform),
+                vec![Box::new(Fixed(vec![item.clone()]))],
+            );
+
+            let plan = plan(&registry, std::slice::from_ref(&item.id)).unwrap();
+            let outcome = execute(&registry, &[item.id]).unwrap();
+
+            assert!(plan.steps.is_empty(), "{folder:?}");
+            assert!(
+                plan.left_out[0].reason.contains("other apps share"),
+                "{folder:?}"
+            );
+            assert!(is_skipped(results(&outcome)[0]), "{folder:?}");
+            assert!(folder.join("blob").exists(), "{folder:?}");
+        }
     }
 
     /// A tool cache whose clean command is `cleaner --all`, holding a 400-byte
