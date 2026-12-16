@@ -14,8 +14,9 @@
 #              A path starts with `/`, `~/` (the home folder) or `$VAR/` (an environment
 #              variable that must be set). <os> is a platform id: "macos" (later "linux",
 #              "windows").
-# clean        Optional. The tool's own clean command. Without it, cleaning deletes the
-#              folder. If the tool is not installed, Reclaim cleans nothing.
+# clean        Optional, and only with `locate`. The tool's own clean command. Reclaim runs
+#              it only when the tool said where its cache is; otherwise it cleans nothing.
+#              Without it, cleaning deletes the folder.
 #
 # Commands name a program and its arguments. They never run through a shell.
 
@@ -55,7 +56,6 @@ tool = "Corepack"
 regenerates = "Yes, Corepack downloads a package manager again when a project asks for it"
 risk = "low"
 paths.macos = ["$COREPACK_HOME", "~/.cache/node/corepack"]
-clean = ["corepack", "cache", "clean"]
 
 [[cache]]
 id = "node-gyp"
@@ -119,7 +119,6 @@ tool = ".NET"
 regenerates = "Yes, each project downloads its packages again on `dotnet restore`"
 risk = "medium"
 paths.macos = ["$NUGET_PACKAGES", "~/.nuget/packages"]
-clean = ["dotnet", "nuget", "locals", "global-packages", "--clear"]
 
 [[cache]]
 id = "nuget-http-cache"
@@ -128,7 +127,6 @@ tool = ".NET"
 regenerates = "Yes, NuGet downloads again what it needs"
 risk = "low"
 paths.macos = ["$NUGET_HTTP_CACHE_PATH", "~/.local/share/NuGet/http-cache"]
-clean = ["dotnet", "nuget", "locals", "http-cache", "--clear"]
 
 [[cache]]
 id = "cargo-registry"

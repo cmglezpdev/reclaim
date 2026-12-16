@@ -76,8 +76,18 @@ impl CatalogCaches {
         Self::parse(BUILTIN).expect("a test checks the built-in catalog")
     }
 
-    pub(crate) fn parse(text: &str) -> Result<Self, toml::de::Error> {
-        let file: CatalogFile = toml::from_str(text)?;
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
+        let file: CatalogFile = toml::from_str(text).map_err(|error| error.to_string())?;
+        if let Some(entry) = file
+            .cache
+            .iter()
+            .find(|entry| entry.clean.is_some() && entry.locate.is_none())
+        {
+            return Err(format!(
+                "{} has a clean command but no locate, so nothing says which folder it cleans",
+                entry.id
+            ));
+        }
         Ok(Self {
             entries: file.cache,
             located: OnceLock::new(),
@@ -123,7 +133,7 @@ impl Provider for CatalogCaches {
                         .filter_map(|template| expand(template, platform))
                         .find_map(real_folder),
                 }?;
-                Some(entry.item(path))
+                Some(entry.item(path, located))
             })
             .collect()
     }
@@ -156,15 +166,34 @@ impl CacheEntry {
         })
     }
 
-    fn item(&self, path: PathBuf) -> Item {
+    /// The item for the cache at `path`. Its clean command may run only on
+    /// the folder its tool reported.
+    fn item(&self, path: PathBuf, located: &Located) -> Item {
         let (cleaning, action) = match &self.clean {
+            None => ("Deletes the folder".to_owned(), ActionKind::Delete),
             Some(command) => (
                 format!("Runs {command}"),
-                ActionKind::RunTool {
-                    command: command.clone(),
+                match located {
+                    Located::At(_) => ActionKind::RunTool {
+                        command: command.clone(),
+                    },
+                    Located::Missing => ActionKind::Unavailable {
+                        reason: format!(
+                            "Reclaim did not find {} in your PATH, so it cannot run {command}.",
+                            command.program()
+                        ),
+                    },
+                    Located::NotAsked | Located::Nowhere | Located::Failed => {
+                        ActionKind::Unavailable {
+                            reason: format!(
+                                "{} did not say where its cache is, so Reclaim will not run \
+                                 {command} on a folder it only guessed.",
+                                command.program()
+                            ),
+                        }
+                    }
                 },
             ),
-            None => ("Deletes the folder".to_owned(), ActionKind::Delete),
         };
         let fact = |label: &str, value: &str| Fact {
             label: label.to_owned(),
@@ -281,6 +310,7 @@ paths.fake = ["~/x"]"#;
             format!("[[cache]]\n{entry}\nrisk = \"low\"\nclean = []"),
             format!("[[cache]]\n{entry}\nrisk = \"low\"\nclean = [\"/bin/rm\", \"-rf\"]"),
             format!("[[cache]]\n{entry}\nrisk = \"low\"\ncleen = [\"x\"]"),
+            format!("[[cache]]\n{entry}\nrisk = \"low\"\nclean = [\"x\"]"),
             format!("[[cache]]\n{entry}"),
         ] {
             assert!(CatalogCaches::parse(&bad).is_err(), "rejects:\n{bad}");
@@ -292,6 +322,7 @@ paths.fake = ["~/x"]"#;
         let platform = FakePlatform::new();
         let folder = platform.root.join(".tool/cache");
         fs::create_dir_all(&folder).unwrap();
+        platform.install_tool("tool", &format!("echo {}", folder.display()));
 
         let items = items(
             r#"
@@ -301,7 +332,7 @@ paths.fake = ["~/x"]"#;
             tool = "Tool"
             regenerates = "Yes, tool downloads it again"
             risk = "medium"
-            paths.fake = ["~/.tool/cache"]
+            locate = { command = ["tool", "cache", "dir"] }
             clean = ["tool", "cache", "clean"]
             "#,
             &platform,

@@ -193,6 +193,7 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> 
                     command.program()
                 )),
             }),
+            ActionKind::Unavailable { reason } => Some(Err(reason.clone())),
         })
         .unwrap_or_else(|| Err("Reclaim cannot clean it yet.".to_owned()))
 }
@@ -731,6 +732,15 @@ mod tests {
         (platform, folder, id)
     }
 
+    /// Installs `cleaner`, which says its cache is `~/tool-cache` when asked
+    /// `where` and runs `script` otherwise.
+    fn install_cleaner(platform: &FakePlatform, script: &str) {
+        platform.install_tool(
+            "cleaner",
+            &format!("if [ \"$1\" = where ]; then echo \"$HOME/tool-cache\"; exit; fi\n{script}"),
+        );
+    }
+
     fn tool_registry(platform: FakePlatform) -> Registry {
         let catalog = CatalogCaches::parse(
             r#"
@@ -740,6 +750,7 @@ mod tests {
             tool = "Tool"
             regenerates = "Yes"
             risk = "low"
+            locate = { command = ["cleaner", "where"] }
             paths.fake = ["~/tool-cache"]
             clean = ["cleaner", "--all"]
             "#,
@@ -752,7 +763,7 @@ mod tests {
     fn runs_the_tool_clean_command_with_the_user_environment() {
         let (platform, folder, id) = platform_with_tool_cache();
         let cleaner = platform.bin.join("cleaner");
-        platform.install_tool("cleaner", r#"helper "$@""#);
+        install_cleaner(&platform, r#"helper "$@""#);
         platform.install_tool(
             "helper",
             r#"[ "$1" = "--all" ] || exit 9; /bin/rm "$HOME/tool-cache/blob""#,
@@ -787,9 +798,29 @@ mod tests {
     }
 
     #[test]
+    fn never_runs_a_clean_command_on_a_folder_its_tool_did_not_report() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        platform.install_tool(
+            "cleaner",
+            r#"[ "$1" = "--all" ] && /bin/rm "$HOME/tool-cache/blob"; exit 1"#,
+        );
+        let registry = tool_registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let reason = "cleaner did not say where its cache is, so Reclaim will not run \
+                      cleaner --all on a folder it only guessed.";
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.left_out[0].reason, reason);
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
     fn reports_a_clean_command_that_fails() {
         let (platform, folder, id) = platform_with_tool_cache();
-        platform.install_tool("cleaner", "echo 'disk on fire' >&2; exit 4");
+        install_cleaner(&platform, "echo 'disk on fire' >&2; exit 4");
         let registry = tool_registry(platform);
 
         let outcome = execute(&registry, &[id]).unwrap();
@@ -806,7 +837,7 @@ mod tests {
     #[test]
     fn never_runs_a_clean_command_while_a_file_in_its_folder_is_open() {
         let (mut platform, folder, id) = platform_with_tool_cache();
-        platform.install_tool("cleaner", r#"/bin/rm "$HOME/tool-cache/blob""#);
+        install_cleaner(&platform, r#"/bin/rm "$HOME/tool-cache/blob""#);
         platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("kept"))])];
         let registry = tool_registry(platform);
 

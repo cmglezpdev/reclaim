@@ -79,7 +79,9 @@ export type ActionKind =
 /**  Show the item in Finder. */
 { type: "reveal" } | { type: "delete" } | 
 /**  Run the tool's own clean command, which may clean only part of the folder. */
-{ type: "runTool"; command: ToolCommand };
+{ type: "runTool"; command: ToolCommand } | 
+/**  It cannot be cleaned now, for this reason. A plan leaves it out with it. */
+{ type: "unavailable"; reason: string };
 
 /**  A size on disk, in bytes. */
 export type Bytes = number;

@@ -87,4 +87,8 @@ pub enum ActionKind {
     RunTool {
         command: ToolCommand,
     },
+    /// It cannot be cleaned now, for this reason. A plan leaves it out with it.
+    Unavailable {
+        reason: String,
+    },
 }
