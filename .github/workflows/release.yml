@@ -1,16 +1,21 @@
 name: Release
 
 on:
+  # Anything that can break the universal build or the disk image, so it fails here and not
+  # after the release is tagged.
   pull_request:
     paths:
       - .github/workflows/release*.yml
       - release-please-config.json
       - .release-please-manifest.json
       - rust-toolchain.toml
+      - .node-version
+      - package.json
+      - pnpm-lock.yaml
       - Cargo.toml
-      - src-tauri/Cargo.toml
-      - src-tauri/tauri.conf.json
-      - src-tauri/icons/**
+      - Cargo.lock
+      - crates/**
+      - src-tauri/**
   workflow_dispatch:
 
 permissions:
@@ -28,7 +33,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Read the app version
         id: version
-        run: echo "version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+        # Only the version in [workspace.package], which release-please bumps.
+        run: |
+          version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Check that the tag matches the app version
         if: startsWith(github.ref, 'refs/tags/')
         env:
