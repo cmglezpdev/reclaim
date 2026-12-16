@@ -34,7 +34,7 @@ type Stage =
   | { step: "planned"; plan: Plan }
   | { step: "deleting"; plan: Plan }
   | { step: "done"; plan: Plan; outcome: Outcome }
-  | { step: "failed"; message: string };
+  | { step: "failed"; title: string; message: string };
 
 function isPlanError(error: unknown): error is PlanError {
   return (
@@ -56,7 +56,10 @@ function plural(count: number, word: string) {
   return `${formatCount(count)} ${count === 1 ? word : `${word}s`}`;
 }
 
-/** Plans deleting the items, shows the plan and runs it when the user agrees. */
+/**
+ * Plans deleting the items, shows the plan and runs it when the user agrees.
+ * Calls `onDeleted` when the disk may have changed, with the ids that may be gone.
+ */
 export function PlanDialog({
   ids,
   items,
@@ -68,7 +71,7 @@ export function PlanDialog({
   items: Item[];
   open: boolean;
   onClose: () => void;
-  onDeleted: (outcome: Outcome) => void;
+  onDeleted: (gone: ItemId[]) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ step: "planning" });
 
@@ -77,7 +80,12 @@ export function PlanDialog({
     commands.planActions(ids).then(
       (plan) => current && setStage({ step: "planned", plan }),
       (error: unknown) =>
-        current && setStage({ step: "failed", message: errorMessage(error) }),
+        current &&
+        setStage({
+          step: "failed",
+          title: "Nothing was deleted",
+          message: errorMessage(error),
+        }),
     );
     return () => {
       current = false;
@@ -91,9 +99,29 @@ export function PlanDialog({
         plan.steps.map((step) => step.id),
       );
       setStage({ step: "done", plan, outcome });
-      onDeleted(outcome);
+      if (outcome.steps.some((step) => step.result.type !== "skipped")) {
+        onDeleted(
+          outcome.steps
+            .filter((step) => step.result.type === "done")
+            .map((step) => step.id),
+        );
+      }
     } catch (error) {
-      setStage({ step: "failed", message: errorMessage(error) });
+      // Only a PlanError comes before anything is touched.
+      if (isPlanError(error)) {
+        setStage({
+          step: "failed",
+          title: "Nothing was deleted",
+          message: errorMessage(error),
+        });
+        return;
+      }
+      setStage({
+        step: "failed",
+        title: "Some items may have been deleted",
+        message: `${errorMessage(error)} Reclaim is measuring everything again to show what is left.`,
+      });
+      onDeleted(plan.steps.map((step) => step.id));
     }
   }
 
@@ -146,7 +174,7 @@ export function PlanDialog({
               <DialogTitle>Review plan</DialogTitle>
             </DialogHeader>
             <Alert variant="destructive">
-              <AlertTitle>Nothing was deleted</AlertTitle>
+              <AlertTitle>{stage.title}</AlertTitle>
               <AlertDescription>{stage.message}</AlertDescription>
             </Alert>
             <DialogFooter>

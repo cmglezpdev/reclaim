@@ -179,15 +179,9 @@ export default function App() {
             onClose={() =>
               setReview((current) => current && { ...current, open: false })
             }
-            onDeleted={(outcome) => {
-              select(
-                outcome.steps
-                  .filter((step) => step.result.type === "done")
-                  .map((step) => step.id),
-                false,
-              );
-              if (outcome.steps.some((step) => step.result.type !== "skipped"))
-                void rescan();
+            onDeleted={(gone) => {
+              select(gone, false);
+              void rescan();
             }}
           />
         )}
