@@ -80,5 +80,6 @@ fn regenerable_folder(
             value: FactValue::Text("Yes, apps recreate it".to_owned()),
         }],
         actions,
+        parent: None,
     }
 }

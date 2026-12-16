@@ -1,0 +1,62 @@
+# What Reclaim looks for while it searches the home folder for repos and projects.
+#
+# A [[marker]] names a kind of project and the entries that give it away: a folder
+# that holds one of them is a project of that kind. A name that starts with `*`
+# matches any entry that ends with the rest, so "*.csproj" matches "App.csproj".
+#
+# [skip] lists folders the search never enters. They are never projects, and
+# looking inside them costs time:
+# names       Folders with these names, anywhere. Same patterns as markers.
+# paths.<os>  These folders. Same paths as caches.toml: `/`, `~/` or `$VAR/`.
+#
+# The search also skips every folder another part of Reclaim already lists,
+# such as the caches in caches.toml, and never enters another disk or a link.
+
+[[marker]]
+kind = "Node"
+names = ["package.json", "deno.json"]
+
+[[marker]]
+kind = ".NET"
+names = ["*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"]
+
+[[marker]]
+kind = "Rust"
+names = ["Cargo.toml"]
+
+[[marker]]
+kind = "Go"
+names = ["go.mod"]
+
+[[marker]]
+kind = "Python"
+names = ["pyproject.toml", "setup.py", "requirements.txt"]
+
+[[marker]]
+kind = "Java"
+names = ["pom.xml", "build.gradle", "build.gradle.kts"]
+
+[[marker]]
+kind = "Swift"
+names = ["Package.swift", "*.xcodeproj", "*.xcworkspace"]
+
+[[marker]]
+kind = "Dart"
+names = ["pubspec.yaml"]
+
+[[marker]]
+kind = "Ruby"
+names = ["Gemfile"]
+
+[[marker]]
+kind = "PHP"
+names = ["composer.json"]
+
+[skip]
+# Dependency and build folders hold other people's code, often as git clones.
+names = [
+  "node_modules", "bower_components", ".venv", "venv", "vendor", "Pods", ".build",
+  ".terraform", "target", ".git", "*.app", "*.photoslibrary", "*.musiclibrary",
+  "*.tvlibrary",
+]
+paths.macos = ["~/Library", "~/.Trash"]

@@ -7,10 +7,11 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 /** Commands */
 export const commands = {
 	/**
-	 * Every item the engine knows about.
+	 * Searches the home folder for repos and projects again, then returns every
+	 * item the engine knows about.
 	 * 
-	 * Runs off the main thread: the first call asks the user's shell and tools
-	 * where their caches are.
+	 * Runs off the main thread: the search takes a second or more, and the
+	 * first call asks the user's shell and tools where their caches are.
 	 */
 	listItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("list_items", undefined, options),
 	/**
@@ -109,6 +110,11 @@ export type Item = {
 	facts: Fact[],
 	/**  What the UI may offer to do with the item. */
 	actions: ActionKind[],
+	/**
+	 *  The nearest listed item whose folder holds this one, such as the repo
+	 *  around a nested repo. Its size already includes this item's size.
+	 */
+	parent?: ItemId | null,
 };
 
 /**
@@ -146,7 +152,10 @@ export type Plan = {
 	steps: PlanStep[],
 	/**  Items the plan leaves out, and why. */
 	leftOut: LeftOut[],
-	/**  What the steps hold now, so the most the plan can free. */
+	/**
+	 *  What the steps hold now, so the most the plan can free. A step inside
+	 *  another step's folder counts once, in the outer step.
+	 */
 	total: Bytes,
 };
 

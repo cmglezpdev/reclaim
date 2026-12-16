@@ -28,7 +28,8 @@ pub struct Plan {
     pub steps: Vec<PlanStep>,
     /// Items the plan leaves out, and why.
     pub left_out: Vec<LeftOut>,
-    /// What the steps hold now, so the most the plan can free.
+    /// What the steps hold now, so the most the plan can free. A step inside
+    /// another step's folder counts once, in the outer step.
     pub total: Bytes,
 }
 
@@ -141,7 +142,17 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
             }
         }
     }
-    let total = Bytes(steps.iter().map(|step| step.size.0).sum());
+    let total = Bytes(
+        steps
+            .iter()
+            .filter(|step| {
+                !steps
+                    .iter()
+                    .any(|outer| outer.id != step.id && step.path.starts_with(&outer.path))
+            })
+            .map(|step| step.size.0)
+            .sum(),
+    );
     Ok(Plan {
         steps,
         left_out,
@@ -533,7 +544,7 @@ mod tests {
     use super::*;
     use crate::history::HISTORY_FILE;
     use crate::platform::fake::FakePlatform;
-    use crate::{AppCaches, CatalogCaches, Provider, Section, SystemFolders};
+    use crate::{AppCaches, CatalogCaches, Discovery, Provider, Section, SystemFolders};
 
     fn write_bytes(path: &Path, len: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -544,6 +555,7 @@ mod tests {
         Registry::new(
             Box::new(platform),
             vec![Box::new(AppCaches), Box::new(SystemFolders)],
+            Discovery::none(),
         )
     }
 
@@ -890,6 +902,7 @@ mod tests {
             risk,
             facts: Vec::new(),
             actions: vec![ActionKind::Delete],
+            parent: None,
         }
     }
 
@@ -901,6 +914,7 @@ mod tests {
         let registry = Registry::new(
             Box::new(platform),
             vec![Box::new(Fixed(vec![risky.clone(), safe.clone()]))],
+            Discovery::none(),
         );
 
         let bulk = plan(&registry, &[risky.id.clone(), safe.id.clone()]);
@@ -913,6 +927,45 @@ mod tests {
             })
         );
         assert_eq!(alone.unwrap().steps.len(), 1);
+    }
+
+    #[test]
+    fn counts_a_folder_inside_another_step_once_in_the_total() {
+        let platform = FakePlatform::new();
+        let outer = deletable(&platform.root, "outer", Risk::Low);
+        let inner = deletable(&outer.path, "inner", Risk::Low);
+        write_bytes(&outer.path.join("a"), 100);
+        write_bytes(&inner.path.join("b"), 50);
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![inner.clone(), outer.clone()]))],
+            Discovery::none(),
+        );
+
+        let plan = plan(&registry, &[inner.id, outer.id]).unwrap();
+
+        assert_eq!(plan.steps.len(), 2);
+        assert_eq!(plan.total, Bytes(150));
+    }
+
+    #[test]
+    fn a_step_inside_a_folder_an_earlier_step_deleted_is_skipped() {
+        let platform = FakePlatform::new();
+        let outer = deletable(&platform.root, "outer", Risk::Low);
+        let inner = deletable(&outer.path, "inner", Risk::Low);
+        write_bytes(&inner.path.join("b"), 50);
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![outer.clone(), inner.clone()]))],
+            Discovery::none(),
+        );
+
+        let outcome = execute(&registry, &[outer.id, inner.id]).unwrap();
+
+        assert!(
+            matches!(results(&outcome)[..], [StepResult::Done { .. }, StepResult::Skipped { reason }] if reason == "It no longer exists."),
+            "{outcome:?}"
+        );
     }
 
     #[test]
@@ -954,10 +1007,12 @@ mod tests {
                 } else {
                     ActionKind::Delete
                 }],
+                parent: None,
             };
             let registry = Registry::new(
                 Box::new(platform),
                 vec![Box::new(Fixed(vec![item.clone()]))],
+                Discovery::none(),
             );
 
             let plan = plan(&registry, std::slice::from_ref(&item.id)).unwrap();
@@ -1032,7 +1087,11 @@ mod tests {
             "#,
         )
         .unwrap();
-        Registry::new(Box::new(platform), vec![Box::new(catalog)])
+        Registry::new(
+            Box::new(platform),
+            vec![Box::new(catalog)],
+            Discovery::none(),
+        )
     }
 
     #[test]
