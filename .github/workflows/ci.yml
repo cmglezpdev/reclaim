@@ -45,8 +45,9 @@ jobs:
   # The one check the main ruleset requires, so adding a job never means editing the ruleset.
   # GitHub does not count a dispatched run for a pull request's required checks, so a
   # dispatched run also reports the result as the `check` commit status.
+  # A run that a newer one cancelled reports nothing, so it never marks the commit as failed.
   check:
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs: [rust, frontend]
     runs-on: ubuntu-24.04
     timeout-minutes: 2

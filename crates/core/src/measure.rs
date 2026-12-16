@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
+use std::ops::ControlFlow;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -46,23 +47,26 @@ pub enum ScanEvent {
 /// Measures each item in turn and ends with [`ScanEvent::Finished`].
 ///
 /// Items run one at a time because [`measure`] already reads folders in parallel.
-pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent)) {
+/// When `on_event` returns [`ControlFlow::Break`], the scan stops at once and
+/// sends nothing more, not even `Finished`.
+pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
     for item in items {
+        // `?` on a `ControlFlow` returns the `Break` at once and unwraps a `Continue`.
         let measurement = measure(&item.path, |size, files| {
             on_event(ScanEvent::Progress {
                 id: item.id.clone(),
                 size,
                 files,
-            });
-        });
+            })
+        })?;
         on_event(ScanEvent::Measured {
             id: item.id.clone(),
             size: measurement.size,
             files: measurement.files,
             unreadable: measurement.unreadable,
-        });
+        })?;
     }
-    on_event(ScanEvent::Finished);
+    on_event(ScanEvent::Finished)
 }
 
 /// Adds up the files under `root`, reading folders in parallel.
@@ -70,12 +74,26 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent)) {
 /// Never follows symlinks and never enters another volume. A file with several
 /// hard links counts once. Entries it cannot read count as unreadable and the
 /// walk goes on. Calls `on_progress` with the running size and file count at
-/// most every [`PROGRESS_INTERVAL`].
-pub fn measure(root: &Path, on_progress: impl Fn(Bytes, u64)) -> Measurement {
+/// most every [`PROGRESS_INTERVAL`], whatever the walk is reading; when it
+/// returns [`ControlFlow::Break`], the walk stops and `measure` returns that
+/// `Break`.
+pub fn measure(
+    root: &Path,
+    on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
+) -> ControlFlow<(), Measurement> {
+    measure_every(root, PROGRESS_INTERVAL, on_progress)
+}
+
+/// [`measure`] with its own interval, so tests can report on every entry.
+fn measure_every(
+    root: &Path,
+    interval: Duration,
+    on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
+) -> ControlFlow<(), Measurement> {
     let mut total = Measurement::default();
     let Ok(root_metadata) = fs::metadata(root) else {
         total.unreadable = 1;
-        return total;
+        return ControlFlow::Continue(total);
     };
     let root_device = root_metadata.dev();
 
@@ -98,6 +116,13 @@ pub fn measure(root: &Path, on_progress: impl Fn(Bytes, u64)) -> Measurement {
     let mut seen_links = HashSet::new();
     let mut last_report = Instant::now();
     for entry in walk {
+        // Checked before each entry of any kind, so a walk through folders or
+        // unreadable entries alone still reports, and can still be stopped.
+        if last_report.elapsed() >= interval {
+            // Returning drops `walk`, which stops its worker threads.
+            on_progress(total.size, total.files)?;
+            last_report = Instant::now();
+        }
         let Ok(entry) = entry else {
             total.unreadable += 1;
             continue;
@@ -122,16 +147,13 @@ pub fn measure(root: &Path, on_progress: impl Fn(Bytes, u64)) -> Measurement {
         }
         total.size.0 += metadata.len();
         total.files += 1;
-        if last_report.elapsed() >= PROGRESS_INTERVAL {
-            on_progress(total.size, total.files);
-            last_report = Instant::now();
-        }
     }
-    total
+    ControlFlow::Continue(total)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::fs::{self, Permissions};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::Path;
@@ -146,7 +168,27 @@ mod tests {
     }
 
     fn measure_quietly(root: &Path) -> Measurement {
-        measure(root, |_, _| {})
+        measure(root, |_, _| ControlFlow::Continue(()))
+            .continue_value()
+            .expect("the walk was never told to stop")
+    }
+
+    /// Progress events depend on timing, so the scan tests skip them.
+    fn is_progress(event: &ScanEvent) -> bool {
+        matches!(event, ScanEvent::Progress { .. })
+    }
+
+    fn folder_item(path: &Path) -> Item {
+        Item {
+            id: ItemId::new("test", path),
+            kind: "test".into(),
+            name: "test".into(),
+            path: path.to_path_buf(),
+            section: crate::Section::Caches,
+            risk: crate::Risk::Low,
+            facts: Vec::new(),
+            actions: Vec::new(),
+        }
     }
 
     #[test]
@@ -219,6 +261,97 @@ mod tests {
                 unreadable: 1
             }
         );
+    }
+
+    #[test]
+    fn scan_sends_every_item_then_finished() {
+        let root = TempDir::new().unwrap();
+        write_bytes(&root.path().join("a/file"), 10);
+        write_bytes(&root.path().join("b/file"), 20);
+        let items = [
+            folder_item(&root.path().join("a")),
+            folder_item(&root.path().join("b")),
+        ];
+        let events = RefCell::new(Vec::new());
+
+        let flow = scan(&items, |event| {
+            if !is_progress(&event) {
+                events.borrow_mut().push(event);
+            }
+            ControlFlow::Continue(())
+        });
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let events = events.into_inner();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                ScanEvent::Measured {
+                    size: Bytes(10),
+                    ..
+                },
+                ScanEvent::Measured {
+                    size: Bytes(20),
+                    ..
+                },
+                ScanEvent::Finished,
+            ]
+        ));
+    }
+
+    #[test]
+    fn scan_stops_when_told_to() {
+        let root = TempDir::new().unwrap();
+        write_bytes(&root.path().join("a/file"), 10);
+        write_bytes(&root.path().join("b/file"), 20);
+        let items = [
+            folder_item(&root.path().join("a")),
+            folder_item(&root.path().join("b")),
+        ];
+        let events = RefCell::new(Vec::new());
+
+        // Stop right after the first item is measured.
+        let flow = scan(&items, |event| {
+            if is_progress(&event) {
+                return ControlFlow::Continue(());
+            }
+            events.borrow_mut().push(event);
+            ControlFlow::Break(())
+        });
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        let events = events.into_inner();
+        assert!(matches!(
+            events.as_slice(),
+            [ScanEvent::Measured {
+                size: Bytes(10),
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn measure_stops_partway_when_told_to() {
+        let root = TempDir::new().unwrap();
+        write_bytes(&root.path().join("a/file"), 10);
+        write_bytes(&root.path().join("b/file"), 20);
+        let reports = RefCell::new(Vec::new());
+
+        // With no interval, every entry reports. Stop once one file is counted.
+        let flow = measure_every(root.path(), Duration::ZERO, |_, files| {
+            reports.borrow_mut().push(files);
+            if files > 0 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        });
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        let reports = reports.into_inner();
+        // Some entries were walked first, and nothing came after the stop.
+        assert!(reports.len() > 1);
+        assert_eq!(reports.last(), Some(&1));
     }
 
     #[test]

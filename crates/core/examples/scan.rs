@@ -3,6 +3,7 @@
 //! Run with `cargo run --release -p reclaim-core --example scan`.
 
 use std::cell::Cell;
+use std::ops::ControlFlow;
 use std::time::Instant;
 
 use reclaim_core::{Registry, ScanEvent, scan};
@@ -13,7 +14,7 @@ fn main() {
     // `scan` takes an `Fn` callback, which cannot mutate captured variables; `Cell` can.
     let (total_bytes, total_files) = (Cell::new(0), Cell::new(0));
     let started = Instant::now();
-    scan(&items, |event| {
+    let _ = scan(&items, |event| {
         if let ScanEvent::Measured {
             id,
             size,
@@ -28,6 +29,7 @@ fn main() {
                 size.0
             );
         }
+        ControlFlow::Continue(())
     });
     println!(
         "{} items, {} files, {} bytes in {:.2?}",

@@ -2,16 +2,26 @@ import type { Fact } from "@/bindings";
 
 const units = ["B", "KB", "MB", "GB", "TB"];
 
+/** Bytes as whole numbers; other units with one decimal below 100. */
+function rounded(value: number, unit: number) {
+  const oneDecimal = value.toFixed(1);
+  return unit === 0 || Number(oneDecimal) >= 100
+    ? value.toFixed(0)
+    : oneDecimal;
+}
+
 /** Formats a size with decimal units (1 GB = 10^9 bytes), as Finder does. */
 export function formatBytes(bytes: number) {
   let value = bytes;
   let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
+  let text = rounded(value, unit);
+  // Pick the unit after rounding, so 999,600 bytes reads "1.0 MB" and not "1000 KB".
+  while (Number(text) >= 1000 && unit < units.length - 1) {
     value /= 1000;
     unit += 1;
+    text = rounded(value, unit);
   }
-  const digits = unit === 0 || value >= 100 ? 0 : 1;
-  return `${value.toFixed(digits)} ${units[unit]}`;
+  return `${text} ${units[unit]}`;
 }
 
 export function formatCount(count: number) {
