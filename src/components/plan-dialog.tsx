@@ -298,14 +298,19 @@ function DoneView({
   onClose: () => void;
 }) {
   const notDone = outcome.steps.filter((step) => step.result.type !== "done");
+  const ran = outcome.steps.some((step) => step.result.type !== "skipped");
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Freed {formatBytes(outcome.freed)}</DialogTitle>
-        <DialogDescription>
-          Measured from the free space on your disk. The items Reclaim deleted
-          or tried to delete held {formatBytes(outcome.estimated)}.
-        </DialogDescription>
+        <DialogTitle>
+          {ran ? `Freed ${formatBytes(outcome.freed)}` : "Nothing was deleted"}
+        </DialogTitle>
+        {ran && (
+          <DialogDescription>
+            Measured from the free space on your disk. The items Reclaim deleted
+            or tried to delete held {formatBytes(outcome.estimated)}.
+          </DialogDescription>
+        )}
       </DialogHeader>
       {notDone.length > 0 && (
         <Alert variant="destructive">
