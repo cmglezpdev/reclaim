@@ -35,8 +35,9 @@
 #          whose paths hold a worktree made it; with none, it was made by hand.
 # [worktrees.chats]
 #   A tool that keeps each folder's chats in `folder`, in a folder named after
-#   the path with each `/` and `.` turned into `-`, as Claude Code does. A chat
-#   that changed in the last `hours` means the worktree is in use.
+#   the path with each character but ASCII letters and digits turned into `-`,
+#   as Claude Code does. A chat that changed in the last `hours` means the
+#   worktree is in use.
 
 [[marker]]
 kind = "Node"
