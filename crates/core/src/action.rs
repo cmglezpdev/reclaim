@@ -317,6 +317,16 @@ fn run(
             "It holds another disk or volume mounted inside it, which Reclaim never deletes.",
         );
     }
+    if let StepAction::RunTool {
+        command, locate, ..
+    } = &step.action
+        && !locate.still_reports(&step.path, platform)
+    {
+        return skipped(&format!(
+            "{} no longer says its cache is this folder, so Reclaim did not run {command}.",
+            command.program()
+        ));
+    }
     let open_files = platform
         .open_files()
         .map_err(|error| format!("Could not check whether it is in use: {error}"))?;
@@ -335,16 +345,6 @@ fn run(
     };
     if let Some(reason) = off_limits(&step.path, platform) {
         return skipped(reason);
-    }
-    if let StepAction::RunTool {
-        command, locate, ..
-    } = &step.action
-        && !locate.still_reports(&step.path, platform)
-    {
-        return skipped(&format!(
-            "{} no longer says its cache is this folder, so Reclaim did not run {command}.",
-            command.program()
-        ));
     }
 
     let cleaned = match &step.action {
