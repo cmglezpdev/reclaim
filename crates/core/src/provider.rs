@@ -19,15 +19,10 @@ impl Provider for SystemFolders {
 
     fn items(&self, platform: &dyn Platform) -> Vec<Item> {
         vec![
-            folder(
-                "user-caches",
-                "Cachés de apps",
-                platform.cache_dir(),
-                Risk::Low,
-            ),
+            folder("user-caches", "App caches", platform.cache_dir(), Risk::Low),
             folder(
                 "temp-files",
-                "Archivos temporales",
+                "Temporary files",
                 platform.temp_dir(),
                 Risk::Medium,
             ),
@@ -44,8 +39,8 @@ fn folder(kind: &str, name: &str, path: &Path, risk: Risk) -> Item {
         size: None,
         risk,
         facts: vec![Fact {
-            label: "Se regenera".to_owned(),
-            value: FactValue::Text("Sí, las apps lo vuelven a crear".to_owned()),
+            label: "Regenerates".to_owned(),
+            value: FactValue::Text("Yes, apps recreate it".to_owned()),
         }],
         actions: vec![ActionKind::Reveal],
     }
