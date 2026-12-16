@@ -444,9 +444,20 @@ fn text(label: &str, value: String) -> Fact {
 }
 
 /// The name of the folder where Claude Code keeps the chats that worked in
-/// `path`: the path with each `/` and `.` turned into `-`.
+/// `path`: the path with each character but ASCII letters and digits turned
+/// into `-`, one for each UTF-16 unit, as JavaScript counts characters.
 fn chat_folder(path: &Path) -> String {
-    path.to_string_lossy().replace(['/', '.'], "-")
+    path.to_string_lossy()
+        .chars()
+        .flat_map(|char| {
+            let (char, times) = if char.is_ascii_alphanumeric() {
+                (char, 1)
+            } else {
+                ('-', char.len_utf16())
+            };
+            std::iter::repeat_n(char, times)
+        })
+        .collect()
 }
 
 /// Whether a chat in `folder` changed in the last `hours`.
@@ -712,6 +723,14 @@ mod tests {
             ]
         );
         assert_eq!(fact(&unknown, "In use"), "Unknown");
+    }
+
+    #[test]
+    fn names_the_chat_folder_as_claude_code_does() {
+        assert_eq!(
+            chat_folder(Path::new("/Users/me/my_app/.claude/worktrees/a b+é")),
+            "-Users-me-my-app--claude-worktrees-a-b--"
+        );
     }
 
     #[test]
