@@ -2545,6 +2545,7 @@ dependencies = [
  "serde_json",
  "specta",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

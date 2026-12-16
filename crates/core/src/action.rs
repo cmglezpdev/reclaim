@@ -2,13 +2,19 @@ use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Serialize;
 use specta::Type;
 
 use crate::history::History;
 use crate::measure::measure_whole;
-use crate::{ActionKind, Bytes, Item, ItemId, Measurement, OpenFile, Platform, Registry, Risk};
+use crate::{
+    ActionKind, Bytes, Item, ItemId, Measurement, OpenFile, Platform, Registry, Risk, ToolCommand,
+};
+
+/// The longest a tool's clean command may run before Reclaim stops it.
+const CLEAN_TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// What cleaning some items would do. Making a plan touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -29,9 +35,27 @@ pub struct PlanStep {
     pub kind: String,
     pub name: String,
     pub path: PathBuf,
-    pub action: ActionKind,
+    pub action: StepAction,
     pub size: Bytes,
     pub risk: Risk,
+}
+
+/// How a step frees space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StepAction {
+    /// Delete the folder for good, without the Trash.
+    Delete,
+    /// Run the tool's clean command. It may leave part of the folder.
+    RunTool {
+        command: ToolCommand,
+        /// Where the plan found the program.
+        executable: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -94,7 +118,7 @@ pub enum StepResult {
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids)?;
     let mut steps = Vec::new();
-    for item in items {
+    for (item, action) in items {
         match moved(&item.path) {
             Some(reason) => left_out.push(LeftOut {
                 id: item.id,
@@ -102,7 +126,7 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
             }),
             None => {
                 let size = measure_whole(&item.path).size;
-                steps.push(step(item, size));
+                steps.push(step(item, action, size));
             }
         }
     }
@@ -114,29 +138,35 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     })
 }
 
+/// An item and how it would be cleaned.
+type Cleanable = (Item, StepAction);
+
 /// The items a plan for these ids would clean, in order, and those it leaves out.
-fn select(registry: &Registry, ids: &[ItemId]) -> Result<(Vec<Item>, Vec<LeftOut>), PlanError> {
+fn select(
+    registry: &Registry,
+    ids: &[ItemId],
+) -> Result<(Vec<Cleanable>, Vec<LeftOut>), PlanError> {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let mut left_out = Vec::new();
     for id in ids.iter().filter(|id| seen.insert(*id)) {
-        match registry.find(id) {
-            None => left_out.push(LeftOut {
+        let found = match registry.find(id) {
+            None => Err("It no longer exists.".to_owned()),
+            Some(item) => cleaning(&item, registry.platform()).map(|action| (item, action)),
+        };
+        match found {
+            Ok(item) => items.push(item),
+            Err(reason) => left_out.push(LeftOut {
                 id: id.clone(),
-                reason: "It no longer exists.".to_owned(),
+                reason,
             }),
-            Some(item) if !item.actions.contains(&ActionKind::Delete) => left_out.push(LeftOut {
-                id: id.clone(),
-                reason: "Reclaim cannot clean it yet.".to_owned(),
-            }),
-            Some(item) => items.push(item),
         }
     }
 
     let high_risk: Vec<String> = items
         .iter()
-        .filter(|item| item.risk == Risk::High)
-        .map(|item| item.name.clone())
+        .filter(|(item, _)| item.risk == Risk::High)
+        .map(|(item, _)| item.name.clone())
         .collect();
     if items.len() > 1 && !high_risk.is_empty() {
         return Err(PlanError::BulkHighRisk { names: high_risk });
@@ -144,14 +174,37 @@ fn select(registry: &Registry, ids: &[ItemId]) -> Result<(Vec<Item>, Vec<LeftOut
     Ok((items, left_out))
 }
 
-fn step(item: Item, size: Bytes) -> PlanStep {
+/// How the item would be cleaned, or why it cannot be.
+///
+/// A clean command whose tool is not installed is never replaced by a delete.
+fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> {
+    item.actions
+        .iter()
+        .find_map(|action| match action {
+            ActionKind::Reveal => None,
+            ActionKind::Delete => Some(Ok(StepAction::Delete)),
+            ActionKind::RunTool { command } => Some(match command.find(platform) {
+                Some(executable) => Ok(StepAction::RunTool {
+                    command: command.clone(),
+                    executable,
+                }),
+                None => Err(format!(
+                    "Reclaim did not find {} in your PATH, so it cannot run {command}.",
+                    command.program()
+                )),
+            }),
+        })
+        .unwrap_or_else(|| Err("Reclaim cannot clean it yet.".to_owned()))
+}
+
+fn step(item: Item, action: StepAction, size: Bytes) -> PlanStep {
     PlanStep {
         size,
         id: item.id,
         kind: item.kind,
         name: item.name,
         path: item.path,
-        action: ActionKind::Delete,
+        action,
         risk: item.risk,
     }
 }
@@ -163,6 +216,9 @@ fn step(item: Item, size: Bytes) -> PlanStep {
 /// has a file open inside it, and skips the step otherwise. When it cannot tell
 /// what is open, it skips that step and every one after it. Every step that
 /// gets as far as these checks is recorded in the history.
+///
+/// A step that runs a tool's clean command gets the same checks, since the
+/// command removes files inside that same folder.
 pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
     let (items, left_out) = select(registry, ids)?;
     let platform = registry.platform();
@@ -182,7 +238,7 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
     // Holds why every remaining step is skipped, once one is.
     let mut history = History::open(platform.data_dir())
         .map_err(|error| format!("Could not open the history file: {error}"));
-    for item in items {
+    for (item, action) in items {
         let id = item.id.clone();
         let result = match &mut history {
             Err(reason) => StepResult::Skipped {
@@ -193,7 +249,7 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
                     None => measure_whole(&item.path),
                     Some(_) => Measurement::default(),
                 };
-                let step = step(item, measurement.size);
+                let step = step(item, action, measurement.size);
                 let (result, stop) = match run(platform, &step, &measurement) {
                     Ok(result) => (result, None),
                     Err(reason) => (
@@ -264,19 +320,21 @@ fn run(
         return skipped(reason);
     }
 
-    let removed = match step.action {
-        ActionKind::Delete => fs::remove_dir_all(&step.path),
-        ActionKind::Reveal => unreachable!("plans only hold actions that free space"),
+    let cleaned = match &step.action {
+        StepAction::Delete => fs::remove_dir_all(&step.path).map_err(|error| error.to_string()),
+        StepAction::RunTool {
+            command,
+            executable,
+        } => command
+            .run(executable, platform, CLEAN_TIME_LIMIT)
+            .map(|_| ()),
     };
 
     let after = platform.free_space(volume).unwrap_or(before);
     let freed = Bytes(after.0.saturating_sub(before.0));
-    Ok(match removed {
+    Ok(match cleaned {
         Ok(()) => StepResult::Done { freed },
-        Err(error) => StepResult::Failed {
-            error: error.to_string(),
-            freed,
-        },
+        Err(error) => StepResult::Failed { error, freed },
     })
 }
 
@@ -328,7 +386,7 @@ mod tests {
     use super::*;
     use crate::history::HISTORY_FILE;
     use crate::platform::fake::FakePlatform;
-    use crate::{AppCaches, Provider, Section, SystemFolders};
+    use crate::{AppCaches, CatalogCaches, Provider, Section, SystemFolders};
 
     fn write_bytes(path: &Path, len: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -368,7 +426,7 @@ mod tests {
 
         assert_eq!(plan.total, Bytes(300));
         assert_eq!(plan.steps.len(), 1);
-        assert_eq!(plan.steps[0].action, ActionKind::Delete);
+        assert_eq!(plan.steps[0].action, StepAction::Delete);
         assert!(folder.join("data/blob").exists());
     }
 
@@ -604,7 +662,7 @@ mod tests {
         assert_eq!(entry["id"], serde_json::to_value(&id).unwrap());
         assert_eq!(entry["path"], folder.to_str().unwrap());
         assert_eq!(entry["kind"], "app-cache");
-        assert_eq!(entry["action"], "delete");
+        assert_eq!(entry["action"]["type"], "delete");
         assert_eq!(entry["size"], 300);
         assert_eq!(entry["result"]["type"], "done");
         assert_eq!(entry["result"]["freed"], 300);
@@ -660,5 +718,101 @@ mod tests {
             })
         );
         assert_eq!(alone.unwrap().steps.len(), 1);
+    }
+
+    /// A tool cache whose clean command is `cleaner --all`, holding a 400-byte
+    /// blob and a 100-byte file the command keeps.
+    fn platform_with_tool_cache() -> (FakePlatform, PathBuf, ItemId) {
+        let platform = FakePlatform::new();
+        let folder = platform.root.join("tool-cache");
+        write_bytes(&folder.join("blob"), 400);
+        write_bytes(&folder.join("kept"), 100);
+        let id = ItemId::new("tool", &folder);
+        (platform, folder, id)
+    }
+
+    fn tool_registry(platform: FakePlatform) -> Registry {
+        let catalog = CatalogCaches::parse(
+            r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["~/tool-cache"]
+            clean = ["cleaner", "--all"]
+            "#,
+        )
+        .unwrap();
+        Registry::new(Box::new(platform), vec![Box::new(catalog)])
+    }
+
+    #[test]
+    fn runs_the_tool_clean_command_with_the_user_environment() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        let cleaner = platform.bin.join("cleaner");
+        platform.install_tool("cleaner", r#"helper "$@""#);
+        platform.install_tool(
+            "helper",
+            r#"[ "$1" = "--all" ] || exit 9; /bin/rm "$HOME/tool-cache/blob""#,
+        );
+        let registry = tool_registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let StepAction::RunTool { executable, .. } = &plan.steps[0].action else {
+            panic!("plans the clean command, not a delete");
+        };
+        assert_eq!(executable, &cleaner);
+        assert_eq!(plan.total, Bytes(500));
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(400) }]);
+        assert!(!folder.join("blob").exists());
+        assert!(folder.join("kept").exists());
+    }
+
+    #[test]
+    fn never_deletes_a_cache_whose_tool_is_missing() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        let registry = tool_registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(plan.steps.is_empty());
+        assert!(plan.left_out[0].reason.contains("did not find cleaner"));
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    fn reports_a_clean_command_that_fails() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        platform.install_tool("cleaner", "echo 'disk on fire' >&2; exit 4");
+        let registry = tool_registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let StepResult::Failed { error, freed } = results(&outcome)[0] else {
+            panic!("the step fails");
+        };
+        assert!(error.contains("cleaner --all"), "{error}");
+        assert!(error.contains("disk on fire"), "{error}");
+        assert_eq!(*freed, Bytes(0));
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    fn never_runs_a_clean_command_while_a_file_in_its_folder_is_open() {
+        let (mut platform, folder, id) = platform_with_tool_cache();
+        platform.install_tool("cleaner", r#"/bin/rm "$HOME/tool-cache/blob""#);
+        platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("kept"))])];
+        let registry = tool_registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("blob").exists());
     }
 }

@@ -1,0 +1,144 @@
+# Caches that tools keep and can recreate. Each [[cache]] becomes one item in Caches,
+# listed only when its folder exists.
+#
+# id           The item's kind. Unique.
+# name, tool   What the app shows.
+# regenerates  How the cache comes back after cleaning.
+# risk         "low", "medium" or "high".
+# locate       Optional. A command that prints where the cache is. Reclaim asks it once,
+#              when the tool is installed, and adds `subfolder` to what it prints.
+# paths.<os>   Where the cache is by default, tried in order after `locate`. A path starts
+#              with `/`, `~/` (the home folder) or `$VAR/` (an environment variable that
+#              must be set). <os> is a platform id: "macos" (later "linux", "windows").
+# clean        Optional. The tool's own clean command. Without it, cleaning deletes the
+#              folder. If the tool is not installed, Reclaim cleans nothing.
+#
+# Commands name a program and its arguments. They never run through a shell.
+
+[[cache]]
+id = "npm"
+name = "npm cache"
+tool = "npm"
+regenerates = "Yes, npm downloads packages again when it needs them"
+risk = "low"
+locate = { command = ["npm", "config", "get", "cache"], subfolder = "_cacache" }
+paths.macos = ["~/.npm/_cacache"]
+clean = ["npm", "cache", "clean", "--force"]
+
+# pnpm keeps one store per format (v3, v10, v11…). Only pnpm knows which one it uses;
+# the others wait for the versions stage.
+[[cache]]
+id = "pnpm-store"
+name = "pnpm store"
+tool = "pnpm"
+regenerates = "Yes, pnpm downloads packages again on the next install"
+risk = "low"
+locate = { command = ["pnpm", "store", "path"] }
+clean = ["pnpm", "store", "prune"]
+
+[[cache]]
+id = "pnpm-metadata"
+name = "pnpm metadata"
+tool = "pnpm"
+regenerates = "Yes, pnpm fetches package metadata again"
+risk = "low"
+paths.macos = ["$XDG_CACHE_HOME/pnpm", "~/Library/Caches/pnpm"]
+
+[[cache]]
+id = "corepack"
+name = "Corepack package managers"
+tool = "Corepack"
+regenerates = "Yes, Corepack downloads a package manager again when a project asks for it"
+risk = "low"
+paths.macos = ["$COREPACK_HOME", "~/.cache/node/corepack"]
+clean = ["corepack", "cache", "clean"]
+
+[[cache]]
+id = "node-gyp"
+name = "node-gyp headers"
+tool = "node-gyp"
+regenerates = "Yes, node-gyp downloads Node headers again to build native addons"
+risk = "low"
+paths.macos = ["~/Library/Caches/node-gyp"]
+
+[[cache]]
+id = "playwright"
+name = "Playwright browsers"
+tool = "Playwright"
+regenerates = "Yes, after `npx playwright install`; tests cannot run until then"
+risk = "medium"
+paths.macos = ["$PLAYWRIGHT_BROWSERS_PATH", "~/Library/Caches/ms-playwright"]
+
+[[cache]]
+id = "homebrew"
+name = "Homebrew downloads"
+tool = "Homebrew"
+regenerates = "Yes, Homebrew downloads again what it reinstalls"
+risk = "low"
+locate = { command = ["brew", "--cache"] }
+paths.macos = ["~/Library/Caches/Homebrew"]
+clean = ["brew", "cleanup", "--prune=all"]
+
+[[cache]]
+id = "go-build"
+name = "Go build cache"
+tool = "Go"
+regenerates = "Yes, the next Go builds are slower while it fills again"
+risk = "low"
+locate = { command = ["go", "env", "GOCACHE"] }
+paths.macos = ["~/Library/Caches/go-build"]
+clean = ["go", "clean", "-cache"]
+
+[[cache]]
+id = "go-modules"
+name = "Go modules"
+tool = "Go"
+regenerates = "Yes, Go downloads modules again when a project builds"
+risk = "low"
+locate = { command = ["go", "env", "GOMODCACHE"] }
+paths.macos = ["$GOPATH/pkg/mod", "~/go/pkg/mod"]
+clean = ["go", "clean", "-modcache"]
+
+[[cache]]
+id = "uv"
+name = "uv cache"
+tool = "uv"
+regenerates = "Yes, uv downloads packages again when it needs them"
+risk = "low"
+locate = { command = ["uv", "cache", "dir"] }
+paths.macos = ["~/.cache/uv"]
+clean = ["uv", "cache", "clean"]
+
+[[cache]]
+id = "nuget-packages"
+name = "NuGet packages"
+tool = ".NET"
+regenerates = "Yes, each project downloads its packages again on `dotnet restore`"
+risk = "medium"
+paths.macos = ["$NUGET_PACKAGES", "~/.nuget/packages"]
+clean = ["dotnet", "nuget", "locals", "global-packages", "--clear"]
+
+[[cache]]
+id = "nuget-http-cache"
+name = "NuGet HTTP cache"
+tool = ".NET"
+regenerates = "Yes, NuGet downloads again what it needs"
+risk = "low"
+paths.macos = ["$NUGET_HTTP_CACHE_PATH", "~/.local/share/NuGet/http-cache"]
+clean = ["dotnet", "nuget", "locals", "http-cache", "--clear"]
+
+[[cache]]
+id = "cargo-registry"
+name = "Cargo registry"
+tool = "Cargo"
+regenerates = "Yes, Cargo downloads crates again on the next build"
+risk = "low"
+paths.macos = ["$CARGO_HOME/registry", "~/.cargo/registry"]
+
+[[cache]]
+id = "cargo-git"
+name = "Cargo git checkouts"
+tool = "Cargo"
+regenerates = "Yes, Cargo clones git dependencies again on the next build"
+risk = "low"
+paths.macos = ["$CARGO_HOME/git", "~/.cargo/git"]

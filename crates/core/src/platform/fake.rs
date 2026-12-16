@@ -1,5 +1,8 @@
+use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -22,6 +25,9 @@ pub struct FakePlatform {
     pub cache: PathBuf,
     pub temp: PathBuf,
     pub data: PathBuf,
+    /// The only folder in the fake `PATH`.
+    pub bin: PathBuf,
+    pub env: HashMap<OsString, OsString>,
     /// What each call to `open_files` reports, in turn, the last one again
     /// once they run out; `None` makes that call fail.
     pub open_files: Vec<Option<Vec<OpenFile>>>,
@@ -34,17 +40,32 @@ impl FakePlatform {
         let root = fs::canonicalize(home.path()).unwrap();
         let cache = root.join("caches");
         let temp = root.join("tmp");
-        fs::create_dir_all(&cache).unwrap();
-        fs::create_dir_all(&temp).unwrap();
+        let bin = root.join("bin");
+        for dir in [&cache, &temp, &bin] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        let env = HashMap::from([
+            ("HOME".into(), root.clone().into()),
+            ("PATH".into(), bin.clone().into()),
+        ]);
         Self {
             _home: home,
             data: root.join("data"),
             root,
             cache,
             temp,
+            bin,
+            env,
             open_files: vec![Some(Vec::new())],
             open_files_calls: AtomicUsize::new(0),
         }
+    }
+
+    /// Puts a shell script named `name` in the fake `PATH`.
+    pub fn install_tool(&self, name: &str, script: &str) {
+        let path = self.bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 }
 
@@ -78,5 +99,9 @@ impl Platform for FakePlatform {
         self.open_files[call.min(self.open_files.len() - 1)]
             .clone()
             .ok_or_else(|| io::Error::other("lsof is missing"))
+    }
+
+    fn user_env(&self) -> &HashMap<OsString, OsString> {
+        &self.env
     }
 }

@@ -1,13 +1,15 @@
-use std::ffi::OsString;
-use std::io::{self, Read};
-use std::os::unix::ffi::OsStringExt;
+use std::collections::HashMap;
+use std::env;
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use super::{OpenFile, Platform, PlatformError};
-use crate::Bytes;
+use crate::{Bytes, process};
 
 /// The app's bundle identifier, which names its folder in Application Support.
 const APP_ID: &str = "io.github.cmglezpdev.reclaim";
@@ -15,11 +17,32 @@ const APP_ID: &str = "io.github.cmglezpdev.reclaim";
 /// The longest `lsof` may run before Reclaim gives up on it.
 const LSOF_TIME_LIMIT: Duration = Duration::from_secs(10);
 
+/// The longest the user's login shell may take to report its environment.
+const SHELL_TIME_LIMIT: Duration = Duration::from_secs(10);
+
+/// Printed right before the shell's environment, to skip what its startup files print.
+const ENV_MARKER: &[u8] = b"__RECLAIM_ENV__";
+
+/// Where installers put tools on a Mac, searched after the shell's `PATH`.
+/// `~/` means the home folder.
+const TOOL_DIRS: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/usr/local/share/dotnet",
+    "/usr/local/go/bin",
+    "~/.cargo/bin",
+    "~/.local/bin",
+    "~/Library/pnpm",
+    "~/Library/pnpm/bin",
+    "~/go/bin",
+];
+
 pub struct MacOs {
     home: PathBuf,
     cache: PathBuf,
     temp: PathBuf,
     data: PathBuf,
+    user_env: OnceLock<HashMap<OsString, OsString>>,
 }
 
 impl MacOs {
@@ -39,6 +62,7 @@ impl MacOs {
             temp: real(&std::env::temp_dir()),
             data: home.join("Library/Application Support").join(APP_ID),
             home,
+            user_env: OnceLock::new(),
         }
     }
 }
@@ -46,17 +70,6 @@ impl MacOs {
 /// The real location of `path`, or `path` itself when it cannot be resolved.
 fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-}
-
-/// A child process that is killed and reaped when this is dropped, so no early
-/// return leaves it running.
-struct Reaped(Child);
-
-impl Drop for Reaped {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
 
 impl Platform for MacOs {
@@ -89,41 +102,23 @@ impl Platform for MacOs {
     /// the user's own processes. Reclaim's own files, such as the folders a
     /// running scan holds open, are left out.
     fn open_files(&self) -> io::Result<Vec<OpenFile>> {
-        let mut lsof = Reaped(
+        let lsof = process::run(
             Command::new("/usr/sbin/lsof")
                 .args(["-n", "-P", "-w", "-F", "n"])
-                .env("LC_ALL", "en_US.UTF-8")
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
-        let mut stdout = lsof.0.stdout.take().expect("stdout is piped");
-        let reader = thread::spawn(move || {
-            let mut output = Vec::new();
-            stdout.read_to_end(&mut output).map(|_| output)
-        });
-
-        let deadline = Instant::now() + LSOF_TIME_LIMIT;
-        let status = loop {
-            if let Some(status) = lsof.0.try_wait()? {
-                break status;
-            }
-            if Instant::now() > deadline {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "lsof took too long",
-                ));
-            }
-            thread::sleep(Duration::from_millis(20));
-        };
-        let output = reader.join().expect("the lsof reader never panics")?;
-        if !status.success() {
-            return Err(io::Error::other(format!("lsof failed with {status}")));
+                .env("LC_ALL", "en_US.UTF-8"),
+            LSOF_TIME_LIMIT,
+        )?;
+        if !lsof.status.success() {
+            return Err(io::Error::other(format!(
+                "lsof failed with {}",
+                lsof.status
+            )));
         }
 
         let own = format!("p{}", std::process::id()).into_bytes();
         let mut ours = false;
-        Ok(output
+        Ok(lsof
+            .stdout
             .split(|byte| *byte == b'\n')
             .filter_map(|line| {
                 if line.starts_with(b"p") {
@@ -135,6 +130,66 @@ impl Platform for MacOs {
             .map(read_name)
             .collect())
     }
+
+    /// Asks the user's login shell for its environment the first time, since
+    /// an app opened from the Finder gets only a minimal `PATH`.
+    ///
+    /// Falls back to this process's environment if the shell fails, and adds
+    /// the folders where installers put tools to the end of `PATH` either way.
+    fn user_env(&self) -> &HashMap<OsString, OsString> {
+        self.user_env.get_or_init(|| {
+            let mut vars = shell_env().unwrap_or_else(|| env::vars_os().collect());
+            let mut path: Vec<PathBuf> = vars
+                .get(OsStr::new("PATH"))
+                .map(|path| env::split_paths(path).collect())
+                .unwrap_or_default();
+            for dir in TOOL_DIRS {
+                let dir = match dir.strip_prefix("~/") {
+                    Some(rest) => self.home.join(rest),
+                    None => PathBuf::from(dir),
+                };
+                if !path.contains(&dir) {
+                    path.push(dir);
+                }
+            }
+            if let Ok(path) = env::join_paths(path) {
+                vars.insert("PATH".into(), path);
+            }
+            vars
+        })
+    }
+}
+
+/// The environment a login, interactive shell ends up with, which is where
+/// version managers such as fnm or nvm put their tools on the `PATH`.
+fn shell_env() -> Option<HashMap<OsString, OsString>> {
+    let shell = env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
+    let script = format!(
+        "printf %s {}; exec /usr/bin/env -0",
+        String::from_utf8_lossy(ENV_MARKER)
+    );
+    let output = process::run(
+        Command::new(shell).args(["-l", "-i", "-c", &script]),
+        SHELL_TIME_LIMIT,
+    )
+    .ok()
+    .filter(|output| output.status.success())?;
+    let start = output
+        .stdout
+        .windows(ENV_MARKER.len())
+        .position(|window| window == ENV_MARKER)?
+        + ENV_MARKER.len();
+    let vars: HashMap<OsString, OsString> = output.stdout[start..]
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| {
+            let equals = entry.iter().position(|byte| *byte == b'=')?;
+            Some((
+                OsStr::from_bytes(&entry[..equals]).to_owned(),
+                OsStr::from_bytes(&entry[equals + 1..]).to_owned(),
+            ))
+        })
+        .collect();
+    vars.contains_key(OsStr::new("PATH")).then_some(vars)
 }
 
 /// Reads a file name as `lsof` prints it.
@@ -177,10 +232,13 @@ fn hex_byte(high: u8, low: u8) -> Option<u8> {
 mod tests {
     use std::fs::{self, File};
     use std::os::unix::fs::symlink;
+    use std::process::Stdio;
+    use std::thread;
 
     use tempfile::TempDir;
 
     use super::*;
+    use crate::process::Reaped;
     use crate::{AppCaches, Registry, StepResult, execute};
 
     /// A registry over a home at `home` that holds one app cache folder.
@@ -310,15 +368,16 @@ mod tests {
         for path in paths {
             File::create(path).unwrap();
         }
-        let tail = Command::new("/usr/bin/tail")
-            .arg("-f")
-            .args(paths)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let tail = Reaped::spawn(
+            Command::new("/usr/bin/tail")
+                .arg("-f")
+                .args(paths)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .unwrap();
         thread::sleep(Duration::from_millis(300));
-        Reaped(tail)
+        tail
     }
 
     #[test]
@@ -383,5 +442,17 @@ mod tests {
         assert_eq!(read_name(b"/a/caret^x^"), path(b"/a/caret^x^"));
         assert_eq!(read_name(b"/a/escape^[/held"), unsure(b"/a/escape"));
         assert_eq!(read_name(br"/a/odd\q"), unsure(b"/a/odd"));
+    }
+
+    #[test]
+    fn user_env_has_a_path_with_the_usual_tool_folders() {
+        let macos = MacOs::new().unwrap();
+
+        let path = macos.user_env().get(OsStr::new("PATH")).unwrap();
+        let dirs: Vec<PathBuf> = env::split_paths(path).collect();
+
+        assert!(dirs.contains(&PathBuf::from("/usr/bin")));
+        assert!(dirs.contains(&PathBuf::from("/opt/homebrew/bin")));
+        assert!(dirs.contains(&macos.home.join(".cargo/bin")));
     }
 }

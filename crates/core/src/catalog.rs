@@ -1,0 +1,406 @@
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::thread;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+use crate::{
+    ActionKind, Fact, FactValue, Item, ItemId, Platform, Provider, Risk, Section, ToolCommand,
+};
+
+/// The catalog that ships inside the binary.
+const BUILTIN: &str = include_str!("../catalog/caches.toml");
+
+/// The longest a tool may take to say where its cache is.
+const LOCATE_TIME_LIMIT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogFile {
+    cache: Vec<CacheEntry>,
+}
+
+/// One `[[cache]]` of the catalog. `catalog/caches.toml` documents each field.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CacheEntry {
+    id: String,
+    name: String,
+    tool: String,
+    regenerates: String,
+    risk: Risk,
+    locate: Option<Locate>,
+    /// Default locations by platform id, such as `macos`.
+    #[serde(default)]
+    paths: HashMap<String, Vec<String>>,
+    clean: Option<ToolCommand>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Locate {
+    command: ToolCommand,
+    subfolder: Option<String>,
+}
+
+/// The tool caches the catalog describes that exist on this computer.
+pub struct CatalogCaches {
+    entries: Vec<CacheEntry>,
+    /// Where each entry's tool says its cache is, asked once.
+    located: OnceLock<Vec<Option<PathBuf>>>,
+}
+
+impl CatalogCaches {
+    /// The catalog built into Reclaim.
+    pub fn builtin() -> Self {
+        Self::parse(BUILTIN).expect("a test checks the built-in catalog")
+    }
+
+    pub(crate) fn parse(text: &str) -> Result<Self, toml::de::Error> {
+        let file: CatalogFile = toml::from_str(text)?;
+        Ok(Self {
+            entries: file.cache,
+            located: OnceLock::new(),
+        })
+    }
+
+    /// Asks every installed tool where its cache is, all at once, the first time.
+    fn located(&self, platform: &dyn Platform) -> &[Option<PathBuf>] {
+        self.located.get_or_init(|| {
+            thread::scope(|scope| {
+                let asking: Vec<_> = self
+                    .entries
+                    .iter()
+                    .map(|entry| scope.spawn(move || entry.locate(platform)))
+                    .collect();
+                asking
+                    .into_iter()
+                    .map(|answer| answer.join().expect("locating never panics"))
+                    .collect()
+            })
+        })
+    }
+}
+
+impl Provider for CatalogCaches {
+    fn id(&self) -> &'static str {
+        "catalog-caches"
+    }
+
+    fn items(&self, platform: &dyn Platform) -> Vec<Item> {
+        self.entries
+            .iter()
+            .zip(self.located(platform))
+            .filter_map(|(entry, located)| {
+                let defaults = entry
+                    .paths
+                    .get(platform.id())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|template| expand(template, platform));
+                let path = located
+                    .clone()
+                    .into_iter()
+                    .chain(defaults)
+                    .find_map(real_folder)?;
+                Some(entry.item(path))
+            })
+            .collect()
+    }
+}
+
+impl CacheEntry {
+    /// Where the tool says the cache is, if the tool is installed and answers.
+    fn locate(&self, platform: &dyn Platform) -> Option<PathBuf> {
+        let locate = self.locate.as_ref()?;
+        let executable = locate.command.find(platform)?;
+        let printed = locate
+            .command
+            .run(&executable, platform, LOCATE_TIME_LIMIT)
+            .ok()?;
+        let line = printed
+            .trim_ascii()
+            .split(|byte| *byte == b'\n')
+            .next_back()?;
+        let path = PathBuf::from(OsStr::from_bytes(line.trim_ascii()));
+        if !path.is_absolute() {
+            return None;
+        }
+        Some(match &locate.subfolder {
+            Some(subfolder) => path.join(subfolder),
+            None => path,
+        })
+    }
+
+    fn item(&self, path: PathBuf) -> Item {
+        let (cleaning, action) = match &self.clean {
+            Some(command) => (
+                format!("Runs {command}"),
+                ActionKind::RunTool {
+                    command: command.clone(),
+                },
+            ),
+            None => ("Deletes the folder".to_owned(), ActionKind::Delete),
+        };
+        let fact = |label: &str, value: &str| Fact {
+            label: label.to_owned(),
+            value: FactValue::Text(value.to_owned()),
+        };
+        Item {
+            id: ItemId::new(&self.id, &path),
+            kind: self.id.clone(),
+            name: self.name.clone(),
+            path,
+            section: Section::Caches,
+            risk: self.risk,
+            facts: vec![
+                fact("Regenerates", &self.regenerates),
+                fact("Tool", &self.tool),
+                fact("Cleaning", &cleaning),
+            ],
+            actions: vec![ActionKind::Reveal, action],
+        }
+    }
+}
+
+/// Turns a catalog path into an absolute path: `~` is the home folder and
+/// `$VAR` an environment variable. `None` if the variable is not set.
+fn expand(template: &str, platform: &dyn Platform) -> Option<PathBuf> {
+    let (head, rest) = template.split_once('/').unwrap_or((template, ""));
+    let base = if head.is_empty() {
+        PathBuf::from("/")
+    } else if head == "~" {
+        platform.home_dir().to_owned()
+    } else {
+        let name = head.strip_prefix('$')?;
+        PathBuf::from(platform.user_env().get(OsStr::new(name))?)
+    };
+    let path = if rest.is_empty() {
+        base
+    } else {
+        base.join(rest)
+    };
+    path.is_absolute().then_some(path)
+}
+
+/// The real location of `path` if it is a folder and not a link to one.
+fn real_folder(path: PathBuf) -> Option<PathBuf> {
+    if !fs::symlink_metadata(&path).ok()?.is_dir() {
+        return None;
+    }
+    fs::canonicalize(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::os::unix::fs::symlink;
+    use std::path::{Component, Path};
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::platform::fake::FakePlatform;
+
+    const PLATFORMS: [&str; 3] = ["macos", "linux", "windows"];
+
+    fn items(catalog: &str, platform: &FakePlatform) -> Vec<Item> {
+        CatalogCaches::parse(catalog).unwrap().items(platform)
+    }
+
+    fn paths(items: &[Item]) -> Vec<&Path> {
+        items.iter().map(|item| item.path.as_path()).collect()
+    }
+
+    #[test]
+    fn the_builtin_catalog_is_valid() {
+        let catalog = CatalogCaches::parse(BUILTIN).unwrap();
+
+        let ids: HashSet<&str> = catalog.entries.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids.len(), catalog.entries.len(), "ids are unique");
+        for entry in &catalog.entries {
+            let macos = entry.paths.get("macos").map_or(0, Vec::len);
+            assert!(
+                macos > 0 || entry.locate.is_some(),
+                "{} can be found on macOS",
+                entry.id
+            );
+            for (platform, templates) in &entry.paths {
+                assert!(
+                    PLATFORMS.contains(&platform.as_str()),
+                    "{platform} is known"
+                );
+                for template in templates {
+                    let starts_well = ["/", "~/", "$"].iter().any(|s| template.starts_with(s));
+                    assert!(starts_well, "{template} starts with /, ~/ or $");
+                }
+            }
+            if let Some(subfolder) = entry.locate.as_ref().and_then(|l| l.subfolder.as_ref()) {
+                let plain = Path::new(subfolder)
+                    .components()
+                    .all(|part| matches!(part, Component::Normal(_)));
+                assert!(plain, "{subfolder} stays inside the located folder");
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_malformed_catalog() {
+        let entry = r#"id = "x"
+name = "X"
+tool = "x"
+regenerates = "Yes"
+paths.fake = ["~/x"]"#;
+
+        for bad in [
+            format!("[[cache]]\n{entry}\nrisk = \"tiny\""),
+            format!("[[cache]]\n{entry}\nrisk = \"low\"\nclean = []"),
+            format!("[[cache]]\n{entry}\nrisk = \"low\"\nclean = [\"/bin/rm\", \"-rf\"]"),
+            format!("[[cache]]\n{entry}\nrisk = \"low\"\ncleen = [\"x\"]"),
+            format!("[[cache]]\n{entry}"),
+        ] {
+            assert!(CatalogCaches::parse(&bad).is_err(), "rejects:\n{bad}");
+        }
+    }
+
+    #[test]
+    fn lists_a_cache_on_disk_with_its_facts_and_clean_command() {
+        let platform = FakePlatform::new();
+        let folder = platform.root.join(".tool/cache");
+        fs::create_dir_all(&folder).unwrap();
+
+        let items = items(
+            r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes, tool downloads it again"
+            risk = "medium"
+            paths.fake = ["~/.tool/cache"]
+            clean = ["tool", "cache", "clean"]
+            "#,
+            &platform,
+        );
+
+        assert_eq!(items.len(), 1);
+        let item = &items[0];
+        assert_eq!(item.id, ItemId::new("tool", &folder));
+        assert_eq!(
+            (item.name.as_str(), item.path.as_path()),
+            ("Tool cache", folder.as_path())
+        );
+        assert_eq!((item.section, item.risk), (Section::Caches, Risk::Medium));
+        let facts: Vec<(&str, &FactValue)> = item
+            .facts
+            .iter()
+            .map(|fact| (fact.label.as_str(), &fact.value))
+            .collect();
+        let text = |value: &str| FactValue::Text(value.to_owned());
+        assert_eq!(
+            facts,
+            [
+                ("Regenerates", &text("Yes, tool downloads it again")),
+                ("Tool", &text("Tool")),
+                ("Cleaning", &text("Runs tool cache clean")),
+            ]
+        );
+        assert!(matches!(item.actions[1], ActionKind::RunTool { .. }));
+    }
+
+    #[test]
+    fn a_cache_with_no_clean_command_is_deleted() {
+        let platform = FakePlatform::new();
+        fs::create_dir_all(platform.root.join("headers")).unwrap();
+
+        let items = items(
+            r#"
+            [[cache]]
+            id = "headers"
+            name = "Headers"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["~/headers"]
+            "#,
+            &platform,
+        );
+
+        assert_eq!(items[0].actions, [ActionKind::Reveal, ActionKind::Delete]);
+    }
+
+    const TWO_PLACES: &str = r#"
+        [[cache]]
+        id = "tool"
+        name = "Tool cache"
+        tool = "Tool"
+        regenerates = "Yes"
+        risk = "low"
+        locate = { command = ["tool", "where"], subfolder = "data" }
+        paths.fake = ["$TOOL_HOME/cache", "~/default"]
+        "#;
+
+    #[test]
+    fn leaves_out_a_cache_that_is_not_on_disk() {
+        let platform = FakePlatform::new();
+
+        assert!(items(TWO_PLACES, &platform).is_empty());
+    }
+
+    #[test]
+    fn asks_the_tool_where_its_cache_is_before_trying_the_defaults() {
+        let platform = FakePlatform::new();
+        let moved = platform.root.join("moved");
+        fs::create_dir_all(moved.join("data")).unwrap();
+        fs::create_dir_all(platform.root.join("default")).unwrap();
+        platform.install_tool(
+            "tool",
+            &format!("echo 'warming up'\necho {}", moved.display()),
+        );
+
+        assert_eq!(paths(&items(TWO_PLACES, &platform)), [moved.join("data")]);
+    }
+
+    #[test]
+    fn uses_the_default_path_when_the_tool_is_missing_or_does_not_answer() {
+        let platform = FakePlatform::new();
+        let default = platform.root.join("default");
+        fs::create_dir_all(&default).unwrap();
+
+        assert_eq!(paths(&items(TWO_PLACES, &platform)), [default.as_path()]);
+
+        platform.install_tool("tool", "echo not-a-path");
+        assert_eq!(paths(&items(TWO_PLACES, &platform)), [default.as_path()]);
+    }
+
+    #[test]
+    fn uses_an_environment_variable_only_when_it_is_set() {
+        let mut platform = FakePlatform::new();
+        let elsewhere = platform.root.join("elsewhere");
+        fs::create_dir_all(elsewhere.join("cache")).unwrap();
+        fs::create_dir_all(platform.root.join("default")).unwrap();
+
+        let unset = items(TWO_PLACES, &platform);
+        platform
+            .env
+            .insert("TOOL_HOME".into(), elsewhere.clone().into());
+        let set = items(TWO_PLACES, &platform);
+
+        assert_eq!(paths(&unset), [platform.root.join("default")]);
+        assert_eq!(paths(&set), [elsewhere.join("cache")]);
+    }
+
+    #[test]
+    fn skips_a_cache_folder_that_is_a_link() {
+        let platform = FakePlatform::new();
+        let elsewhere = TempDir::new().unwrap();
+        symlink(elsewhere.path(), platform.root.join("default")).unwrap();
+
+        assert!(items(TWO_PLACES, &platform).is_empty());
+    }
+}

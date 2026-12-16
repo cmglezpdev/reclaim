@@ -3,6 +3,7 @@ pub(crate) mod fake;
 #[cfg(target_os = "macos")]
 mod macos;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fmt;
 use std::io;
@@ -26,6 +27,9 @@ pub trait Platform: Send + Sync {
     /// Every file and folder the user's processes have open right now,
     /// including each process's working folder.
     fn open_files(&self) -> io::Result<Vec<OpenFile>>;
+    /// The environment the user's tools run with, `PATH` included, as a
+    /// terminal would have it, even when the app was opened from the Finder.
+    fn user_env(&self) -> &HashMap<OsString, OsString>;
 }
 
 /// A file or folder that a process has open.
