@@ -226,6 +226,7 @@ impl CacheEntry {
             ],
             actions: vec![ActionKind::Reveal, action],
             parent: None,
+            last_change: None,
         }
     }
 }

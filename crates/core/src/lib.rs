@@ -23,7 +23,7 @@ pub use action::{
 pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
 pub use discover::Discovery;
-pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
+pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section, Timestamp};
 pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{OpenFile, Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};

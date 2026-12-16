@@ -4,17 +4,18 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use rayon::prelude::*;
 use serde::Deserialize;
 
 use crate::catalog::expand;
 use crate::detect::{
-    Detection, Detector, DirView, Entry, EntryKind, GitRepos, Marker, NamePattern, ProjectMarkers,
-    folder_item,
+    BuildJunk, Detection, Detector, DirView, Entry, EntryKind, GitRepos, JunkEntry, Marker,
+    NamePattern, ProjectMarkers, folder_item,
 };
 use crate::git::{self, Git};
-use crate::{Fact, FactValue, Item, Platform};
+use crate::{Fact, FactValue, Item, Platform, Timestamp};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
@@ -23,6 +24,8 @@ const BUILTIN: &str = include_str!("../catalog/projects.toml");
 #[serde(deny_unknown_fields)]
 struct CatalogFile {
     marker: Vec<Marker>,
+    #[serde(default)]
+    junk: Vec<JunkEntry>,
     skip: Skip,
 }
 
@@ -48,6 +51,9 @@ pub struct Discovery {
 struct Found {
     path: PathBuf,
     detections: Vec<Detection>,
+    /// When the newest file or folder below it last changed, leaving out
+    /// the items found in it and the folders the search skips.
+    newest: Option<SystemTime>,
 }
 
 /// What every folder of one search shares.
@@ -77,6 +83,7 @@ impl Discovery {
             detectors: vec![
                 Box::new(GitRepos),
                 Box::new(ProjectMarkers::new(file.marker)),
+                Box::new(BuildJunk::new(file.junk)),
             ],
             skip: file.skip,
         })
@@ -117,7 +124,7 @@ impl Discovery {
             return Vec::new();
         };
         pool.install(|| {
-            rayon::scope(|scope| search.visit(scope, home.to_owned()));
+            search.visit(home, false);
             let found = search.found.into_inner().expect("no folder panics");
 
             let mut items = resolve(found);
@@ -133,65 +140,96 @@ impl Discovery {
         })
     }
 
-    /// Whether the item's folder is still what the last search found there.
+    /// Whether the item's folder is still what the last search found there,
+    /// looking at the folder and at the folder that holds it.
     ///
     /// Its facts are as of that search.
     pub(crate) fn confirm(&self, platform: &dyn Platform, item: &Item) -> bool {
         let is_folder = fs::symlink_metadata(&item.path).is_ok_and(|metadata| metadata.is_dir());
-        let Some(entries) = is_folder.then(|| read_entries(&item.path)).flatten() else {
-            return false;
-        };
-        let detections = detect(
-            &self.detectors,
-            &DirView {
-                path: &item.path,
-                entries: &entries,
-                in_tool_folder: in_tool_folder(platform.home_dir(), &item.path),
-            },
-        );
-        let found = Found {
-            path: item.path.clone(),
-            detections,
-        };
-        resolve(vec![found]).iter().any(|again| again.id == item.id)
+        is_folder
+            && [Some(item.path.as_path()), item.path.parent()]
+                .into_iter()
+                .flatten()
+                .filter_map(|dir| {
+                    let entries = read_entries(dir)?;
+                    let detections = detect(
+                        &self.detectors,
+                        &DirView {
+                            path: dir,
+                            entries: &entries,
+                            in_tool_folder: in_tool_folder(platform.home_dir(), dir),
+                        },
+                    );
+                    Some(Found {
+                        path: dir.to_owned(),
+                        detections,
+                        newest: None,
+                    })
+                })
+                .any(|found| resolve(vec![found]).iter().any(|again| again.id == item.id))
     }
 }
 
-impl<'a> Search<'a> {
-    /// Shows `dir` to every detector and searches its subfolders in parallel.
-    fn visit<'s>(&'s self, scope: &rayon::Scope<'s>, dir: PathBuf) {
-        let Some(entries) = read_entries(&dir) else {
-            return;
-        };
-        if dir != self.home {
-            let detections = detect(
+impl Search<'_> {
+    /// Shows `dir` to every detector, searches its subfolders in parallel and
+    /// returns when the newest file or folder below it last changed.
+    ///
+    /// Reads the times of files only inside a folder where a detector found
+    /// something, since only those times become facts.
+    fn visit(&self, dir: &Path, in_found: bool) -> Option<SystemTime> {
+        let entries = read_entries(dir)?;
+        let detections = if dir == self.home {
+            Vec::new()
+        } else {
+            detect(
                 self.detectors,
                 &DirView {
-                    path: &dir,
+                    path: dir,
                     entries: &entries,
-                    in_tool_folder: in_tool_folder(self.home, &dir),
+                    in_tool_folder: in_tool_folder(self.home, dir),
                 },
-            );
-            if !detections.is_empty() {
-                self.found.lock().expect("no folder panics").push(Found {
-                    path: dir.clone(),
-                    detections,
-                });
-            }
+            )
+        };
+        let items_inside: Vec<&Path> = detections
+            .iter()
+            .filter_map(|detection| match detection {
+                Detection::Item(item) if item.path != dir => Some(item.path.as_path()),
+                _ => None,
+            })
+            .collect();
+        let in_found = in_found || !detections.is_empty();
+        let newest = entries
+            .par_iter()
+            .filter_map(|entry| {
+                if entry.kind == EntryKind::Link
+                    || (entry.kind == EntryKind::File && !in_found)
+                    || self.skip_names.iter().any(|name| name.matches(&entry.name))
+                {
+                    return None;
+                }
+                let path = dir.join(&entry.name);
+                if items_inside.contains(&path.as_path()) || self.skip_paths.contains(&path) {
+                    return None;
+                }
+                let metadata = fs::symlink_metadata(&path).ok()?;
+                let changed = metadata.modified().ok();
+                if entry.kind == EntryKind::File {
+                    return changed;
+                }
+                if metadata.dev() != self.device {
+                    return None;
+                }
+                changed.max(self.visit(&path, in_found))
+            })
+            .max();
+        if !detections.is_empty() {
+            self.found.lock().expect("no folder panics").push(Found {
+                path: dir.to_owned(),
+                detections,
+                newest,
+            });
         }
-        for entry in entries {
-            if entry.kind != EntryKind::Folder
-                || self.skip_names.iter().any(|name| name.matches(&entry.name))
-            {
-                continue;
-            }
-            let path = dir.join(&entry.name);
-            let same_disk =
-                fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.dev() == self.device);
-            if same_disk && !self.skip_paths.contains(&path) {
-                scope.spawn(move |scope| self.visit(scope, path));
-            }
-        }
+        newest
     }
 }
 
@@ -238,43 +276,55 @@ fn detect(detectors: &[Box<dyn Detector>], dir: &DirView) -> Vec<Detection> {
 ///
 /// An item owns the folders below its own: the project kinds found there
 /// become its facts. Project kinds that no item owns make a project item at
-/// the outermost folder that has them.
+/// the outermost folder that has them. Items found inside a folder, such as
+/// its `node_modules`, take their last change from the nearest owner.
 fn resolve(mut found: Vec<Found>) -> Vec<Item> {
     found.sort_by(|a, b| a.path.cmp(&b.path));
     let mut items: Vec<(Item, Vec<String>)> = Vec::new();
-    // The folders that own what is found below them, outermost first,
-    // each with the index of its item, if it has one.
-    let mut owners: Vec<(PathBuf, Option<usize>)> = Vec::new();
+    // The folders that own what is found below them, outermost first, each
+    // with the index of its item, if it has one, and its newest change.
+    let mut owners: Vec<(PathBuf, Option<usize>, Option<SystemTime>)> = Vec::new();
     for folder in found {
         while owners
             .last()
-            .is_some_and(|(owner, _)| !folder.path.starts_with(owner))
+            .is_some_and(|(owner, _, _)| !folder.path.starts_with(owner))
         {
             owners.pop();
         }
         let mut kinds = Vec::new();
+        let mut inside = Vec::new();
         for detection in folder.detections {
             match detection {
-                Detection::Item(item) => {
-                    if item.path == folder.path {
-                        owners.push((folder.path.clone(), Some(items.len())));
-                    }
+                Detection::Item(mut item) if item.path == folder.path => {
+                    item.last_change = timestamp(folder.newest);
+                    owners.push((folder.path.clone(), Some(items.len()), folder.newest));
                     items.push((item, Vec::new()));
                 }
-                Detection::LinkedCheckout => owners.push((folder.path.clone(), None)),
+                Detection::Item(item) => inside.push(item),
+                Detection::LinkedCheckout => {
+                    owners.push((folder.path.clone(), None, folder.newest));
+                }
                 Detection::ProjectKind(kind) => kinds.push(kind),
             }
         }
-        if kinds.is_empty() {
-            continue;
-        }
-        match owners.last() {
-            Some((_, Some(owner))) => items[*owner].1.append(&mut kinds),
-            Some((_, None)) => {}
-            None => {
-                owners.push((folder.path.clone(), Some(items.len())));
-                items.push((folder_item("project", &folder.path, Vec::new()), kinds));
+        if !kinds.is_empty() {
+            match owners.last() {
+                Some((_, Some(owner), _)) => items[*owner].1.append(&mut kinds),
+                Some((_, None, _)) => {}
+                None => {
+                    let mut project = folder_item("project", &folder.path, Vec::new());
+                    project.last_change = timestamp(folder.newest);
+                    owners.push((folder.path.clone(), Some(items.len()), folder.newest));
+                    items.push((project, kinds));
+                }
             }
+        }
+        let newest = owners
+            .last()
+            .map_or(folder.newest, |(_, _, newest)| *newest);
+        for mut item in inside {
+            item.last_change = timestamp(newest);
+            items.push((item, Vec::new()));
         }
     }
     items
@@ -291,6 +341,11 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
             item
         })
         .collect()
+}
+
+fn timestamp(time: Option<SystemTime>) -> Option<Timestamp> {
+    let since = time?.duration_since(UNIX_EPOCH).ok()?;
+    Some(Timestamp(since.as_secs()))
 }
 
 #[cfg(test)]
@@ -315,8 +370,22 @@ mod tests {
         kind = ".NET"
         names = ["*.csproj"]
 
+        [[junk]]
+        kind = "node-modules"
+        names = ["node_modules"]
+        next_to = ["package.json"]
+        regenerates = "Yes"
+        risk = "low"
+
+        [[junk]]
+        kind = "dotnet-build"
+        names = ["bin", "obj"]
+        next_to = ["*.csproj"]
+        regenerates = "Yes"
+        risk = "low"
+
         [skip]
-        names = ["node_modules", ".git", "*.app"]
+        names = ["node_modules", ".git", ".DS_Store", "*.app"]
         paths.fake = ["~/Library"]
         "#;
 
@@ -363,7 +432,83 @@ mod tests {
         let catalog: CatalogFile = toml::from_str(BUILTIN).unwrap();
 
         assert!(!catalog.marker.is_empty());
+        assert!(!catalog.junk.is_empty());
         assert!(catalog.skip.paths.contains_key("macos"));
+    }
+
+    #[test]
+    fn finds_build_junk_next_to_its_project_and_never_looks_inside() {
+        let platform = FakePlatform::new();
+        mkdir(&platform, "app/.git");
+        touch(&platform, "app/package.json");
+        touch(&platform, "app/node_modules/dep/package.json");
+        mkdir(&platform, "app/node_modules/dep/node_modules");
+        touch(&platform, "app/api/Api.csproj");
+        mkdir(&platform, "app/api/bin/Debug/vendored/.git");
+        mkdir(&platform, "app/api/obj");
+        mkdir(&platform, "app/docs/bin");
+        mkdir(&platform, "loose/node_modules");
+
+        let items = discover(&platform, &[]);
+
+        let root = &platform.root;
+        assert_eq!(
+            kinds_and_paths(&items),
+            [
+                ("git-repo", root.join("app").as_path()),
+                ("dotnet-build", root.join("app/api/bin").as_path()),
+                ("dotnet-build", root.join("app/api/obj").as_path()),
+                ("node-modules", root.join("app/node_modules").as_path()),
+            ]
+        );
+        assert_eq!(items[3].name, "app/node_modules");
+    }
+
+    /// Sets when `path` last changed to `seconds` after 1970.
+    fn changed_at(path: &Path, seconds: u64) {
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    }
+
+    #[test]
+    fn the_last_change_of_a_project_and_its_junk_is_its_newest_own_file() {
+        let platform = FakePlatform::new();
+        let app = mkdir(&platform, "app/.git").parent().unwrap().to_owned();
+        let source = touch(&platform, "app/src/main.ts");
+        touch(&platform, "app/package.json");
+        touch(&platform, "app/node_modules/dep/index.js");
+        touch(&platform, "app/.DS_Store");
+        touch(&platform, "app/.git/HEAD");
+        for path in [
+            "app/package.json",
+            "app/src",
+            "app/node_modules/dep/index.js",
+            "app/node_modules/dep",
+            "app/node_modules",
+            "app/.DS_Store",
+            "app/.git/HEAD",
+            "app/.git",
+            "app",
+        ] {
+            changed_at(&platform.root.join(path), 1_000_000_000);
+        }
+        changed_at(&source, 1_500_000_000);
+        for newer in [
+            "app/node_modules/dep/index.js",
+            "app/node_modules",
+            "app/.DS_Store",
+            "app/.git/HEAD",
+        ] {
+            changed_at(&platform.root.join(newer), 1_700_000_000);
+        }
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(items[0].path, app);
+        let changes: Vec<Option<Timestamp>> = items.iter().map(|item| item.last_change).collect();
+        assert_eq!(changes, [Some(Timestamp(1_500_000_000)); 2]);
     }
 
     #[test]
@@ -581,8 +726,9 @@ mod tests {
         let discovery = Discovery::parse(CATALOG).unwrap();
         let git = mkdir(&platform, "app/.git");
         let marker = touch(&platform, "plain/package.json");
+        mkdir(&platform, "plain/node_modules");
         let items = discovery.discover(&platform, &[]);
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
         assert!(items.iter().all(|item| discovery.confirm(&platform, item)));
 
         fs::remove_dir(git).unwrap();

@@ -23,6 +23,10 @@ pub struct Item {
     /// The nearest listed item whose folder holds this one, such as the repo
     /// around a nested repo. Its size already includes this item's size.
     pub parent: Option<ItemId>,
+    /// When the user last changed the work the item belongs to, if Reclaim
+    /// knows: the newest file or folder of its project, leaving out build
+    /// junk and the folders the search skips.
+    pub last_change: Option<Timestamp>,
 }
 
 /// Stable identity of an item, made from its kind and path.
@@ -40,6 +44,10 @@ impl ItemId {
 /// A size on disk, in bytes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
 pub struct Bytes(pub u64);
+
+/// A moment in time, in whole seconds since 1970-01-01 UTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+pub struct Timestamp(pub u64);
 
 /// Where the UI lists an item. A section is a filter over items, not a screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::{ActionKind, Item, ItemId, Risk, Section};
+use crate::{ActionKind, Fact, FactValue, Item, ItemId, Risk, Section};
 
 /// Recognizes what a folder is from what it holds, while the search of the
 /// home folder passes through it. It only looks at names, so it is cheap.
@@ -54,6 +54,9 @@ pub enum EntryKind {
 pub enum Detection {
     /// The folder, or an entry in it, is an item of its own, such as a repo.
     /// What the search finds below an item's folder belongs to that item.
+    ///
+    /// The search never enters an entry that is an item, such as
+    /// `node_modules`: the scan measures it, and nothing in it is the user's.
     Item(Item),
     /// The folder holds a project of this kind, such as `Node`. The kind
     /// becomes a fact of the item the folder belongs to. A folder that
@@ -130,6 +133,100 @@ impl Detector for ProjectMarkers {
     }
 }
 
+/// Recognizes folders that builds and installs make and can make again, such
+/// as `node_modules`, but only next to the file that gives their project
+/// away, such as `package.json`. Each one becomes a deletable item.
+pub struct BuildJunk {
+    entries: Vec<JunkEntry>,
+}
+
+/// One `[[junk]]` of `catalog/projects.toml`, which documents each field.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct JunkEntry {
+    kind: String,
+    names: Vec<NamePattern>,
+    next_to: Vec<NamePattern>,
+    regenerates: String,
+    risk: Risk,
+    note: Option<String>,
+}
+
+impl BuildJunk {
+    pub(crate) fn new(entries: Vec<JunkEntry>) -> Self {
+        Self { entries }
+    }
+}
+
+impl Detector for BuildJunk {
+    fn id(&self) -> &'static str {
+        "build-junk"
+    }
+
+    fn detect(&self, dir: &DirView) -> Vec<Detection> {
+        if dir.in_tool_folder {
+            return Vec::new();
+        }
+        let mut found: Vec<Item> = Vec::new();
+        for junk in &self.entries {
+            if matching(dir, &junk.next_to, EntryKind::File)
+                .next()
+                .is_none()
+            {
+                continue;
+            }
+            for folder in matching(dir, &junk.names, EntryKind::Folder) {
+                if found
+                    .iter()
+                    .all(|item| item.path != dir.path.join(&folder.name))
+                {
+                    found.push(junk.item(dir.path, &folder.name));
+                }
+            }
+        }
+        found.into_iter().map(Detection::Item).collect()
+    }
+}
+
+impl JunkEntry {
+    fn item(&self, project: &Path, folder: &OsStr) -> Item {
+        let fact = |label: &str, value: &str| Fact {
+            label: label.to_owned(),
+            value: FactValue::Text(value.to_owned()),
+        };
+        let mut facts: Vec<Fact> = self.note.iter().map(|note| fact("Note", note)).collect();
+        facts.push(fact("Regenerates", &self.regenerates));
+        let path = project.join(folder);
+        Item {
+            id: ItemId::new(&self.kind, &path),
+            kind: self.kind.clone(),
+            name: format!(
+                "{}/{}",
+                project.file_name().unwrap_or_default().to_string_lossy(),
+                folder.to_string_lossy()
+            ),
+            path,
+            section: Section::Projects,
+            risk: self.risk,
+            facts,
+            actions: vec![ActionKind::Reveal, ActionKind::Delete],
+            parent: None,
+            last_change: None,
+        }
+    }
+}
+
+/// The entries of `dir` of this kind whose names match one of `patterns`.
+fn matching<'a>(
+    dir: &'a DirView,
+    patterns: &'a [NamePattern],
+    kind: EntryKind,
+) -> impl Iterator<Item = &'a Entry> {
+    dir.entries.iter().filter(move |entry| {
+        entry.kind == kind && patterns.iter().any(|name| name.matches(&entry.name))
+    })
+}
+
 /// A folder or file name from the catalog. A leading `*` matches any start,
 /// so `*.csproj` matches `App.csproj`.
 #[derive(Debug, Clone, Deserialize)]
@@ -146,7 +243,7 @@ impl NamePattern {
 }
 
 /// A folder of the user's work, listed in Projects. Reclaim only shows it.
-pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<crate::Fact>) -> Item {
+pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
     Item {
         id: ItemId::new(kind, path),
         kind: kind.to_owned(),
@@ -160,6 +257,7 @@ pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<crate::Fact>) -> I
         facts,
         actions: vec![ActionKind::Reveal],
         parent: None,
+        last_change: None,
     }
 }
 
@@ -209,6 +307,113 @@ mod tests {
             marker("Node", &["package.json"]),
             marker(".NET", &["*.sln", "*.csproj"]),
         ])
+    }
+
+    fn junk() -> BuildJunk {
+        let entry = |kind: &str, names: &[&str], next_to: &[&str], note: Option<&str>| JunkEntry {
+            kind: kind.to_owned(),
+            names: names.iter().map(|n| NamePattern(n.to_string())).collect(),
+            next_to: next_to.iter().map(|n| NamePattern(n.to_string())).collect(),
+            regenerates: "Yes".to_owned(),
+            risk: Risk::Low,
+            note: note.map(str::to_owned),
+        };
+        BuildJunk::new(vec![
+            entry("node-modules", &["node_modules"], &["package.json"], None),
+            entry(
+                "dotnet-build",
+                &["bin", "obj"],
+                &["*.csproj"],
+                Some("Clones"),
+            ),
+            entry("cargo-target", &["target"], &["Cargo.toml"], None),
+            entry("maven-target", &["target"], &["pom.xml"], None),
+        ])
+    }
+
+    fn names_and_kinds(found: &[Detection]) -> Vec<(String, &str)> {
+        found
+            .iter()
+            .map(|detection| match detection {
+                Detection::Item(item) => (item.name.clone(), item.kind.as_str()),
+                other => panic!("expected items, got {other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn junk_folders_are_deletable_items_only_next_to_their_project_file() {
+        let found = detect(
+            &junk(),
+            &[
+                ("package.json", EntryKind::File),
+                ("node_modules", EntryKind::Folder),
+                ("App.csproj", EntryKind::File),
+                ("bin", EntryKind::Folder),
+                ("obj", EntryKind::Folder),
+                ("target", EntryKind::Folder),
+            ],
+        );
+
+        assert_eq!(
+            names_and_kinds(&found),
+            [
+                ("app/node_modules".to_owned(), "node-modules"),
+                ("app/bin".to_owned(), "dotnet-build"),
+                ("app/obj".to_owned(), "dotnet-build"),
+            ]
+        );
+        let Detection::Item(bin) = &found[1] else {
+            unreachable!()
+        };
+        assert_eq!(bin.path, PathBuf::from("/home/me/app/bin"));
+        assert_eq!(bin.actions, [ActionKind::Reveal, ActionKind::Delete]);
+        assert_eq!(
+            bin.facts
+                .iter()
+                .map(|f| f.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Note", "Regenerates"]
+        );
+    }
+
+    #[test]
+    fn junk_needs_a_real_folder_beside_a_real_file() {
+        assert!(
+            detect(
+                &junk(),
+                &[
+                    ("package.json", EntryKind::Folder),
+                    ("node_modules", EntryKind::Folder),
+                    ("Cargo.toml", EntryKind::File),
+                    ("target", EntryKind::Link),
+                    ("build", EntryKind::Folder),
+                ],
+            )
+            .is_empty()
+        );
+        let names = [
+            ("package.json", EntryKind::File),
+            ("node_modules", EntryKind::Folder),
+        ];
+        assert!(detect_in_tool_folder(&junk(), &names).is_empty());
+    }
+
+    #[test]
+    fn a_folder_two_entries_name_is_one_item_of_the_first() {
+        let found = detect(
+            &junk(),
+            &[
+                ("Cargo.toml", EntryKind::File),
+                ("pom.xml", EntryKind::File),
+                ("target", EntryKind::Folder),
+            ],
+        );
+
+        assert_eq!(
+            names_and_kinds(&found),
+            [("app/target".to_owned(), "cargo-target")]
+        );
     }
 
     #[test]

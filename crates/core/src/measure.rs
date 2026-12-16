@@ -197,6 +197,7 @@ mod tests {
             facts: Vec::new(),
             actions: Vec::new(),
             parent: None,
+            last_change: None,
         }
     }
 

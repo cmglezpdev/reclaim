@@ -4,9 +4,21 @@
 # that holds one of them is a project of that kind. A name that starts with `*`
 # matches any entry that ends with the rest, so "*.csproj" matches "App.csproj".
 #
+# A [[junk]] names folders that a build or an install makes and can make again.
+# Each one becomes an item in Projects that Reclaim can delete. The search lists
+# it only when its project gives it away, so a `build` folder of source code is
+# never offered, and it never looks inside it:
+# kind         The item's kind. Unique.
+# names        Folder names. Same patterns as markers.
+# next_to      Files that must sit in the same folder, such as "package.json".
+# regenerates  How the folder comes back after it is deleted.
+# risk         "low", "medium" or "high".
+# note         Optional. What the user should know before deleting it.
+#
 # [skip] lists folders the search never enters. They are never projects, and
 # looking inside them costs time:
-# names       Folders with these names, anywhere. Same patterns as markers.
+# names       Entries with these names, anywhere. Same patterns as markers. When
+#             Reclaim dates a project's last change, it ignores them too.
 # paths.<os>  These folders. Same paths as caches.toml: `/`, `~/` or `$VAR/`.
 #
 # The search also skips every folder another part of Reclaim already lists,
@@ -52,11 +64,112 @@ names = ["Gemfile"]
 kind = "PHP"
 names = ["composer.json"]
 
+[[junk]]
+kind = "node-modules"
+names = ["node_modules"]
+next_to = ["package.json"]
+regenerates = "Yes, your package manager's install brings it back"
+risk = "low"
+
+[[junk]]
+kind = "pnpm-store-in-project"
+names = [".pnpm-store"]
+next_to = ["package.json"]
+regenerates = "Not needed: pnpm keeps its store outside projects when it is set up well"
+risk = "low"
+
+[[junk]]
+kind = "web-build"
+names = [".next", ".svelte-kit", ".astro", ".angular", ".docusaurus", "storybook-static"]
+next_to = ["package.json"]
+regenerates = "Yes, the next dev or build run makes it again"
+risk = "low"
+
+[[junk]]
+kind = "nuxt-build"
+names = [".nuxt", ".output"]
+next_to = ["nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs"]
+regenerates = "Yes, the next dev or build run makes it again"
+risk = "low"
+
+[[junk]]
+kind = "js-tool-cache"
+names = [".turbo", ".vite", ".parcel-cache"]
+next_to = ["package.json"]
+regenerates = "Yes, the tool fills it again as it runs"
+risk = "low"
+
+[[junk]]
+kind = "test-reports"
+names = ["coverage", "playwright-report", "test-results"]
+next_to = ["package.json"]
+regenerates = "Yes, running the tests again writes new reports"
+risk = "low"
+
+[[junk]]
+kind = "dotnet-build"
+names = ["bin", "obj"]
+next_to = ["*.csproj", "*.fsproj", "*.vbproj"]
+regenerates = "Yes, dotnet build makes it again"
+risk = "low"
+note = "Much of it is often APFS clones of NuGet packages, which share disk space, so deleting it can free far less than its size"
+
+[[junk]]
+kind = "cargo-target"
+names = ["target"]
+next_to = ["Cargo.toml"]
+regenerates = "Yes, cargo build makes it again"
+risk = "low"
+
+[[junk]]
+kind = "maven-target"
+names = ["target"]
+next_to = ["pom.xml"]
+regenerates = "Yes, mvn package makes it again"
+risk = "low"
+
+[[junk]]
+kind = "gradle-build"
+names = ["build", ".gradle"]
+next_to = ["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
+regenerates = "Yes, the next Gradle build makes it again"
+risk = "low"
+
+[[junk]]
+kind = "python-venv"
+names = [".venv", "venv"]
+next_to = ["pyproject.toml", "requirements.txt", "setup.py", "uv.lock"]
+regenerates = "Yes, uv sync or pip install -r requirements.txt makes it again"
+risk = "medium"
+note = "Packages installed by hand and not listed in the project are lost"
+
+[[junk]]
+kind = "python-tool-cache"
+names = [".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"]
+next_to = ["pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "tox.ini"]
+regenerates = "Yes, the tool fills it again as it runs"
+risk = "low"
+
+[[junk]]
+kind = "cocoapods"
+names = ["Pods"]
+next_to = ["Podfile"]
+regenerates = "Yes, pod install brings it back"
+risk = "low"
+
+[[junk]]
+kind = "dart-tool"
+names = [".dart_tool"]
+next_to = ["pubspec.yaml"]
+regenerates = "Yes, dart pub get or flutter pub get makes it again"
+risk = "low"
+
 [skip]
 # Dependency and build folders hold other people's code, often as git clones.
+# The junk among them is still listed, from the folder that holds it.
 names = [
   "node_modules", "bower_components", ".venv", "venv", "vendor", "Pods", ".build",
-  ".terraform", "target", ".git", "*.app", "*.photoslibrary", "*.musiclibrary",
-  "*.tvlibrary",
+  ".terraform", "target", ".git", ".DS_Store", "*.app", "*.photoslibrary",
+  "*.musiclibrary", "*.tvlibrary",
 ]
 paths.macos = ["~/Library", "~/.Trash"]
