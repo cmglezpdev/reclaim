@@ -3,10 +3,10 @@ import {
   DatabaseIcon,
   FolderGit2Icon,
   GitBranchIcon,
-  HardDriveIcon,
   LayoutDashboardIcon,
   type LucideIcon,
 } from "lucide-react";
+import logo from "@/assets/logo.svg";
 import type { Section } from "@/bindings";
 import {
   Sidebar,
@@ -54,7 +54,7 @@ export function AppSidebar({
     <Sidebar>
       <SidebarHeader>
         <div className="flex items-center gap-2 px-2 py-1.5">
-          <HardDriveIcon className="size-5" />
+          <img src={logo} alt="" className="size-6" />
           <span className="font-heading text-base font-semibold">Reclaim</span>
         </div>
       </SidebarHeader>
