@@ -20,10 +20,12 @@ Right before each step, `run` lists every open file of the user's processes with
   - `-n` and `-P` skip turning addresses and ports into names, which can be slow.
   - `-w` hides warnings.
   - `-F n` prints one field per line. Reclaim keeps the lines that start with `n`, the file names.
-- Names are read as raw bytes (`OsStr::from_bytes`), because Unix file names are not always UTF-8. One odd name cannot break the whole check.
+- `lsof` runs with `LC_ALL=en_US.UTF-8`. With no locale, which is normal for an app opened from Finder, it prints `café` as `caf\xc3\xa9`, and that path never matches the folder.
+- `read_name` turns the escapes `lsof` still prints (`\\`, `\b`, `\f`, `\n`, `\r`, `\t`, `\xNN`) back into raw bytes, and builds the path with `OsStr::from_bytes`, because Unix file names are not always UTF-8. Names that do not start with `/` are ignored.
+- `lsof` prints other control bytes as `^` plus a character, which cannot be told apart from a real `^`. From the first such byte, or an unknown escape, only the start of the path is known. It becomes `OpenFile::StartsWith`, and `may_be_in` skips every step that start could lead into. The check fails closed.
 - The list includes each process's working folder and the libraries it maps. A dev server that maps a native addon from `node_modules`, such as `fsevents.node`, keeps that `node_modules` from being deleted.
-- `run` in `crates/core/src/action.rs` skips a step with "It is in use: <file> is open." when an open path starts with the step's path.
-- If `lsof` fails or runs past the limit, `run` skips that step with "Could not check whether it is in use". The other steps still run their own check.
+- `run` in `crates/core/src/action.rs` skips a step with "It is in use: <file> is open." when an open path starts with the step's path, and with "It may be in use: a file whose path starts with <start> is open." for an `OpenFile::StartsWith`.
+- If `lsof` fails or runs past the limit, that step and every later step are skipped with the same reason. A hung `lsof` costs the limit once, not once per folder.
 - A drop guard kills and reaps the `lsof` child on every early return, so an error never leaves it running.
 - PR #10 adds `Platform::working_folders`, which runs `lsof -a -d cwd -n -P -w -F n`. `-a -d cwd` keeps only each process's working folder. Worktrees use it (see [ADR 0022](0022-worktree-in-use-and-creator.md)).
 
