@@ -27,7 +27,7 @@ const comingSoon: Partial<Record<Section, string>> = {
 };
 
 export default function App() {
-  const { items, measurements, scanning, rescan } = useScan();
+  const { items, measurements, scanning, error, rescan } = useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
@@ -42,9 +42,12 @@ export default function App() {
     sectionSizes[item.section] =
       (sectionSizes[item.section] ?? 0) + knownSize(measurements[item.id]);
   }
-  const selectedSize = items
-    .filter((item) => selected.has(item.id))
-    .reduce((sum, item) => sum + knownSize(measurements[item.id]), 0);
+  // A rescan can drop items, so count only selected ids that are still listed.
+  const selectedItems = items.filter((item) => selected.has(item.id));
+  const selectedSize = selectedItems.reduce(
+    (sum, item) => sum + knownSize(measurements[item.id]),
+    0,
+  );
   const detailsItem = details
     ? items.find((item) => item.id === details.id)
     : undefined;
@@ -113,11 +116,17 @@ export default function App() {
               <h1 className="font-heading text-xl font-semibold">
                 {viewTitles[view]}
               </h1>
-              <p className="text-sm text-muted-foreground tabular-nums">
-                {scanning
-                  ? `Measuring… ${formatCount(measuredCount)} of ${formatCount(items.length)} items`
-                  : `${formatCount(items.length)} items measured`}
-              </p>
+              {error ? (
+                <p className="text-sm text-destructive">
+                  The scan stopped: {error}
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground tabular-nums">
+                  {scanning
+                    ? `Measuring… ${formatCount(measuredCount)} of ${formatCount(items.length)} items`
+                    : `${formatCount(items.length)} items measured`}
+                </p>
+              )}
             </div>
             <Button
               className="ml-auto"
@@ -135,7 +144,7 @@ export default function App() {
             {renderView()}
           </div>
           <SelectionTray
-            count={selected.size}
+            count={selectedItems.length}
             size={selectedSize}
             onClear={() => setSelected(new Set())}
           />

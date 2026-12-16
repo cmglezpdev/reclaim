@@ -13,15 +13,20 @@ type ScanState = {
   items: Item[];
   measurements: Measurements;
   scanning: boolean;
+  /** Why the last scan stopped early, or null. */
+  error: string | null;
 };
 
 type ScanAction =
-  { type: "requested" } | { type: "listed"; items: Item[] } | ScanEvent;
+  | { type: "requested" }
+  | { type: "listed"; items: Item[] }
+  | { type: "failed"; error: string }
+  | ScanEvent;
 
 function reduce(state: ScanState, action: ScanAction): ScanState {
   switch (action.type) {
     case "requested":
-      return { ...state, scanning: true };
+      return { ...state, scanning: true, error: null };
     case "listed":
       return {
         items: action.items,
@@ -29,7 +34,10 @@ function reduce(state: ScanState, action: ScanAction): ScanState {
           action.items.map((item) => [item.id, { status: "pending" }]),
         ),
         scanning: true,
+        error: null,
       };
+    case "failed":
+      return { ...state, scanning: false, error: action.error };
     case "progress":
       return withMeasurement(state, action.id, {
         status: "measuring",
@@ -65,14 +73,20 @@ export function useScan() {
     items: [],
     measurements: {},
     scanning: true,
+    error: null,
   });
 
+  // Never rejects: a failure ends the scan and lands in `error`, so Rescan works again.
   const rescan = useCallback(async () => {
     dispatch({ type: "requested" });
-    dispatch({ type: "listed", items: await commands.listItems() });
-    const channel = new Channel<ScanEvent>();
-    channel.onmessage = dispatch;
-    await commands.measureItems(channel);
+    try {
+      dispatch({ type: "listed", items: await commands.listItems() });
+      const channel = new Channel<ScanEvent>();
+      channel.onmessage = dispatch;
+      await commands.measureItems(channel);
+    } catch (error) {
+      dispatch({ type: "failed", error: String(error) });
+    }
   }, []);
 
   // Refs survive React's development double mount, so the launch scan runs once.

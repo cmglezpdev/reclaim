@@ -1,6 +1,6 @@
 import { FolderOpenIcon } from "lucide-react";
 import { useState } from "react";
-import { commands, type Item } from "@/bindings";
+import { commands, type Item, type ItemId } from "@/bindings";
 import { RiskBadge } from "@/components/risk-badge";
 import { SizeCell } from "@/components/size-cell";
 import { Button } from "@/components/ui/button";
@@ -42,21 +42,29 @@ export function ItemDetails({
   open: boolean;
   onClose: () => void;
 }) {
-  const [revealError, setRevealError] = useState<string | null>(null);
+  // One sheet shows every item, so the error remembers which item it belongs to.
+  const [revealError, setRevealError] = useState<{
+    id: ItemId;
+    message: string;
+  } | null>(null);
 
   async function reveal(target: Item) {
     setRevealError(null);
     try {
       await commands.revealItem(target.id);
     } catch (error) {
-      setRevealError(String(error));
+      setRevealError({ id: target.id, message: String(error) });
     }
   }
 
   return (
     <Sheet
       open={open && item !== undefined}
-      onOpenChange={(next) => !next && onClose()}
+      onOpenChange={(next) => {
+        if (next) return;
+        setRevealError(null);
+        onClose();
+      }}
     >
       <SheetContent className="sm:max-w-md">
         {item && (
@@ -107,8 +115,10 @@ export function ItemDetails({
                   Show in Finder
                 </Button>
               )}
-              {revealError && (
-                <p className="text-xs text-destructive">{revealError}</p>
+              {revealError?.id === item.id && (
+                <p className="text-xs text-destructive">
+                  {revealError.message}
+                </p>
               )}
             </SheetFooter>
           </>
