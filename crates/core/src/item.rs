@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::{Locate, ToolCommand};
+
 /// Something the app shows: a folder, a cache, a repo, an app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -47,7 +49,7 @@ pub enum Section {
 }
 
 /// How much the user could lose by removing an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Risk {
     Low,
@@ -71,10 +73,24 @@ pub enum FactValue {
 }
 
 /// An action the UI may offer for an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum ActionKind {
     /// Show the item in Finder.
     Reveal,
     Delete,
+    /// Run the tool's own clean command, which may clean only part of the folder.
+    RunTool {
+        command: ToolCommand,
+        /// How to ask the tool which folder the command cleans.
+        locate: Locate,
+    },
+    /// It cannot be cleaned now, for this reason. A plan leaves it out with it.
+    Unavailable {
+        reason: String,
+    },
 }

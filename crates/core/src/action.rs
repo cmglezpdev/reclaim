@@ -1,14 +1,25 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
+use std::io;
+use std::os::fd::AsFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use rustix::fs::{Dir, Mode, OFlags};
 use serde::Serialize;
 use specta::Type;
 
 use crate::history::History;
 use crate::measure::measure_whole;
-use crate::{ActionKind, Bytes, Item, ItemId, Measurement, OpenFile, Platform, Registry, Risk};
+use crate::{
+    ActionKind, Bytes, Item, ItemId, Locate, Measurement, OpenFile, Platform, Registry, Risk,
+    ToolCommand,
+};
+
+/// The longest a tool's clean command may run before Reclaim stops it.
+const CLEAN_TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// What cleaning some items would do. Making a plan touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -29,9 +40,30 @@ pub struct PlanStep {
     pub kind: String,
     pub name: String,
     pub path: PathBuf,
-    pub action: ActionKind,
+    pub action: StepAction,
     pub size: Bytes,
     pub risk: Risk,
+}
+
+/// How a step frees space.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StepAction {
+    /// Delete the folder for good, without the Trash.
+    Delete,
+    /// Run the tool's clean command. It may leave part of the folder.
+    RunTool {
+        command: ToolCommand,
+        /// Where the plan found the program.
+        executable: PathBuf,
+        /// How to ask the tool, right before the command runs, whether the
+        /// folder is still its cache.
+        locate: Locate,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -89,20 +121,23 @@ pub enum StepResult {
 /// Plans cleaning the items with these ids, measuring each one now.
 ///
 /// Repeated ids count once. Items that are gone, cannot be cleaned, or whose
-/// folder Reclaim may no longer delete are left out. Fails when the plan would clean a high-risk item together with any
-/// other item.
+/// folder Reclaim may no longer delete are left out, and so is a folder with
+/// the user's files or one other apps share, such as the home folder or
+/// `~/Downloads`, or one that holds such a folder.
+/// Fails when the plan would clean a high-risk item together with any other
+/// item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids)?;
     let mut steps = Vec::new();
-    for item in items {
-        match moved(&item.path) {
+    for (item, action) in items {
+        match off_limits(&item.path, registry.platform()) {
             Some(reason) => left_out.push(LeftOut {
                 id: item.id,
                 reason: reason.to_owned(),
             }),
             None => {
                 let size = measure_whole(&item.path).size;
-                steps.push(step(item, size));
+                steps.push(step(item, action, size));
             }
         }
     }
@@ -114,29 +149,35 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     })
 }
 
+/// An item and how it would be cleaned.
+type Cleanable = (Item, StepAction);
+
 /// The items a plan for these ids would clean, in order, and those it leaves out.
-fn select(registry: &Registry, ids: &[ItemId]) -> Result<(Vec<Item>, Vec<LeftOut>), PlanError> {
+fn select(
+    registry: &Registry,
+    ids: &[ItemId],
+) -> Result<(Vec<Cleanable>, Vec<LeftOut>), PlanError> {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     let mut left_out = Vec::new();
     for id in ids.iter().filter(|id| seen.insert(*id)) {
-        match registry.find(id) {
-            None => left_out.push(LeftOut {
+        let found = match registry.find(id) {
+            None => Err("It no longer exists.".to_owned()),
+            Some(item) => cleaning(&item, registry.platform()).map(|action| (item, action)),
+        };
+        match found {
+            Ok(item) => items.push(item),
+            Err(reason) => left_out.push(LeftOut {
                 id: id.clone(),
-                reason: "It no longer exists.".to_owned(),
+                reason,
             }),
-            Some(item) if !item.actions.contains(&ActionKind::Delete) => left_out.push(LeftOut {
-                id: id.clone(),
-                reason: "Reclaim cannot clean it yet.".to_owned(),
-            }),
-            Some(item) => items.push(item),
         }
     }
 
     let high_risk: Vec<String> = items
         .iter()
-        .filter(|item| item.risk == Risk::High)
-        .map(|item| item.name.clone())
+        .filter(|(item, _)| item.risk == Risk::High)
+        .map(|(item, _)| item.name.clone())
         .collect();
     if items.len() > 1 && !high_risk.is_empty() {
         return Err(PlanError::BulkHighRisk { names: high_risk });
@@ -144,14 +185,40 @@ fn select(registry: &Registry, ids: &[ItemId]) -> Result<(Vec<Item>, Vec<LeftOut
     Ok((items, left_out))
 }
 
-fn step(item: Item, size: Bytes) -> PlanStep {
+/// How the item would be cleaned, or why it cannot be.
+///
+/// A clean command whose tool is gone since the item was listed is never
+/// replaced by a delete.
+fn cleaning(item: &Item, platform: &dyn Platform) -> Result<StepAction, String> {
+    item.actions
+        .iter()
+        .find_map(|action| match action {
+            ActionKind::Reveal => None,
+            ActionKind::Delete => Some(Ok(StepAction::Delete)),
+            ActionKind::RunTool { command, locate } => Some(match command.find(platform) {
+                Some(executable) => Ok(StepAction::RunTool {
+                    command: command.clone(),
+                    executable,
+                    locate: locate.clone(),
+                }),
+                None => Err(format!(
+                    "Reclaim did not find {} in your PATH, so it cannot run {command}.",
+                    command.program()
+                )),
+            }),
+            ActionKind::Unavailable { reason } => Some(Err(reason.clone())),
+        })
+        .unwrap_or_else(|| Err("Reclaim cannot clean it yet.".to_owned()))
+}
+
+fn step(item: Item, action: StepAction, size: Bytes) -> PlanStep {
     PlanStep {
         size,
         id: item.id,
         kind: item.kind,
         name: item.name,
         path: item.path,
-        action: ActionKind::Delete,
+        action,
         risk: item.risk,
     }
 }
@@ -159,10 +226,16 @@ fn step(item: Item, size: Bytes) -> PlanStep {
 /// Selects the items again from their ids and cleans them one at a time.
 ///
 /// Right before each step it measures the folder, checks again that it is the
-/// same folder, that it neither is nor holds another volume and that no process
+/// same folder, that it neither is nor holds a folder with the user's files,
+/// one other apps share or another volume, and that no process
 /// has a file open inside it, and skips the step otherwise. When it cannot tell
 /// what is open, it skips that step and every one after it. Every step that
 /// gets as far as these checks is recorded in the history.
+///
+/// A step that runs a tool's clean command gets the same checks, since the
+/// command removes files inside that same folder. Then the tool is asked
+/// again where its cache is, and the step is skipped unless it names that
+/// folder, since the user may have moved the cache after Reclaim listed it.
 pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
     let (items, left_out) = select(registry, ids)?;
     let platform = registry.platform();
@@ -182,18 +255,18 @@ pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError
     // Holds why every remaining step is skipped, once one is.
     let mut history = History::open(platform.data_dir())
         .map_err(|error| format!("Could not open the history file: {error}"));
-    for item in items {
+    for (item, action) in items {
         let id = item.id.clone();
         let result = match &mut history {
             Err(reason) => StepResult::Skipped {
                 reason: reason.clone(),
             },
             Ok(file) => {
-                let measurement = match moved(&item.path) {
+                let measurement = match off_limits(&item.path, platform) {
                     None => measure_whole(&item.path),
                     Some(_) => Measurement::default(),
                 };
-                let step = step(item, measurement.size);
+                let step = step(item, action, measurement.size);
                 let (result, stop) = match run(platform, &step, &measurement) {
                     Ok(result) => (result, None),
                     Err(reason) => (
@@ -236,13 +309,23 @@ fn run(
             reason: reason.to_owned(),
         })
     };
-    if let Some(reason) = moved(&step.path) {
+    if let Some(reason) = off_limits(&step.path, platform) {
         return skipped(reason);
     }
     if measurement.other_volumes > 0 {
         return skipped(
             "It holds another disk or volume mounted inside it, which Reclaim never deletes.",
         );
+    }
+    if let StepAction::RunTool {
+        command, locate, ..
+    } = &step.action
+        && !locate.still_reports(&step.path, platform)
+    {
+        return skipped(&format!(
+            "{} no longer says its cache is this folder, so Reclaim did not run {command}.",
+            command.program()
+        ));
     }
     let open_files = platform
         .open_files()
@@ -260,32 +343,154 @@ fn run(
     let Ok(before) = platform.free_space(volume) else {
         return skipped("Could not read the free space on its disk.");
     };
-    if let Some(reason) = moved(&step.path) {
+    if let Some(reason) = off_limits(&step.path, platform) {
         return skipped(reason);
     }
 
-    let removed = match step.action {
-        ActionKind::Delete => fs::remove_dir_all(&step.path),
-        ActionKind::Reveal => unreachable!("plans only hold actions that free space"),
+    let cleaned = match &step.action {
+        StepAction::Delete => delete(&step.path).map_err(|error| error.to_string()),
+        StepAction::RunTool {
+            command,
+            executable,
+            ..
+        } => command
+            .run(executable, platform, CLEAN_TIME_LIMIT)
+            .map(|_| ()),
     };
 
     let after = platform.free_space(volume).unwrap_or(before);
     let freed = Bytes(after.0.saturating_sub(before.0));
-    Ok(match removed {
+    Ok(match cleaned {
         Ok(()) => StepResult::Done { freed },
-        Err(error) => StepResult::Failed {
-            error: error.to_string(),
-            freed,
-        },
+        Err(error) => StepResult::Failed { error, freed },
     })
 }
 
-/// Why the folder at `path` is no longer one Reclaim may delete, if it is not.
-fn moved(path: &Path) -> Option<&'static str> {
+/// Deletes the folder at `path` and everything in it. When it or a folder
+/// inside is read-only, as Go makes the folders of its module cache, it lets
+/// the owner read, write in and enter each of them and tries once more.
+fn delete(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let Ok(folder) = rustix::fs::open(path, NO_FOLLOW_DIR, Mode::empty()) else {
+                return Err(error);
+            };
+            allow_owner_writes(&folder);
+            allow_owner_writes_inside(&folder);
+            fs::remove_dir_all(path)
+        }
+        result => result,
+    }
+}
+
+/// Opens only a real folder, never a link to one.
+const NO_FOLLOW_DIR: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
+
+/// Adds owner read, write and execute permission to an open folder. What
+/// cannot be changed is left as it is.
+fn allow_owner_writes(folder: impl AsFd) {
+    if let Ok(stat) = rustix::fs::fstat(&folder) {
+        let _ = rustix::fs::fchmod(&folder, Mode::from_raw_mode(stat.st_mode) | Mode::RWXU);
+    }
+}
+
+/// Adds owner read, write and execute permission to every folder inside
+/// `folder`, opening each from its parent and never through a link, so nothing
+/// outside `folder` changes.
+fn allow_owner_writes_inside(folder: impl AsFd) {
+    let Ok(entries) = Dir::read_from(&folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name == c"." || name == c".." {
+            continue;
+        }
+        let Ok(inside) = rustix::fs::openat(&folder, name, NO_FOLLOW_DIR, Mode::empty()) else {
+            continue;
+        };
+        allow_owner_writes(&inside);
+        allow_owner_writes_inside(inside);
+    }
+}
+
+/// Why Reclaim may not clean the folder at `path` now, if it may not.
+fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
+    if holds_shared_folder(path, platform) {
+        return Some(
+            "It is or holds a folder with your files or one other apps share, such as \
+             your home, Downloads, Library, cache or temporary folder, which Reclaim \
+             never cleans.",
+        );
+    }
     changed(path).or_else(|| {
         mounted_at(path)
             .then_some("Another disk or volume is mounted at it, which Reclaim never deletes.")
     })
+}
+
+/// Folders that hold the user's files or the system's, or that other apps
+/// share. `~` is the home folder.
+const SHARED_FOLDERS: &[&str] = &[
+    "/",
+    "/Applications",
+    "/Library",
+    "/System",
+    "/Users",
+    "/Volumes",
+    "/etc",
+    "/opt",
+    "/opt/homebrew",
+    "/private",
+    "/tmp",
+    "/usr",
+    "/usr/local",
+    "/var",
+    "~",
+    "~/.cache",
+    "~/.config",
+    "~/.local",
+    "~/.local/share",
+    "~/.ssh",
+    "~/Applications",
+    "~/Desktop",
+    "~/Documents",
+    "~/Downloads",
+    "~/Library",
+    "~/Library/Application Support",
+    "~/Library/Caches",
+    "~/Movies",
+    "~/Music",
+    "~/Pictures",
+    "~/Public",
+];
+
+/// Whether `path` is one of [`SHARED_FOLDERS`], the cache, temp or
+/// `$XDG_CACHE_HOME` folder, or a folder that holds one, at its own or its
+/// real location.
+pub(crate) fn holds_shared_folder(path: &Path, platform: &dyn Platform) -> bool {
+    let home = platform.home_dir();
+    let xdg_cache = platform
+        .user_env()
+        .get(OsStr::new("XDG_CACHE_HOME"))
+        .map(PathBuf::from);
+    SHARED_FOLDERS
+        .iter()
+        .map(|folder| match Path::new(folder).strip_prefix("~") {
+            Ok(rest) => home.join(rest),
+            Err(_) => PathBuf::from(folder),
+        })
+        .chain([
+            platform.cache_dir().to_owned(),
+            platform.temp_dir().to_owned(),
+        ])
+        .chain(xdg_cache)
+        .flat_map(|shared| [fs::canonicalize(&shared).ok(), Some(shared)])
+        .flatten()
+        .any(|shared| shared.starts_with(path))
 }
 
 /// Whether `path` is where another disk or volume is mounted, so it sits on a
@@ -320,7 +525,7 @@ fn changed(path: &Path) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
     use tempfile::TempDir;
@@ -328,7 +533,7 @@ mod tests {
     use super::*;
     use crate::history::HISTORY_FILE;
     use crate::platform::fake::FakePlatform;
-    use crate::{AppCaches, Provider, Section, SystemFolders};
+    use crate::{AppCaches, CatalogCaches, Provider, Section, SystemFolders};
 
     fn write_bytes(path: &Path, len: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -368,7 +573,7 @@ mod tests {
 
         assert_eq!(plan.total, Bytes(300));
         assert_eq!(plan.steps.len(), 1);
-        assert_eq!(plan.steps[0].action, ActionKind::Delete);
+        assert_eq!(plan.steps[0].action, StepAction::Delete);
         assert!(folder.join("data/blob").exists());
     }
 
@@ -398,6 +603,54 @@ mod tests {
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
         assert_eq!((outcome.estimated, outcome.freed), (Bytes(300), Bytes(300)));
         assert!(!folder.exists());
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn deletes_a_cache_with_a_read_only_folder_inside() {
+        let (platform, folder, id) = platform_with_cache(300);
+        set_mode(&folder.join("data"), 0o555);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn deletes_a_cache_whose_own_folder_is_read_only() {
+        let (platform, folder, id) = platform_with_cache(300);
+        set_mode(&folder, 0o555);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn never_makes_a_folder_outside_writable_through_a_link() {
+        let (platform, folder, id) = platform_with_cache(10);
+        let elsewhere = TempDir::new().unwrap();
+        let outside = elsewhere.path().join("read-only");
+        fs::create_dir(&outside).unwrap();
+        set_mode(&outside, 0o555);
+        symlink(&outside, folder.join("data/link")).unwrap();
+        set_mode(&folder.join("data"), 0o555);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let mode = fs::metadata(&outside).unwrap().permissions().mode() & 0o777;
+        set_mode(&outside, 0o755);
+        assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
+        assert!(!folder.exists());
+        assert_eq!(mode, 0o555);
     }
 
     #[test]
@@ -604,7 +857,7 @@ mod tests {
         assert_eq!(entry["id"], serde_json::to_value(&id).unwrap());
         assert_eq!(entry["path"], folder.to_str().unwrap());
         assert_eq!(entry["kind"], "app-cache");
-        assert_eq!(entry["action"], "delete");
+        assert_eq!(entry["action"]["type"], "delete");
         assert_eq!(entry["size"], 300);
         assert_eq!(entry["result"]["type"], "done");
         assert_eq!(entry["result"]["freed"], 300);
@@ -660,5 +913,240 @@ mod tests {
             })
         );
         assert_eq!(alone.unwrap().steps.len(), 1);
+    }
+
+    #[test]
+    fn never_cleans_a_shared_or_personal_folder_or_one_that_holds_one() {
+        for case in 0..8 {
+            let mut platform = FakePlatform::new();
+            let root = platform.root.clone();
+            platform
+                .env
+                .insert("XDG_CACHE_HOME".into(), root.join("xdg").into());
+            let (folder, runs_tool) = [
+                (root.clone(), false),
+                (root.join("Library"), false),
+                (platform.cache.clone(), true),
+                (root.join(".cache"), false),
+                (platform.temp.clone(), true),
+                (root.join("Downloads"), true),
+                (root.join("Documents"), false),
+                (root.join("xdg"), false),
+            ][case]
+                .clone();
+            write_bytes(&folder.join("blob"), 10);
+            platform.install_tool("cleaner", &format!("/bin/rm {}/blob", folder.display()));
+            let command = ToolCommand::try_from(vec!["cleaner".to_owned()]).unwrap();
+            let locate = Locate {
+                command: command.clone(),
+                subfolder: None,
+            };
+            let item = Item {
+                id: ItemId::new("fixed", &folder),
+                kind: "fixed".to_owned(),
+                name: "Shared".to_owned(),
+                path: folder.clone(),
+                section: Section::Caches,
+                risk: Risk::Low,
+                facts: Vec::new(),
+                actions: vec![if runs_tool {
+                    ActionKind::RunTool { command, locate }
+                } else {
+                    ActionKind::Delete
+                }],
+            };
+            let registry = Registry::new(
+                Box::new(platform),
+                vec![Box::new(Fixed(vec![item.clone()]))],
+            );
+
+            let plan = plan(&registry, std::slice::from_ref(&item.id)).unwrap();
+            let outcome = execute(&registry, &[item.id]).unwrap();
+
+            assert!(plan.steps.is_empty(), "{folder:?}");
+            assert!(
+                plan.left_out[0].reason.contains("other apps share"),
+                "{folder:?}"
+            );
+            assert!(is_skipped(results(&outcome)[0]), "{folder:?}");
+            assert!(folder.join("blob").exists(), "{folder:?}");
+        }
+    }
+
+    #[test]
+    fn never_cleans_a_system_folder_or_one_above_it() {
+        let platform = FakePlatform::new();
+
+        for folder in [
+            "/",
+            "/usr",
+            "/usr/local",
+            "/opt",
+            "/Users",
+            "/private/tmp",
+            "/private/var",
+        ] {
+            assert!(
+                holds_shared_folder(Path::new(folder), &platform),
+                "{folder}"
+            );
+        }
+        assert!(!holds_shared_folder(
+            &platform.root.join("tool-cache"),
+            &platform
+        ));
+    }
+
+    /// A tool cache whose clean command is `cleaner --all`, holding a 400-byte
+    /// blob and a 100-byte file the command keeps.
+    fn platform_with_tool_cache() -> (FakePlatform, PathBuf, ItemId) {
+        let platform = FakePlatform::new();
+        let folder = platform.root.join("tool-cache");
+        write_bytes(&folder.join("blob"), 400);
+        write_bytes(&folder.join("kept"), 100);
+        let id = ItemId::new("tool", &folder);
+        (platform, folder, id)
+    }
+
+    /// Installs `cleaner`, which says its cache is `~/tool-cache` when asked
+    /// `where` and runs `script` otherwise.
+    fn install_cleaner(platform: &FakePlatform, script: &str) {
+        platform.install_tool(
+            "cleaner",
+            &format!("if [ \"$1\" = where ]; then echo \"$HOME/tool-cache\"; exit; fi\n{script}"),
+        );
+    }
+
+    fn tool_registry(platform: FakePlatform) -> Registry {
+        let catalog = CatalogCaches::parse(
+            r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            locate = { command = ["cleaner", "where"] }
+            paths.fake = ["~/tool-cache"]
+            clean = ["cleaner", "--all"]
+            "#,
+        )
+        .unwrap();
+        Registry::new(Box::new(platform), vec![Box::new(catalog)])
+    }
+
+    #[test]
+    fn runs_the_tool_clean_command_with_the_user_environment() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        let cleaner = platform.bin.join("cleaner");
+        install_cleaner(&platform, r#"helper "$@""#);
+        platform.install_tool(
+            "helper",
+            r#"[ "$1" = "--all" ] || exit 9; /bin/rm "$HOME/tool-cache/blob""#,
+        );
+        let registry = tool_registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let StepAction::RunTool { executable, .. } = &plan.steps[0].action else {
+            panic!("plans the clean command, not a delete");
+        };
+        assert_eq!(executable, &cleaner);
+        assert_eq!(plan.total, Bytes(500));
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(400) }]);
+        assert!(!folder.join("blob").exists());
+        assert!(folder.join("kept").exists());
+    }
+
+    #[test]
+    fn deletes_the_cache_a_missing_tool_left_behind() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        let registry = tool_registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(plan.steps[0].action, StepAction::Delete);
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(500) }]);
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn never_runs_a_clean_command_on_a_folder_its_tool_did_not_report() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        platform.install_tool(
+            "cleaner",
+            r#"[ "$1" = "--all" ] && /bin/rm "$HOME/tool-cache/blob"; exit 1"#,
+        );
+        let registry = tool_registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let reason = "cleaner did not say where its cache is, so Reclaim will not run \
+                      cleaner --all on a folder it only guessed.";
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.left_out[0].reason, reason);
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    fn never_runs_a_clean_command_once_its_tool_names_another_folder() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        let home = platform.root.clone();
+        let moved = home.join("moved-cache");
+        fs::create_dir(&moved).unwrap();
+        fs::write(home.join("answer"), folder.to_str().unwrap()).unwrap();
+        platform.install_tool(
+            "cleaner",
+            "if [ \"$1\" = where ]; then /bin/cat \"$HOME/answer\"; exit; fi\n/usr/bin/touch \"$HOME/cleaned\"",
+        );
+        let registry = tool_registry(platform);
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        assert!(matches!(plan.steps[0].action, StepAction::RunTool { .. }));
+
+        for answer in [moved.to_str().unwrap(), "off"] {
+            fs::write(home.join("answer"), answer).unwrap();
+            let outcome = execute(&registry, std::slice::from_ref(&id)).unwrap();
+
+            let reason = "cleaner no longer says its cache is this folder, so Reclaim did \
+                          not run cleaner --all."
+                .to_owned();
+            assert_eq!(results(&outcome), [&StepResult::Skipped { reason }]);
+        }
+        assert!(!home.join("cleaned").exists());
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    fn reports_a_clean_command_that_fails() {
+        let (platform, folder, id) = platform_with_tool_cache();
+        install_cleaner(&platform, "echo 'disk on fire' >&2; exit 4");
+        let registry = tool_registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        let StepResult::Failed { error, freed } = results(&outcome)[0] else {
+            panic!("the step fails");
+        };
+        assert!(error.contains("cleaner --all"), "{error}");
+        assert!(error.contains("disk on fire"), "{error}");
+        assert_eq!(*freed, Bytes(0));
+        assert!(folder.join("blob").exists());
+    }
+
+    #[test]
+    fn never_runs_a_clean_command_while_a_file_in_its_folder_is_open() {
+        let (mut platform, folder, id) = platform_with_tool_cache();
+        install_cleaner(&platform, r#"/bin/rm "$HOME/tool-cache/blob""#);
+        platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("kept"))])];
+        let registry = tool_registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("blob").exists());
     }
 }

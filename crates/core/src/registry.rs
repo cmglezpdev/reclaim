@@ -1,5 +1,7 @@
 use crate::platform;
-use crate::{AppCaches, Item, ItemId, Platform, PlatformError, Provider, SystemFolders};
+use crate::{
+    AppCaches, CatalogCaches, Item, ItemId, Platform, PlatformError, Provider, SystemFolders,
+};
 
 /// Everything the engine knows how to find, wired once at startup.
 pub struct Registry {
@@ -16,10 +18,16 @@ impl Registry {
     }
 
     /// The registry for the current platform with every built-in provider.
+    ///
+    /// The catalog comes first, so its caches win over generic app caches.
     pub fn with_defaults() -> Result<Self, PlatformError> {
         Ok(Self::new(
             platform::current()?,
-            vec![Box::new(AppCaches), Box::new(SystemFolders)],
+            vec![
+                Box::new(CatalogCaches::builtin()),
+                Box::new(AppCaches),
+                Box::new(SystemFolders),
+            ],
         ))
     }
 
@@ -27,12 +35,22 @@ impl Registry {
         self.platform.as_ref()
     }
 
-    /// Items from every provider.
+    /// Items from every provider, in order, leaving out an item whose folder
+    /// is the same as, or inside, the folder of an item listed before it. A
+    /// later item whose folder holds an earlier one stays listed, so the bytes
+    /// of the inner folder count in both.
     pub fn items(&self) -> Vec<Item> {
-        self.providers
+        let mut items: Vec<Item> = Vec::new();
+        for item in self
+            .providers
             .iter()
             .flat_map(|provider| provider.items(self.platform.as_ref()))
-            .collect()
+        {
+            if !items.iter().any(|kept| item.path.starts_with(&kept.path)) {
+                items.push(item);
+            }
+        }
+        items
     }
 
     /// The item with this id, if a provider still lists it.
@@ -51,6 +69,7 @@ mod tests {
 
     use super::*;
     use crate::platform::fake::FakePlatform;
+    use crate::{Risk, Section};
 
     fn registry(platform: FakePlatform) -> Registry {
         Registry::new(
@@ -107,6 +126,133 @@ mod tests {
         let ids: HashSet<_> = items.iter().map(|item| &item.id).collect();
 
         assert_eq!(ids.len(), items.len());
+    }
+
+    #[test]
+    fn a_catalog_cache_replaces_the_app_cache_for_the_same_folder() {
+        let platform = FakePlatform::new();
+        let folder = platform.cache.join("tool");
+        fs::create_dir(&folder).unwrap();
+        fs::create_dir(platform.cache.join("other")).unwrap();
+        let catalog = CatalogCaches::parse(
+            r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["~/caches/tool"]
+            "#,
+        )
+        .unwrap();
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(catalog), Box::new(AppCaches)],
+        );
+
+        let kinds: Vec<(String, PathBuf)> = registry
+            .items()
+            .into_iter()
+            .map(|item| (item.kind, item.path))
+            .collect();
+
+        assert_eq!(
+            kinds,
+            [
+                ("tool".to_owned(), folder.clone()),
+                ("app-cache".to_owned(), folder.with_file_name("other")),
+            ]
+        );
+    }
+
+    struct Listed(Vec<PathBuf>);
+
+    impl Provider for Listed {
+        fn id(&self) -> &'static str {
+            "listed"
+        }
+
+        fn items(&self, _platform: &dyn Platform) -> Vec<Item> {
+            self.0
+                .iter()
+                .map(|path| Item {
+                    id: ItemId::new("listed", path),
+                    kind: "listed".to_owned(),
+                    name: "Listed".to_owned(),
+                    path: path.clone(),
+                    section: Section::Caches,
+                    risk: Risk::Low,
+                    facts: Vec::new(),
+                    actions: Vec::new(),
+                })
+                .collect()
+        }
+    }
+
+    #[test]
+    fn leaves_out_a_folder_inside_one_already_listed_but_keeps_one_around_it() {
+        let first = Listed(vec![
+            PathBuf::from("/caches/npm/_cacache"),
+            PathBuf::from("/caches/pnpm"),
+        ]);
+        let second = Listed(vec![
+            PathBuf::from("/caches/npm"),
+            PathBuf::from("/caches/pnpm/v10"),
+            PathBuf::from("/caches/pnpm"),
+            PathBuf::from("/caches/npm-other"),
+        ]);
+        let registry = Registry::new(
+            Box::new(FakePlatform::new()),
+            vec![Box::new(first), Box::new(second)],
+        );
+
+        let paths: Vec<PathBuf> = registry.items().into_iter().map(|item| item.path).collect();
+
+        assert_eq!(
+            paths,
+            [
+                PathBuf::from("/caches/npm/_cacache"),
+                PathBuf::from("/caches/pnpm"),
+                PathBuf::from("/caches/npm"),
+                PathBuf::from("/caches/npm-other"),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_the_temp_files_item_when_a_tool_cache_lives_inside_it() {
+        let platform = FakePlatform::new();
+        let folder = platform.temp.join("tool");
+        fs::create_dir(&folder).unwrap();
+        let temp = platform.temp.clone();
+        let catalog = CatalogCaches::parse(
+            r#"
+            [[cache]]
+            id = "tool"
+            name = "Tool cache"
+            tool = "Tool"
+            regenerates = "Yes"
+            risk = "low"
+            paths.fake = ["~/tmp/tool"]
+            "#,
+        )
+        .unwrap();
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(catalog), Box::new(SystemFolders)],
+        );
+
+        let kinds: Vec<(String, PathBuf)> = registry
+            .items()
+            .into_iter()
+            .map(|item| (item.kind, item.path))
+            .collect();
+
+        assert_eq!(
+            kinds,
+            [("tool".to_owned(), folder), ("temp-files".to_owned(), temp),]
+        );
     }
 
     #[test]

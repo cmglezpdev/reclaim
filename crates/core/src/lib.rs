@@ -4,18 +4,23 @@
 //! The UI only shows and asks; every decision and every deletion happens here.
 
 mod action;
+mod catalog;
 mod history;
 mod item;
 mod measure;
 mod platform;
+mod process;
 mod provider;
 mod registry;
+mod tool;
 
 pub use action::{
-    LeftOut, Outcome, Plan, PlanError, PlanStep, StepOutcome, StepResult, execute, plan,
+    LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult, execute, plan,
 };
+pub use catalog::{CatalogCaches, Locate};
 pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section};
 pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{OpenFile, Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};
 pub use registry::Registry;
+pub use tool::ToolCommand;

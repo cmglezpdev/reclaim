@@ -11,7 +11,10 @@ use tauri::{AppHandle, Manager, State};
 use tauri_specta::{Builder, collect_commands};
 
 /// Every item the engine knows about.
-#[tauri::command]
+///
+/// Runs off the main thread: the first call asks the user's shell and tools
+/// where their caches are.
+#[tauri::command(async)]
 fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
     registry.items()
 }

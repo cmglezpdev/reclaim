@@ -6,6 +6,7 @@ import {
   type Outcome,
   type Plan,
   type PlanError,
+  type StepAction,
 } from "@/bindings";
 import { RiskBadge } from "@/components/risk-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -32,7 +33,7 @@ import { formatBytes, formatCount } from "@/lib/format";
 type Stage =
   | { step: "planning" }
   | { step: "planned"; plan: Plan }
-  | { step: "deleting"; plan: Plan }
+  | { step: "cleaning"; plan: Plan }
   | { step: "done"; plan: Plan; outcome: Outcome }
   | { step: "failed"; title: string; message: string };
 
@@ -47,7 +48,7 @@ function isPlanError(error: unknown): error is PlanError {
 
 function errorMessage(error: unknown) {
   if (isPlanError(error)) {
-    return `High-risk items are deleted one at a time, never together with other items. Select only one of: ${error.names.join(", ")}.`;
+    return `High-risk items are cleaned one at a time, never together with other items. Select only one of: ${error.names.join(", ")}.`;
   }
   return String(error);
 }
@@ -57,21 +58,21 @@ function plural(count: number, word: string) {
 }
 
 /**
- * Plans deleting the items, shows the plan and runs it when the user agrees.
- * Calls `onDeleted` after a run or an unknown result, with the ids it deleted.
+ * Plans cleaning the items, shows the plan and runs it when the user agrees.
+ * Calls `onCleaned` after a run or an unknown result, with the ids it cleaned.
  */
 export function PlanDialog({
   ids,
   items,
   open,
   onClose,
-  onDeleted,
+  onCleaned,
 }: {
   ids: ItemId[];
   items: Item[];
   open: boolean;
   onClose: () => void;
-  onDeleted: (gone: ItemId[]) => void;
+  onCleaned: (gone: ItemId[]) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ step: "planning" });
 
@@ -83,7 +84,7 @@ export function PlanDialog({
         current &&
         setStage({
           step: "failed",
-          title: "Nothing was deleted",
+          title: "Nothing was cleaned",
           message: errorMessage(error),
         }),
     );
@@ -93,13 +94,13 @@ export function PlanDialog({
   }, [ids]);
 
   async function execute(plan: Plan) {
-    setStage({ step: "deleting", plan });
+    setStage({ step: "cleaning", plan });
     try {
       const outcome = await commands.executePlan(
         plan.steps.map((step) => step.id),
       );
       setStage({ step: "done", plan, outcome });
-      onDeleted(
+      onCleaned(
         outcome.steps
           .filter((step) => step.result.type === "done")
           .map((step) => step.id),
@@ -109,17 +110,17 @@ export function PlanDialog({
       if (isPlanError(error)) {
         setStage({
           step: "failed",
-          title: "Nothing was deleted",
+          title: "Nothing was cleaned",
           message: errorMessage(error),
         });
         return;
       }
       setStage({
         step: "failed",
-        title: "Some items may have been deleted",
+        title: "Some items may have been cleaned",
         message: `${errorMessage(error)} Reclaim is measuring everything again to show what is left.`,
       });
-      onDeleted([]);
+      onCleaned([]);
     }
   }
 
@@ -131,14 +132,14 @@ export function PlanDialog({
     );
   }
 
-  const deleting = stage.step === "deleting";
+  const cleaning = stage.step === "cleaning";
 
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => !next && !deleting && onClose()}
+      onOpenChange={(next) => !next && !cleaning && onClose()}
     >
-      <DialogContent className="sm:max-w-xl" showCloseButton={!deleting}>
+      <DialogContent className="sm:max-w-xl" showCloseButton={!cleaning}>
         {stage.step === "planning" && (
           <Waiting
             title="Review plan"
@@ -150,13 +151,13 @@ export function PlanDialog({
             plan={stage.plan}
             nameOf={(id) => nameOf(id, stage.plan)}
             onCancel={onClose}
-            onDelete={() => void execute(stage.plan)}
+            onClean={() => void execute(stage.plan)}
           />
         )}
-        {stage.step === "deleting" && (
+        {stage.step === "cleaning" && (
           <Waiting
-            title="Deleting"
-            text="Reclaim checks each folder again right before it deletes it."
+            title="Cleaning"
+            text="Reclaim checks each folder again right before it cleans it. Tool commands can take a few minutes."
           />
         )}
         {stage.step === "done" && (
@@ -203,22 +204,32 @@ function PlannedView({
   plan,
   nameOf,
   onCancel,
-  onDelete,
+  onClean,
 }: {
   plan: Plan;
   nameOf: (id: ItemId) => string;
   onCancel: () => void;
-  onDelete: () => void;
+  onClean: () => void;
 }) {
   const risky = plan.steps.some((step) => step.risk !== "low");
+  const deletes = plan.steps.some((step) => step.action.type === "delete");
+  const runsTools = plan.steps.some((step) => step.action.type === "runTool");
   return (
     <>
       <DialogHeader>
         <DialogTitle>Review plan</DialogTitle>
         <DialogDescription>
           {plan.steps.length === 0
-            ? "None of the selected items can be deleted."
-            : `Delete ${plural(plan.steps.length, "item")} and free up to ${formatBytes(plan.total)}. Deleted folders skip the Trash, so the space comes back at once.`}
+            ? "None of the selected items can be cleaned."
+            : [
+                `Clean ${plural(plan.steps.length, "item")} and free up to ${formatBytes(plan.total)}.`,
+                deletes &&
+                  "Deleted folders skip the Trash, so the space comes back at once.",
+                runsTools &&
+                  "A tool's own command may keep part of its folder, so it can free less.",
+              ]
+                .filter(Boolean)
+                .join(" ")}
         </DialogDescription>
       </DialogHeader>
       {plan.steps.length > 0 && (
@@ -227,6 +238,7 @@ function PlannedView({
             <TableHeader>
               <TableRow>
                 <TableHead>Name</TableHead>
+                <TableHead>Action</TableHead>
                 <TableHead className="text-right">Size</TableHead>
                 <TableHead>Risk</TableHead>
               </TableRow>
@@ -234,9 +246,10 @@ function PlannedView({
             <TableBody>
               {plan.steps.map((step) => (
                 <TableRow key={step.id}>
-                  <TableCell className="max-w-72 truncate" title={step.path}>
+                  <TableCell className="max-w-48 truncate" title={step.path}>
                     {step.name}
                   </TableCell>
+                  <ActionCell action={step.action} />
                   <TableCell className="text-right tabular-nums">
                     {formatBytes(step.size)}
                   </TableCell>
@@ -253,7 +266,7 @@ function PlannedView({
         <Alert variant="destructive">
           <AlertTitle>Some items are not low risk</AlertTitle>
           <AlertDescription>
-            They may hold data you would miss. Check each one before you delete
+            They may hold data you would miss. Check each one before you clean
             it.
           </AlertDescription>
         </Alert>
@@ -279,12 +292,26 @@ function PlannedView({
         <Button
           variant="destructive"
           disabled={plan.steps.length === 0}
-          onClick={onDelete}
+          onClick={onClean}
         >
-          Delete
+          Clean
         </Button>
       </DialogFooter>
     </>
+  );
+}
+
+function ActionCell({ action }: { action: StepAction }) {
+  if (action.type === "delete") {
+    return <TableCell>Delete folder</TableCell>;
+  }
+  return (
+    <TableCell
+      className="max-w-48 truncate font-mono text-xs"
+      title={action.executable}
+    >
+      {action.command.join(" ")}
+    </TableCell>
   );
 }
 
@@ -303,19 +330,19 @@ function DoneView({
     <>
       <DialogHeader>
         <DialogTitle>
-          {ran ? `Freed ${formatBytes(outcome.freed)}` : "Nothing was deleted"}
+          {ran ? `Freed ${formatBytes(outcome.freed)}` : "Nothing was cleaned"}
         </DialogTitle>
         {ran && (
           <DialogDescription>
-            Measured from the free space on your disk. The items Reclaim deleted
-            or tried to delete held {formatBytes(outcome.estimated)}.
+            Measured from the free space on your disk. The items Reclaim cleaned
+            or tried to clean held {formatBytes(outcome.estimated)}.
           </DialogDescription>
         )}
       </DialogHeader>
       {notDone.length > 0 && (
         <Alert variant="destructive">
           <AlertTitle>
-            {plural(notDone.length, "item")} not fully deleted
+            {plural(notDone.length, "item")} not fully cleaned
           </AlertTitle>
           <AlertDescription>
             <ul>
