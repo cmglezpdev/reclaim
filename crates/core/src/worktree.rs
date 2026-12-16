@@ -82,10 +82,15 @@ pub(crate) fn link(dir: &Path) -> Option<Link> {
 }
 
 /// The worktree folder that the record at `record` names, which is where the
-/// worktree was when git last looked.
+/// worktree was when git last looked. Newer git can write it relative to the
+/// record.
 fn recorded_path(record: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(record.join("gitdir")).ok()?;
-    Some(Path::new(text.trim_end()).parent()?.to_owned())
+    Some(
+        normalize(&record.join(text.trim_end()))
+            .parent()?
+            .to_owned(),
+    )
 }
 
 /// `path` with each `..` taking away the name before it, without asking the disk.

@@ -778,6 +778,22 @@ mod tests {
         let after = platform.root.join("code/moved");
         add_worktree(&app, &before, "feature");
         fs::rename(&before, &after).unwrap();
+        let relative_before = platform.root.join("code/relative");
+        let relative_after = platform.root.join("code/relative-moved");
+        git(
+            &app,
+            &[
+                "-c",
+                "worktree.useRelativePaths=true",
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "relative",
+                relative_before.to_str().unwrap(),
+            ],
+        );
+        fs::rename(&relative_before, &relative_after).unwrap();
 
         let items = discover(&platform, &[]);
 
@@ -785,7 +801,8 @@ mod tests {
             kinds_and_paths(&items),
             [
                 ("git-repo", app.as_path()),
-                ("git-worktree", after.as_path())
+                ("git-worktree", after.as_path()),
+                ("git-worktree", relative_after.as_path())
             ]
         );
     }
