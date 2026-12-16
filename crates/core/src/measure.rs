@@ -22,6 +22,9 @@ pub struct Measurement {
     pub files: u64,
     /// Entries that could not be read, usually for lack of permission.
     pub unreadable: u64,
+    /// Folders inside that belong to another volume, such as a disk mounted
+    /// there. The walk does not enter them.
+    pub other_volumes: u64,
 }
 
 /// What a scan reports while it measures items.
@@ -84,6 +87,14 @@ pub fn measure(
     measure_every(root, PROGRESS_INTERVAL, on_progress)
 }
 
+/// [`measure`] to the end, with no progress reports.
+pub(crate) fn measure_whole(root: &Path) -> Measurement {
+    match measure(root, |_, _| ControlFlow::Continue(())) {
+        ControlFlow::Continue(measurement) => measurement,
+        ControlFlow::Break(()) => unreachable!("nothing tells the walk to stop"),
+    }
+}
+
 /// [`measure`] with its own interval, so tests can report on every entry.
 fn measure_every(
     root: &Path,
@@ -140,6 +151,9 @@ fn measure_every(
             continue;
         };
         if metadata.is_dir() {
+            if metadata.dev() != root_device {
+                total.other_volumes += 1;
+            }
             continue;
         }
         if metadata.nlink() > 1 && !seen_links.insert((metadata.dev(), metadata.ino())) {
@@ -165,12 +179,6 @@ mod tests {
     fn write_bytes(path: &Path, len: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, vec![0u8; len]).unwrap();
-    }
-
-    fn measure_quietly(root: &Path) -> Measurement {
-        measure(root, |_, _| ControlFlow::Continue(()))
-            .continue_value()
-            .expect("the walk was never told to stop")
     }
 
     /// Progress events depend on timing, so the scan tests skip them.
@@ -199,14 +207,15 @@ mod tests {
         write_bytes(&root.path().join("sub/deep/c"), 30);
         write_bytes(&root.path().join(".hidden/d"), 40);
 
-        let measurement = measure_quietly(root.path());
+        let measurement = measure_whole(root.path());
 
         assert_eq!(
             measurement,
             Measurement {
                 size: Bytes(100),
                 files: 4,
-                unreadable: 0
+                unreadable: 0,
+                other_volumes: 0
             }
         );
     }
@@ -218,7 +227,7 @@ mod tests {
         fs::create_dir(root.path().join("other")).unwrap();
         fs::hard_link(root.path().join("original"), root.path().join("other/link")).unwrap();
 
-        let measurement = measure_quietly(root.path());
+        let measurement = measure_whole(root.path());
 
         assert_eq!((measurement.size, measurement.files), (Bytes(1000), 1));
     }
@@ -232,7 +241,7 @@ mod tests {
         symlink(&big_file, root.path().join("file-link")).unwrap();
         symlink(outside.path(), root.path().join("folder-link")).unwrap();
 
-        let measurement = measure_quietly(root.path());
+        let measurement = measure_whole(root.path());
 
         // A symlink's own length is the length of the path it stores.
         let link_lengths = big_file.as_os_str().len() + outside.path().as_os_str().len();
@@ -250,7 +259,7 @@ mod tests {
         write_bytes(&locked.join("secret"), 100);
         fs::set_permissions(&locked, Permissions::from_mode(0o000)).unwrap();
 
-        let measurement = measure_quietly(root.path());
+        let measurement = measure_whole(root.path());
         fs::set_permissions(&locked, Permissions::from_mode(0o755)).unwrap();
 
         assert_eq!(
@@ -258,7 +267,8 @@ mod tests {
             Measurement {
                 size: Bytes(10),
                 files: 1,
-                unreadable: 1
+                unreadable: 1,
+                other_volumes: 0
             }
         );
     }
@@ -358,7 +368,7 @@ mod tests {
     fn a_missing_folder_is_unreadable() {
         let root = TempDir::new().unwrap();
 
-        let measurement = measure_quietly(&root.path().join("gone"));
+        let measurement = measure_whole(&root.path().join("gone"));
 
         assert_eq!(measurement.unreadable, 1);
     }

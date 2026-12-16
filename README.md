@@ -29,6 +29,7 @@ pnpm tauri dev
 
 To run the app without it taking focus, for example while an agent checks it, build a debug app with the
 frontend inside and start it with `RECLAIM_BACKGROUND=1`. It gets no Dock icon and opens behind the app in front.
+WebKit does not throttle its page, so timers and scripts keep running while other windows cover it.
 It needs no dev server, and its own target folder keeps the `pnpm tauri dev` build cache intact:
 
 ```sh

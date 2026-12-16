@@ -5,6 +5,7 @@ import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
 import { ItemDetails } from "@/components/item-details";
 import { ItemsTable } from "@/components/items-table";
 import { Overview } from "@/components/overview";
+import { PlanDialog } from "@/components/plan-dialog";
 import { SelectionTray } from "@/components/selection-tray";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +34,11 @@ export default function App() {
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
     null,
   );
+  const [review, setReview] = useState<{
+    key: number;
+    ids: ItemId[];
+    open: boolean;
+  } | null>(null);
 
   const measuredCount = items.filter(
     (item) => measurements[item.id]?.status === "done",
@@ -147,6 +153,13 @@ export default function App() {
             count={selectedItems.length}
             size={selectedSize}
             onClear={() => setSelected(new Set())}
+            onReview={() =>
+              setReview((current) => ({
+                key: (current?.key ?? 0) + 1,
+                ids: selectedItems.map((item) => item.id),
+                open: true,
+              }))
+            }
           />
         </SidebarInset>
         <ItemDetails
@@ -157,6 +170,21 @@ export default function App() {
             setDetails((current) => current && { ...current, open: false })
           }
         />
+        {review && (
+          <PlanDialog
+            key={review.key}
+            ids={review.ids}
+            items={items}
+            open={review.open}
+            onClose={() =>
+              setReview((current) => current && { ...current, open: false })
+            }
+            onDeleted={(gone) => {
+              select(gone, false);
+              void rescan();
+            }}
+          />
+        )}
       </SidebarProvider>
     </TooltipProvider>
   );

@@ -3,7 +3,9 @@
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use reclaim_core::{ActionKind, Item, ItemId, Registry, ScanEvent, scan};
+use reclaim_core::{
+    ActionKind, Item, ItemId, Outcome, Plan, PlanError, Registry, ScanEvent, execute, plan, scan,
+};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::{Builder, collect_commands};
@@ -59,10 +61,32 @@ fn reveal_item(registry: State<'_, Registry>, id: ItemId) -> Result<(), String> 
     tauri_plugin_opener::reveal_item_in_dir(&item.path).map_err(|error| error.to_string())
 }
 
+/// Plans cleaning the items: what would go, how much it could free, at what risk.
+///
+/// Touches nothing. Runs off the main thread because it measures each item.
+#[tauri::command(async)]
+fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Plan, PlanError> {
+    plan(&registry, &ids)
+}
+
+/// Plans the items again from their ids, re-checks each one and cleans it.
+///
+/// Never trusts a plan from the page: it only takes ids.
+#[tauri::command(async)]
+fn execute_plan(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Outcome, PlanError> {
+    execute(&registry, &ids)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = Builder::<tauri::Wry>::new()
-        .commands(collect_commands![list_items, measure_items, reveal_item])
+        .commands(collect_commands![
+            list_items,
+            measure_items,
+            reveal_item,
+            plan_actions,
+            execute_plan
+        ])
         // Sizes stay far below 2^53, so `number` is exact.
         .dangerously_cast_bigints_to_number()
         // Each type has one shape both ways, so one TypeScript type is enough.
@@ -85,10 +109,13 @@ pub fn run() {
 
     // Debug builds started with `RECLAIM_BACKGROUND=1` never take focus:
     // no Dock icon, and the window opens behind the app in front.
+    // The page keeps running while other windows cover it.
     #[cfg(all(debug_assertions, target_os = "macos"))]
     if std::env::var_os("RECLAIM_BACKGROUND").is_some() {
         for window in &mut context.config_mut().app.windows {
             window.focus = false;
+            window.background_throttling =
+                Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
         }
         app = app.setup(|app| {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

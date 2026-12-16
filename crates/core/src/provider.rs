@@ -24,6 +24,7 @@ impl Provider for SystemFolders {
             "Temporary files",
             platform.temp_dir(),
             Risk::Medium,
+            vec![ActionKind::Reveal],
         )]
     }
 }
@@ -46,7 +47,13 @@ impl Provider for AppCaches {
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
             .map(|entry| {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                regenerable_folder("app-cache", &name, &entry.path(), Risk::Low)
+                regenerable_folder(
+                    "app-cache",
+                    &name,
+                    &entry.path(),
+                    Risk::Low,
+                    vec![ActionKind::Reveal, ActionKind::Delete],
+                )
             })
             .collect();
         items.sort_by(|a, b| a.name.cmp(&b.name));
@@ -54,7 +61,13 @@ impl Provider for AppCaches {
     }
 }
 
-fn regenerable_folder(kind: &str, name: &str, path: &Path, risk: Risk) -> Item {
+fn regenerable_folder(
+    kind: &str,
+    name: &str,
+    path: &Path,
+    risk: Risk,
+    actions: Vec<ActionKind>,
+) -> Item {
     Item {
         id: ItemId::new(kind, path),
         kind: kind.to_owned(),
@@ -66,6 +79,6 @@ fn regenerable_folder(kind: &str, name: &str, path: &Path, risk: Risk) -> Item {
             label: "Regenerates".to_owned(),
             value: FactValue::Text("Yes, apps recreate it".to_owned()),
         }],
-        actions: vec![ActionKind::Reveal],
+        actions,
     }
 }

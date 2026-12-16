@@ -1,0 +1,664 @@
+use std::collections::HashSet;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use specta::Type;
+
+use crate::history::History;
+use crate::measure::measure_whole;
+use crate::{ActionKind, Bytes, Item, ItemId, Measurement, OpenFile, Platform, Registry, Risk};
+
+/// What cleaning some items would do. Making a plan touches nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub steps: Vec<PlanStep>,
+    /// Items the plan leaves out, and why.
+    pub left_out: Vec<LeftOut>,
+    /// What the steps hold now, so the most the plan can free.
+    pub total: Bytes,
+}
+
+/// One item and what the plan does to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStep {
+    pub id: ItemId,
+    pub kind: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub action: ActionKind,
+    pub size: Bytes,
+    pub risk: Risk,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct LeftOut {
+    pub id: ItemId,
+    pub reason: String,
+}
+
+/// Why no plan could be made for the items.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PlanError {
+    /// High-risk items are cleaned one at a time, never in bulk.
+    BulkHighRisk { names: Vec<String> },
+}
+
+/// What running a plan did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct Outcome {
+    pub steps: Vec<StepOutcome>,
+    /// What the steps that ran held just before they ran.
+    pub estimated: Bytes,
+    /// The growth in free disk space while the steps ran.
+    pub freed: Bytes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct StepOutcome {
+    pub id: ItemId,
+    pub result: StepResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StepResult {
+    /// `freed` is measured from free disk space, not from the plan.
+    Done { freed: Bytes },
+    /// Nothing was touched.
+    Skipped { reason: String },
+    /// The step stopped partway after freeing `freed`.
+    Failed { error: String, freed: Bytes },
+}
+
+/// Plans cleaning the items with these ids, measuring each one now.
+///
+/// Repeated ids count once. Items that are gone, cannot be cleaned, or whose
+/// folder Reclaim may no longer delete are left out. Fails when the plan would clean a high-risk item together with any
+/// other item.
+pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
+    let (items, mut left_out) = select(registry, ids)?;
+    let mut steps = Vec::new();
+    for item in items {
+        match moved(&item.path) {
+            Some(reason) => left_out.push(LeftOut {
+                id: item.id,
+                reason: reason.to_owned(),
+            }),
+            None => {
+                let size = measure_whole(&item.path).size;
+                steps.push(step(item, size));
+            }
+        }
+    }
+    let total = Bytes(steps.iter().map(|step| step.size.0).sum());
+    Ok(Plan {
+        steps,
+        left_out,
+        total,
+    })
+}
+
+/// The items a plan for these ids would clean, in order, and those it leaves out.
+fn select(registry: &Registry, ids: &[ItemId]) -> Result<(Vec<Item>, Vec<LeftOut>), PlanError> {
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    let mut left_out = Vec::new();
+    for id in ids.iter().filter(|id| seen.insert(*id)) {
+        match registry.find(id) {
+            None => left_out.push(LeftOut {
+                id: id.clone(),
+                reason: "It no longer exists.".to_owned(),
+            }),
+            Some(item) if !item.actions.contains(&ActionKind::Delete) => left_out.push(LeftOut {
+                id: id.clone(),
+                reason: "Reclaim cannot clean it yet.".to_owned(),
+            }),
+            Some(item) => items.push(item),
+        }
+    }
+
+    let high_risk: Vec<String> = items
+        .iter()
+        .filter(|item| item.risk == Risk::High)
+        .map(|item| item.name.clone())
+        .collect();
+    if items.len() > 1 && !high_risk.is_empty() {
+        return Err(PlanError::BulkHighRisk { names: high_risk });
+    }
+    Ok((items, left_out))
+}
+
+fn step(item: Item, size: Bytes) -> PlanStep {
+    PlanStep {
+        size,
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        path: item.path,
+        action: ActionKind::Delete,
+        risk: item.risk,
+    }
+}
+
+/// Selects the items again from their ids and cleans them one at a time.
+///
+/// Right before each step it measures the folder, checks again that it is the
+/// same folder, that it neither is nor holds another volume and that no process
+/// has a file open inside it, and skips the step otherwise. When it cannot tell
+/// what is open, it skips that step and every one after it. Every step that
+/// gets as far as these checks is recorded in the history.
+pub fn execute(registry: &Registry, ids: &[ItemId]) -> Result<Outcome, PlanError> {
+    let (items, left_out) = select(registry, ids)?;
+    let platform = registry.platform();
+    let mut outcome = Outcome {
+        steps: left_out
+            .into_iter()
+            .map(|left_out| StepOutcome {
+                id: left_out.id,
+                result: StepResult::Skipped {
+                    reason: left_out.reason,
+                },
+            })
+            .collect(),
+        ..Outcome::default()
+    };
+
+    // Holds why every remaining step is skipped, once one is.
+    let mut history = History::open(platform.data_dir())
+        .map_err(|error| format!("Could not open the history file: {error}"));
+    for item in items {
+        let id = item.id.clone();
+        let result = match &mut history {
+            Err(reason) => StepResult::Skipped {
+                reason: reason.clone(),
+            },
+            Ok(file) => {
+                let measurement = match moved(&item.path) {
+                    None => measure_whole(&item.path),
+                    Some(_) => Measurement::default(),
+                };
+                let step = step(item, measurement.size);
+                let (result, stop) = match run(platform, &step, &measurement) {
+                    Ok(result) => (result, None),
+                    Err(reason) => (
+                        StepResult::Skipped {
+                            reason: reason.clone(),
+                        },
+                        Some(reason),
+                    ),
+                };
+                if let Err(error) = file.record(&step, &result) {
+                    history = Err(format!(
+                        "Reclaim stopped because it could not write the history file: {error}"
+                    ));
+                } else if let Some(reason) = stop {
+                    history = Err(reason);
+                }
+                if let StepResult::Done { freed } | StepResult::Failed { freed, .. } = result {
+                    outcome.estimated.0 += step.size.0;
+                    outcome.freed.0 += freed.0;
+                }
+                result
+            }
+        };
+        outcome.steps.push(StepOutcome { id, result });
+    }
+    Ok(outcome)
+}
+
+/// Checks the step again and runs it.
+///
+/// Fails, touching nothing, when it cannot tell what is open: the next steps
+/// could not be checked either.
+fn run(
+    platform: &dyn Platform,
+    step: &PlanStep,
+    measurement: &Measurement,
+) -> Result<StepResult, String> {
+    let skipped = |reason: &str| {
+        Ok(StepResult::Skipped {
+            reason: reason.to_owned(),
+        })
+    };
+    if let Some(reason) = moved(&step.path) {
+        return skipped(reason);
+    }
+    if measurement.other_volumes > 0 {
+        return skipped(
+            "It holds another disk or volume mounted inside it, which Reclaim never deletes.",
+        );
+    }
+    let open_files = platform
+        .open_files()
+        .map_err(|error| format!("Could not check whether it is in use: {error}"))?;
+    if let Some(file) = open_files.iter().find(|file| file.may_be_in(&step.path)) {
+        return skipped(&match file {
+            OpenFile::Path(path) => format!("It is in use: {} is open.", path.display()),
+            OpenFile::StartsWith(start) => format!(
+                "It may be in use: a file whose path starts with {} is open.",
+                Path::new(start).display()
+            ),
+        });
+    }
+    let volume = step.path.parent().unwrap_or(&step.path);
+    let Ok(before) = platform.free_space(volume) else {
+        return skipped("Could not read the free space on its disk.");
+    };
+    if let Some(reason) = moved(&step.path) {
+        return skipped(reason);
+    }
+
+    let removed = match step.action {
+        ActionKind::Delete => fs::remove_dir_all(&step.path),
+        ActionKind::Reveal => unreachable!("plans only hold actions that free space"),
+    };
+
+    let after = platform.free_space(volume).unwrap_or(before);
+    let freed = Bytes(after.0.saturating_sub(before.0));
+    Ok(match removed {
+        Ok(()) => StepResult::Done { freed },
+        Err(error) => StepResult::Failed {
+            error: error.to_string(),
+            freed,
+        },
+    })
+}
+
+/// Why the folder at `path` is no longer one Reclaim may delete, if it is not.
+fn moved(path: &Path) -> Option<&'static str> {
+    changed(path).or_else(|| {
+        mounted_at(path)
+            .then_some("Another disk or volume is mounted at it, which Reclaim never deletes.")
+    })
+}
+
+/// Whether `path` is where another disk or volume is mounted, so it sits on a
+/// different volume than its parent folder. Also true when either cannot be read.
+fn mounted_at(path: &Path) -> bool {
+    let device = |path: &Path| {
+        fs::symlink_metadata(path)
+            .map(|metadata| metadata.dev())
+            .ok()
+    };
+    let own = device(path);
+    own.is_none() || path.parent().and_then(device) != own
+}
+
+/// Why the folder at `path` is no longer the one that was planned, if it is not.
+fn changed(path: &Path) -> Option<&'static str> {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return Some("It no longer exists.");
+    };
+    if !metadata.is_dir() {
+        return Some("It is no longer a folder; it may have become a link.");
+    }
+    match fs::canonicalize(path) {
+        Err(_) => Some("Could not find its real location."),
+        Ok(real) if real != path => {
+            Some("Its real location changed; a folder above it may have become a link.")
+        }
+        Ok(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::path::{Path, PathBuf};
+
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::history::HISTORY_FILE;
+    use crate::platform::fake::FakePlatform;
+    use crate::{AppCaches, Provider, Section, SystemFolders};
+
+    fn write_bytes(path: &Path, len: usize) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![0u8; len]).unwrap();
+    }
+
+    fn registry(platform: FakePlatform) -> Registry {
+        Registry::new(
+            Box::new(platform),
+            vec![Box::new(AppCaches), Box::new(SystemFolders)],
+        )
+    }
+
+    /// A platform with one app cache folder holding `len` bytes.
+    fn platform_with_cache(len: usize) -> (FakePlatform, PathBuf, ItemId) {
+        let platform = FakePlatform::new();
+        let folder = platform.cache.join("com.example.app");
+        write_bytes(&folder.join("data/blob"), len);
+        let id = ItemId::new("app-cache", &folder);
+        (platform, folder, id)
+    }
+
+    fn results(outcome: &Outcome) -> Vec<&StepResult> {
+        outcome.steps.iter().map(|step| &step.result).collect()
+    }
+
+    fn is_skipped(result: &StepResult) -> bool {
+        matches!(result, StepResult::Skipped { .. })
+    }
+
+    #[test]
+    fn plans_a_cache_folder_with_its_size_and_touches_nothing() {
+        let (platform, folder, id) = platform_with_cache(300);
+        let registry = registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+
+        assert_eq!(plan.total, Bytes(300));
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].action, ActionKind::Delete);
+        assert!(folder.join("data/blob").exists());
+    }
+
+    #[test]
+    fn leaves_out_a_cache_folder_reached_through_a_new_link() {
+        let (platform, _, id) = platform_with_cache(300);
+        let elsewhere = platform.root.join("elsewhere");
+        fs::rename(&platform.cache, &elsewhere).unwrap();
+        symlink(&elsewhere, &platform.cache).unwrap();
+        let registry = registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.total, Bytes(0));
+        assert_eq!(plan.left_out[0].id, id);
+        assert!(plan.left_out[0].reason.contains("real location changed"));
+    }
+
+    #[test]
+    fn deletes_a_cache_folder_and_measures_what_it_freed() {
+        let (platform, folder, id) = platform_with_cache(300);
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
+        assert_eq!((outcome.estimated, outcome.freed), (Bytes(300), Bytes(300)));
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn reports_freed_space_from_the_disk_not_from_the_plan() {
+        let (platform, folder, id) = platform_with_cache(1000);
+        fs::hard_link(folder.join("data/blob"), platform.root.join("kept")).unwrap();
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(0) }]);
+        assert_eq!((outcome.estimated, outcome.freed), (Bytes(1000), Bytes(0)));
+    }
+
+    #[test]
+    fn skips_a_folder_swapped_for_a_symlink_after_planning() {
+        let (platform, folder, id) = platform_with_cache(10);
+        let elsewhere = TempDir::new().unwrap();
+        write_bytes(&elsewhere.path().join("precious"), 10);
+        let registry = registry(platform);
+        plan(&registry, std::slice::from_ref(&id)).unwrap();
+
+        fs::remove_dir_all(&folder).unwrap();
+        symlink(elsewhere.path(), &folder).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(elsewhere.path().join("precious").exists());
+        assert!(fs::symlink_metadata(&folder).unwrap().is_symlink());
+    }
+
+    #[test]
+    fn skips_a_folder_that_vanished_after_planning() {
+        let (platform, folder, id) = platform_with_cache(10);
+        let registry = registry(platform);
+        plan(&registry, std::slice::from_ref(&id)).unwrap();
+
+        fs::remove_dir_all(&folder).unwrap();
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert_eq!(outcome.freed, Bytes(0));
+    }
+
+    #[test]
+    fn never_follows_a_symlink_out_of_the_deleted_folder() {
+        let (platform, folder, id) = platform_with_cache(10);
+        let elsewhere = TempDir::new().unwrap();
+        write_bytes(&elsewhere.path().join("precious"), 10);
+        symlink(elsewhere.path(), folder.join("data/linked-folder")).unwrap();
+        symlink(
+            elsewhere.path().join("precious"),
+            folder.join("linked-file"),
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
+        assert!(!folder.exists());
+        assert!(elsewhere.path().join("precious").exists());
+    }
+
+    #[test]
+    fn skips_a_folder_with_a_file_open_inside() {
+        let (mut platform, folder, id) = platform_with_cache(10);
+        platform.open_files = vec![Some(vec![OpenFile::Path(folder.join("data/blob"))])];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.join("data/blob").exists());
+    }
+
+    #[test]
+    fn a_file_open_in_a_sibling_with_a_longer_name_does_not_block() {
+        let (mut platform, folder, id) = platform_with_cache(10);
+        platform.open_files = vec![Some(vec![OpenFile::Path(
+            platform.cache.join("com.example.app2/file"),
+        )])];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn skips_everything_when_it_cannot_check_what_is_in_use() {
+        let (mut platform, folder, id) = platform_with_cache(10);
+        platform.open_files = vec![None];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &[id]).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(folder.exists());
+    }
+
+    /// A platform with two app cache folders, `a` and `b`, of 10 bytes each.
+    fn platform_with_two_caches() -> (FakePlatform, [PathBuf; 2], [ItemId; 2]) {
+        let platform = FakePlatform::new();
+        let folders = ["a", "b"].map(|name| platform.cache.join(name));
+        for folder in &folders {
+            write_bytes(&folder.join("blob"), 10);
+        }
+        let ids = folders
+            .clone()
+            .map(|folder| ItemId::new("app-cache", &folder));
+        (platform, folders, ids)
+    }
+
+    #[test]
+    fn catches_a_file_opened_after_the_cleanup_started() {
+        let (mut platform, [_, b], ids) = platform_with_two_caches();
+        platform.open_files = vec![Some(Vec::new()), Some(vec![OpenFile::Path(b.join("blob"))])];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &ids).unwrap();
+
+        assert!(matches!(results(&outcome)[0], StepResult::Done { .. }));
+        assert!(is_skipped(results(&outcome)[1]));
+        assert!(b.join("blob").exists());
+    }
+
+    #[test]
+    fn skips_every_step_left_once_the_in_use_check_fails() {
+        let (mut platform, [a, b], ids) = platform_with_two_caches();
+        platform.open_files = vec![None, Some(Vec::new())];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &ids).unwrap();
+
+        let reason = "Could not check whether it is in use: lsof is missing".to_owned();
+        let skipped = StepResult::Skipped { reason };
+        assert_eq!(results(&outcome), [&skipped, &skipped]);
+        assert!(a.join("blob").exists());
+        assert!(b.join("blob").exists());
+    }
+
+    #[test]
+    fn skips_a_folder_an_unreadable_open_name_may_be_in() {
+        let (mut platform, [a, b], ids) = platform_with_two_caches();
+        let start = platform.cache.join("a").into_os_string();
+        platform.open_files = vec![Some(vec![OpenFile::StartsWith(start)])];
+        let registry = registry(platform);
+
+        let outcome = execute(&registry, &ids).unwrap();
+
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(matches!(results(&outcome)[1], StepResult::Done { .. }));
+        assert!(a.join("blob").exists());
+        assert!(!b.exists());
+    }
+
+    #[test]
+    fn counts_a_repeated_id_once() {
+        let (platform, _, id) = platform_with_cache(300);
+        let registry = registry(platform);
+        let ids = [id.clone(), id];
+
+        let plan = plan(&registry, &ids).unwrap();
+        let outcome = execute(&registry, &ids).unwrap();
+
+        assert_eq!((plan.steps.len(), plan.total), (1, Bytes(300)));
+        assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
+    }
+
+    #[test]
+    fn leaves_out_the_temp_folder() {
+        let platform = FakePlatform::new();
+        write_bytes(&platform.temp.join("scratch"), 10);
+        let temp_id = ItemId::new("temp-files", &platform.temp);
+        let temp = platform.temp.clone();
+        let registry = registry(platform);
+
+        let plan = plan(&registry, std::slice::from_ref(&temp_id)).unwrap();
+        let outcome = execute(&registry, &[temp_id]).unwrap();
+
+        assert!(plan.steps.is_empty());
+        assert_eq!(plan.left_out.len(), 1);
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(temp.join("scratch").exists());
+    }
+
+    #[test]
+    fn writes_a_history_line_for_each_step_it_ran() {
+        let (platform, folder, id) = platform_with_cache(300);
+        let history = platform.data.join(HISTORY_FILE);
+        let registry = registry(platform);
+
+        execute(&registry, std::slice::from_ref(&id)).unwrap();
+
+        let text = fs::read_to_string(history).unwrap();
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 1);
+        let entry = &lines[0];
+        assert_eq!(entry["id"], serde_json::to_value(&id).unwrap());
+        assert_eq!(entry["path"], folder.to_str().unwrap());
+        assert_eq!(entry["kind"], "app-cache");
+        assert_eq!(entry["action"], "delete");
+        assert_eq!(entry["size"], 300);
+        assert_eq!(entry["result"]["type"], "done");
+        assert_eq!(entry["result"]["freed"], 300);
+        assert!(entry["at"].as_u64().unwrap() > 0);
+    }
+
+    /// Lists the items it was given, to plan items no real provider makes yet.
+    struct Fixed(Vec<Item>);
+
+    impl Provider for Fixed {
+        fn id(&self) -> &'static str {
+            "fixed"
+        }
+
+        fn items(&self, _platform: &dyn Platform) -> Vec<Item> {
+            self.0.clone()
+        }
+    }
+
+    /// A deletable item for a new, empty folder `name` inside `dir`.
+    fn deletable(dir: &Path, name: &str, risk: Risk) -> Item {
+        let path = dir.join(name);
+        fs::create_dir(&path).unwrap();
+        Item {
+            id: ItemId::new("fixed", &path),
+            kind: "fixed".to_owned(),
+            name: name.to_owned(),
+            path,
+            section: Section::Caches,
+            risk,
+            facts: Vec::new(),
+            actions: vec![ActionKind::Delete],
+        }
+    }
+
+    #[test]
+    fn rejects_a_high_risk_item_in_bulk_but_plans_it_alone() {
+        let platform = FakePlatform::new();
+        let risky = deletable(&platform.root, "risky", Risk::High);
+        let safe = deletable(&platform.root, "safe", Risk::Low);
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![risky.clone(), safe.clone()]))],
+        );
+
+        let bulk = plan(&registry, &[risky.id.clone(), safe.id.clone()]);
+        let alone = plan(&registry, std::slice::from_ref(&risky.id));
+
+        assert_eq!(
+            bulk,
+            Err(PlanError::BulkHighRisk {
+                names: vec!["risky".to_owned()]
+            })
+        );
+        assert_eq!(alone.unwrap().steps.len(), 1);
+    }
+}
