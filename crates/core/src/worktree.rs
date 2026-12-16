@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -92,12 +93,13 @@ fn on_missing_disk(path: &Path) -> bool {
 /// files, or `None` if it is gone. Git calls a worktree prunable when it
 /// cannot reach its `.git` file, which does not always mean the folder is gone.
 pub(crate) fn prunable_folder(path: &Path) -> Option<&'static str> {
-    if fs::symlink_metadata(path).is_ok() {
-        Some("Still there, but without the .git file that links it to the repo")
-    } else if on_missing_disk(path) {
-        Some("On a disk that is not connected")
-    } else {
-        None
+    match fs::symlink_metadata(path) {
+        Ok(_) => Some("Still there, but without the .git file that links it to the repo"),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Some("Reclaim has no access to it")
+        }
+        Err(_) if on_missing_disk(path) => Some("On a disk that is not connected"),
+        Err(_) => None,
     }
 }
 

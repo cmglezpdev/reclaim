@@ -447,7 +447,7 @@ fn seconds_since_1970(time: Option<SystemTime>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::thread;
     use std::time::Duration;
 
@@ -813,8 +813,13 @@ mod tests {
             format!("{}\n", on_disk.join(".git").display()),
         )
         .unwrap();
+        let sealed = platform.root.join("code/sealed");
+        let unread = sealed.join("unread");
+        add_worktree(&app, &unread, "unread");
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
 
         let items = discover(&platform, &[]);
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).unwrap();
 
         let prunable = |path: &Path| {
             let item = items.iter().find(|item| item.path == path).unwrap();
@@ -841,6 +846,10 @@ mod tests {
                 crate::Risk::High,
                 "On a disk that is not connected".to_owned()
             )
+        );
+        assert_eq!(
+            prunable(&unread),
+            (crate::Risk::High, "Reclaim has no access to it".to_owned())
         );
     }
 
