@@ -27,7 +27,7 @@ Deleting removes the folder for good. It does not use the Trash.
 2. Picks how to clean each item from its actions (`cleaning`): `ActionKind::Delete` becomes `StepAction::Delete`, and `ActionKind::RunTool` becomes `StepAction::RunTool { command, executable }` with the program found in the user's `PATH`. An item with only `Reveal` is left out with "Reclaim cannot clean it yet." A missing tool leaves the item out. Reclaim never deletes the folder in its place.
 3. Sorts by path and leaves out any item inside another planned item, with "It is inside X, which the plan cleans already." (PR #9, see [ADR 0018](0018-item-nesting.md)).
 4. Fails with `PlanError::BulkHighRisk { names }` when a high-risk item would be cleaned together with any other item. One high-risk item on its own is allowed.
-5. Measures each step now (`measure`) and returns `Plan { steps, left_out, total }`.
+5. Leaves out a folder that is no longer one Reclaim may delete (`moved`: gone, a link, at a new real location, or a mount point), so it is never measured. Measures the other steps now (`measure`) and returns `Plan { steps, left_out, total }`.
 
 `execute`:
 
