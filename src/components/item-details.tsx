@@ -18,7 +18,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { VerdictBadge, VerdictChecks } from "@/components/verdict";
 import type { Measurement } from "@/hooks/use-scan";
 import { formatAge, formatCount, formatDate, formatFact } from "@/lib/format";
-import { cleanable } from "@/lib/items";
 
 function Row({
   label,
@@ -48,7 +47,7 @@ export function ItemDetails({
   open: boolean;
   onClose: () => void;
   onClean: (item: Item) => void;
-  onStarted: () => void;
+  onStarted: (id: ItemId) => void;
 }) {
   // One sheet shows every item, so the error remembers which item it belongs to.
   const [error, setError] = useState<{
@@ -76,7 +75,7 @@ export function ItemDetails({
     setStarting(target.id);
     try {
       await commands.startEngine(target.id);
-      onStarted();
+      onStarted(target.id);
     } catch (caught) {
       setError({ id: target.id, message: String(caught) });
     } finally {
@@ -172,7 +171,13 @@ export function ItemDetails({
                   {starting === item.id ? "Starting…" : "Start"}
                 </Button>
               )}
-              {cleanable(item) && (
+              {item.actions.some(
+                (action) =>
+                  action.type === "delete" ||
+                  action.type === "runTool" ||
+                  action.type === "removeWorktree" ||
+                  action.type === "docker",
+              ) && (
                 <Button onClick={() => onClean(item)}>
                   <SparklesIcon />
                   Clean

@@ -198,8 +198,15 @@ export default function App() {
             setDetails((current) => current && { ...current, open: false });
             startReview([item.id]);
           }}
-          onStarted={() => {
-            setDetails((current) => current && { ...current, open: false });
+          onStarted={(id) => {
+            // Starting takes a while; the user may have opened another item.
+            setDetails(
+              (current) =>
+                current && {
+                  ...current,
+                  open: current.id !== id && current.open,
+                },
+            );
             void rescan();
           }}
         />

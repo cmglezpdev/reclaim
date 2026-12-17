@@ -22,14 +22,10 @@ export function outermost(list: Item[], parents: Parents) {
   });
 }
 
-/** Whether Reclaim can clean the item, not only show it or start its engine. */
+/** Whether a plan can take the item: it does more than show it or start its engine. */
 export function cleanable(item: Item) {
   return item.actions.some(
-    (action) =>
-      action.type === "delete" ||
-      action.type === "runTool" ||
-      action.type === "removeWorktree" ||
-      action.type === "docker",
+    (action) => action.type !== "reveal" && action.type !== "start",
   );
 }
 
