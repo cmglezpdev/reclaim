@@ -120,6 +120,13 @@ fn linked(
 
     let verdict = item.verdict.as_ref();
     let backup = verdict.is_none_or(|verdict| verdict.safety() != Safety::Safe);
+    if backup && worktree::repo_filters(git, &item.path).is_none_or(|filters| !filters.is_empty()) {
+        return Err(
+            "Its repo's own config names git filters, which a backup would run. Reclaim does \
+             not run them, so it keeps it."
+                .to_owned(),
+        );
+    }
     let mut notes = Vec::new();
     if backup {
         let reasons: Vec<&str> = verdict
@@ -374,7 +381,8 @@ fn restore(repo: &Path, path: &Path, reference: &str, branch: Option<&str>) -> S
         // The branch may be gone by then, as after its pull request merged.
         let branch = quote(branch);
         commands.push_str(&format!(
-            " && {{ git -C {path} switch {branch} || git -C {path} switch -c {branch}; }}"
+            " && {{ git -C {path} switch {branch} || git -C {path} switch -c {branch} || \
+             echo 'The changes are back, with no branch checked out: {branch} moved since.'; }}"
         ));
     }
     commands
@@ -656,28 +664,37 @@ mod tests {
     }
 
     #[test]
-    fn lists_ignored_files_without_running_the_filters_the_repo_config_names() {
+    fn never_runs_the_filters_the_repo_config_names() {
         let platform = FakePlatform::with_git();
-        let (app, worktrees) = repo_with_worktrees(&platform, &["filtered"]);
-        let wt = &worktrees[0];
+        let (app, worktrees) = repo_with_worktrees(&platform, &["safe", "dirty"]);
+        merged_on_github(&platform, &[&worktrees[0]]);
         let ran = platform.root.join("ran");
         let touch = format!("touch '{}'; cat", ran.display());
         git(&app, &["config", "filter.x.clean", &touch]);
-        fs::write(wt.join(".gitattributes"), "readme.md filter=x\n").unwrap();
-        fs::write(wt.join("readme.md"), "first\n").unwrap();
-        fs::write(wt.join(".env"), "").unwrap();
+        fs::write(app.join(".git/info/attributes"), "readme.md filter=x\n").unwrap();
+        for wt in &worktrees {
+            fs::write(wt.join("readme.md"), "first\n").unwrap();
+            fs::write(wt.join(".env"), "").unwrap();
+        }
+        fs::write(worktrees[1].join("notes.md"), "new\n").unwrap();
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let safe = crate::plan(&registry, &[worktree_id(&worktrees[0])]).unwrap();
+        let dirty = crate::plan(&registry, &[worktree_id(&worktrees[1])]).unwrap();
 
         assert!(!ran.exists(), "git ran the repo's clean filter");
         assert!(
-            plan.steps[0]
+            safe.steps[0]
                 .notes
                 .iter()
                 .any(|note| note.starts_with("Git ignores .env,")),
             "{:?}",
-            plan.steps[0].notes
+            safe.steps[0].notes
+        );
+        assert_eq!(
+            dirty.left_out[0].reason,
+            "Its repo's own config names git filters, which a backup would run. Reclaim does not \
+             run them, so it keeps it."
         );
     }
 
@@ -709,8 +726,8 @@ mod tests {
             .left_out;
         let outcome = execute(&registry, &approve(&plan));
 
-        let holds = "It holds another repo or worktree, which would be deleted with it. Move or \
-                     remove that one first.";
+        let holds = "It holds a submodule, or another repo or worktree, whose commits removing \
+                     it could lose. Deinit, move or remove that one first.";
         assert_eq!(left_out[0].reason, holds);
         assert_eq!(
             outcome.steps[0].result,

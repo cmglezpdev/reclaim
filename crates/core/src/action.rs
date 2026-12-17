@@ -662,8 +662,8 @@ fn holds_repo(kind: &str, action: &StepAction, measurement: &Measurement) -> Opt
     let worktree = matches!(action, StepAction::RemoveWorktree { .. })
         || worktree::State::of(kind) == Some(worktree::State::Orphan);
     (worktree && measurement.repos > 0).then(|| {
-        "It holds another repo or worktree, which would be deleted with it. Move or remove \
-         that one first."
+        "It holds a submodule, or another repo or worktree, whose commits removing it could \
+         lose. Deinit, move or remove that one first."
             .to_owned()
     })
 }

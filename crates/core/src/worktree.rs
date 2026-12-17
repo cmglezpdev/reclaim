@@ -245,6 +245,31 @@ pub(crate) fn find_moved_repos(items: &mut [Item]) {
     }
 }
 
+/// The filter settings, such as `filter.x.clean`, that the config of the
+/// repo at `path` names itself, and not the user's for all repos, such as
+/// Git LFS. `None` if git cannot tell.
+pub(crate) fn repo_filters(git: &Git, path: &Path) -> Option<Vec<String>> {
+    let names = match git.ask(
+        path,
+        &[
+            "config",
+            "--show-scope",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|process|required)$",
+        ],
+    )? {
+        Answer::Yes(names) => names,
+        Answer::No => String::new(),
+    };
+    names
+        .lines()
+        .map(|line| line.split_once('\t'))
+        .filter(|scope| !matches!(scope, Some(("global" | "system", _))))
+        .map(|scope| scope.map(|(_, name)| name.to_owned()))
+        .collect()
+}
+
 /// Whether git still lists the worktree at `path` of the prunable `item`
 /// as one whose folder is gone.
 pub(crate) fn still_prunable(git: &Git, item: &Item) -> bool {
@@ -552,25 +577,8 @@ impl<'a> Facts<'a> {
         if path.join(".gitmodules").exists() {
             return None;
         }
-        let filters = match git.ask(
-            path,
-            &[
-                "config",
-                "--show-scope",
-                "--name-only",
-                "--get-regexp",
-                r"^filter\..*\.(clean|process|required)$",
-            ],
-        )? {
-            Answer::Yes(names) => names,
-            Answer::No => String::new(),
-        };
         let mut args = Vec::new();
-        for line in filters.lines() {
-            let (scope, name) = line.split_once('\t')?;
-            if scope == "global" || scope == "system" {
-                continue;
-            }
+        for name in repo_filters(git, path)? {
             let (_, setting) = name.rsplit_once('.')?;
             if name.contains('=') {
                 return None;
