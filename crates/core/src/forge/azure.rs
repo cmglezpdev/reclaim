@@ -38,6 +38,7 @@ impl Forge for AzureDevOps {
             (host, path) => {
                 let org = host.strip_suffix(".visualstudio.com")?;
                 match path {
+                    ["DefaultCollection", "_git", name] => (org, *name, *name),
                     [project, "_git", name] | ["DefaultCollection", project, "_git", name] => {
                         (org, *project, *name)
                     }
@@ -181,6 +182,10 @@ mod tests {
                 "org | project | app",
             ),
             ("https://org.visualstudio.com/_git/app", "org | app | app"),
+            (
+                "https://org.visualstudio.com/DefaultCollection/_git/app",
+                "org | app | app",
+            ),
         ];
 
         for (url, expected) in table {
