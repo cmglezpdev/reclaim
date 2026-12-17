@@ -70,11 +70,24 @@ const OBJECT_KINDS: &[&str] = &[
     "docker-build-cache",
 ];
 
+/// The engine a plan removes from, as Docker named it just now.
+struct Now {
+    /// Where `docker` is.
+    docker: PathBuf,
+    /// The engine's socket, which every command names.
+    host: String,
+    /// The engine's name in the catalog.
+    engine: String,
+}
+
 /// One thing Docker holds that Reclaim can show and may remove.
 struct Object {
     item: Item,
-    /// The command that removes it.
-    command: ToolCommand,
+    /// What follows `docker --host <engine>` in the command that removes it.
+    args: Vec<String>,
+    /// Its name, if it is a volume: a volume made again under the same name
+    /// is told apart by when Docker made it.
+    volume: Option<String>,
     /// Why it cannot be removed now, if it cannot.
     blocker: Option<&'static str>,
     /// What it is now, so a step skips it when it changed since the review.
@@ -203,10 +216,10 @@ impl Docker {
             let Some(disk) = engine.disk(platform) else {
                 continue;
             };
-            let status = match (&executable, current) {
+            let status = match (&executable, &current) {
                 (None, _) => Status::NoDocker,
-                (Some(docker), Some(current)) if std::ptr::eq(current, engine) => {
-                    match usage(docker, platform) {
+                (Some(docker), Some((current, host))) if std::ptr::eq(*current, engine) => {
+                    match usage(docker, host, platform) {
                         Ok(usage) => Status::Running(usage),
                         Err(error) if answers(docker, platform) => Status::Unreadable(error),
                         Err(error) => Status::Stopped(error),
@@ -266,38 +279,43 @@ impl Docker {
                 let cleaning = now
                     .as_ref()
                     .map_err(Clone::clone)
-                    .and_then(|(docker, objects)| {
+                    .and_then(|(now, objects)| {
                         objects
                             .iter()
                             .find(|object| {
                                 object.item.id == item.id && object.item.path == item.path
                             })
                             .ok_or_else(|| "Docker no longer has it.".to_owned())
-                            .and_then(|object| object.cleaning(docker))
+                            .and_then(|object| object.cleaning(now, platform))
                     });
                 (item.id.clone(), cleaning)
             })
             .collect()
     }
 
-    /// What the current engine holds now, with where `docker` is.
-    fn objects_now(&self, platform: &dyn Platform) -> Result<(PathBuf, Vec<Object>), String> {
+    /// What the current engine holds now.
+    fn objects_now(&self, platform: &dyn Platform) -> Result<(Now, Vec<Object>), String> {
         let docker = command(&["docker"]).find(platform).ok_or(NO_DOCKER)?;
-        let engine = self
+        let (engine, host) = self
             .current(&docker, platform)
             .ok_or("Docker no longer talks to an engine Reclaim knows.")?;
         let disk = engine
             .disk(platform)
             .ok_or("Reclaim does not know where this engine keeps its disk.")?;
-        let usage = usage(&docker, platform).map_err(|error| {
+        let usage = usage(&docker, &host, platform).map_err(|error| {
             format!("Docker does not answer, so Reclaim cannot check it. {error}")
         })?;
-        Ok((docker, objects(usage, &disk)))
+        let now = Now {
+            docker,
+            host,
+            engine: engine.name.clone(),
+        };
+        Ok((now, objects(usage, &disk)))
     }
 
     /// The engine that the current `docker` context talks to, if Reclaim
-    /// knows it.
-    fn current(&self, docker: &Path, platform: &dyn Platform) -> Option<&Engine> {
+    /// knows it, with the context's host, such as `unix:///…/docker.sock`.
+    fn current(&self, docker: &Path, platform: &dyn Platform) -> Option<(&Engine, String)> {
         let printed = command(&[
             "docker",
             "context",
@@ -309,16 +327,23 @@ impl Docker {
         .ok()?;
         let host = String::from_utf8_lossy(&printed).trim().to_owned();
         let socket = PathBuf::from(host.strip_prefix("unix://")?);
-        // A link to the socket of a stopped engine leads nowhere, so its
-        // target is read as well as followed.
-        let real = fs::canonicalize(&socket).ok();
-        let target = fs::read_link(&socket).ok();
-        self.engines.iter().find(|engine| {
-            [Some(&socket), real.as_ref(), target.as_ref()]
+        // Where the socket really leads decides, so a link named like one
+        // engine's socket that leads to another engine is not taken for it.
+        // A link to the socket of a stopped engine leads nowhere, so then its
+        // own path and its target decide.
+        let paths: Vec<PathBuf> = match fs::canonicalize(&socket) {
+            Ok(real) => vec![real],
+            Err(_) => [Some(socket.clone()), fs::read_link(&socket).ok()]
                 .into_iter()
                 .flatten()
+                .collect(),
+        };
+        let engine = self.engines.iter().find(|engine| {
+            paths
+                .iter()
                 .any(|path| path.to_string_lossy().contains(&engine.socket))
-        })
+        })?;
+        Some((engine, host))
     }
 }
 
@@ -366,8 +391,8 @@ enum Status {
     NoDocker,
 }
 
-fn usage(docker: &Path, platform: &dyn Platform) -> Result<DiskUsage, String> {
-    let printed = command(&["docker", "system", "df", "--verbose", "--format", "json"]).run(
+fn usage(docker: &Path, host: &str, platform: &dyn Platform) -> Result<DiskUsage, String> {
+    let printed = on_host(host, &["system", "df", "--verbose", "--format", "json"]).run(
         docker,
         platform,
         LIST_TIME_LIMIT,
@@ -375,7 +400,7 @@ fn usage(docker: &Path, platform: &dyn Platform) -> Result<DiskUsage, String> {
     let mut usage: DiskUsage = serde_json::from_slice(&printed)
         .map_err(|error| format!("Reclaim could not read what Docker said: {error}"))?;
     // Without them each image keeps the one name `system df` gives it.
-    usage.names = command(&["docker", "image", "ls", "--no-trunc", "--format", "json"])
+    usage.names = on_host(host, &["image", "ls", "--no-trunc", "--format", "json"])
         .run(docker, platform, ASK_TIME_LIMIT)
         .map(|printed| {
             printed
@@ -513,7 +538,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             size_of(&container.size),
             Risk::Medium,
             facts,
-            &["docker", "container", "rm", &container.id],
+            &["container", "rm", &container.id],
         );
         if !matches!(container.state.as_str(), "exited" | "created" | "dead") {
             object.blocker = Some("It is running. Stop it first.");
@@ -543,9 +568,10 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             size_of(&volume.size),
             Risk::High,
             facts,
-            &["docker", "volume", "rm", &volume.name],
+            &["volume", "rm", &volume.name],
         );
         object.blocker = unused(&volume.links);
+        object.volume = Some(volume.name.clone());
         object.identity = Some(format!("{} of data", volume.size));
         object.notes.push(
             "Volumes often hold databases. Removing it deletes its data for good.".to_owned(),
@@ -584,7 +610,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
                 },
                 text("Entries", &usage.build_cache.len().to_string()),
             ],
-            &["docker", "builder", "prune", "--all", "--force"],
+            &["builder", "prune", "--all", "--force"],
         )
     });
 
@@ -606,7 +632,7 @@ impl Object {
         size: Bytes,
         risk: Risk,
         mut facts: Vec<Fact>,
-        words: &[&str],
+        args: &[&str],
     ) -> Self {
         facts.push(text("Note", FREED_IN_VM));
         Self {
@@ -625,24 +651,42 @@ impl Object {
                 group: Some(group.to_owned()),
                 verdict: None,
             },
-            command: command(words),
+            args: args.iter().map(|arg| arg.to_string()).collect(),
+            volume: None,
             blocker: None,
             identity: None,
             notes: Vec::new(),
         }
     }
 
-    fn cleaning(&self, docker: &Path) -> Result<Cleaning, String> {
+    /// How to remove it from the engine at `now`: its command names that
+    /// engine's socket, so switching the Docker context cannot redirect it.
+    fn cleaning(&self, now: &Now, platform: &dyn Platform) -> Result<Cleaning, String> {
         if let Some(blocker) = self.blocker {
             return Err(blocker.to_owned());
         }
+        let mut identity = now.engine.to_owned();
+        identity.extend(self.identity.iter().map(|own| format!(", {own}")));
+        if let Some(volume) = &self.volume {
+            let created = on_host(
+                &now.host,
+                &["volume", "inspect", "--format", "{{.CreatedAt}}", volume],
+            )
+            .run(&now.docker, platform, ASK_TIME_LIMIT)
+            .map_err(|error| format!("Docker did not say when it made it. {error}"))?;
+            identity.push_str(&format!(
+                ", made {}",
+                String::from_utf8_lossy(&created).trim()
+            ));
+        }
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
         Ok(Cleaning {
             action: StepAction::Docker {
-                command: self.command.clone(),
-                executable: docker.to_owned(),
+                command: on_host(&now.host, &args),
+                executable: now.docker.clone(),
             },
             risk: self.item.risk,
-            identity: self.identity.clone(),
+            identity: Some(identity),
             notes: self.notes.clone(),
             size: self.item.size,
         })
@@ -653,7 +697,7 @@ impl Object {
 /// one of several tags only untags the image, so every tag goes; with one
 /// tag or none, the id names it.
 fn remove_image<'a>(id: &'a str, tags: &'a [String]) -> Vec<&'a str> {
-    let mut words = vec!["docker", "image", "rm"];
+    let mut words = vec!["image", "rm"];
     match tags {
         [_, _, ..] => words.extend(tags.iter().map(String::as_str)),
         _ => words.push(id),
@@ -735,6 +779,12 @@ fn bytes(label: &str, size: &str) -> Fact {
     }
 }
 
+/// `docker` with `args`, talking to the engine at `host` whatever the
+/// current context is.
+fn on_host(host: &str, args: &[&str]) -> ToolCommand {
+    command(&[&["docker", "--host", host][..], args].concat())
+}
+
 fn command(words: &[&str]) -> ToolCommand {
     ToolCommand::try_from(
         words
@@ -762,6 +812,12 @@ mod tests {
         socket = "/.orbstack/"
         disk.fake = "~/vm/data.img"
         start = ["orb", "start"]
+
+        [[engine]]
+        name = "Docker Desktop"
+        socket = "/.docker/run/"
+        disk.fake = "~/desktop/Docker.raw"
+        start = ["open", "-a", "Docker"]
     "#;
 
     /// A `docker` that answers from files in the fake home: `df.json` is
@@ -769,6 +825,7 @@ mod tests {
     /// replaces the context's socket, and every other command is written to
     /// `ran` instead of running.
     const FAKE_DOCKER: &str = r#"
+        if [ "$1" = "--host" ]; then shift 2; fi
         case "$1 $2" in
         "context inspect")
             if [ -f "$HOME/host" ]; then /bin/cat "$HOME/host"
@@ -781,7 +838,12 @@ mod tests {
             /bin/cat "$HOME/df.json" ;;
         "version --format") [ ! -f "$HOME/stopped" ] ;;
         "image ls") if [ -f "$HOME/images" ]; then /bin/cat "$HOME/images"; fi ;;
-        *) echo "$@" >> "$HOME/ran" ;;
+        "volume inspect")
+            if [ -f "$HOME/made" ]; then /bin/cat "$HOME/made"; else echo 2026-01-01; fi ;;
+        *) echo "$@" >> "$HOME/ran"
+            if [ "$1 $2" = "builder prune" ] && [ -f "$HOME/after-prune" ]; then
+                /bin/cp "$HOME/after-prune" "$HOME/df.json"
+            fi ;;
         esac
     "#;
 
@@ -1211,6 +1273,126 @@ mod tests {
         assert_eq!(pinned.risk, Risk::Medium);
     }
 
+    /// The plan for `ids`, approved as the user saw it.
+    fn approve(plan: &crate::Plan) -> Vec<Approved> {
+        plan.steps
+            .iter()
+            .map(|step| Approved {
+                id: step.id.clone(),
+                identity: step.identity.clone(),
+                notes: step.notes.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn removes_from_the_engine_it_reviewed_whatever_the_context_is_later() {
+        let registry = registry(mac(DF));
+        let home = registry.platform().home_dir().to_owned();
+
+        let plan = plan(&registry, &[id("docker-image", "redis:8")]).unwrap();
+
+        let crate::StepAction::Docker { command, .. } = &plan.steps[0].action else {
+            panic!("a docker step");
+        };
+        assert_eq!(
+            command.to_string(),
+            format!(
+                "docker --host unix://{}/.orbstack/run/docker.sock image rm sha256:bbbbbbbbbbbb2222",
+                home.display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_socket_named_like_an_engine_that_leads_elsewhere_is_not_that_engine() {
+        let platform = mac(DF);
+        let run = platform.root.join(".orbstack/run");
+        fs::create_dir_all(&run).unwrap();
+        fs::write(platform.root.join("colima.sock"), "").unwrap();
+        std::os::unix::fs::symlink(platform.root.join("colima.sock"), run.join("docker.sock"))
+            .unwrap();
+        let registry = registry(platform);
+
+        let items = registry.items();
+
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].facts[0],
+            text("State", "Not the current Docker context")
+        );
+    }
+
+    #[test]
+    fn skips_a_volume_made_again_under_the_same_name_after_the_review() {
+        let registry = registry(mac(DF));
+        let volume = id("docker-volume", "shop_pgdata");
+        let reviewed = plan(&registry, std::slice::from_ref(&volume)).unwrap();
+
+        fs::write(registry.platform().home_dir().join("made"), "2026-12-17").unwrap();
+        let outcome = execute(&registry, &approve(&reviewed));
+
+        assert!(matches!(
+            outcome.steps[0].result,
+            StepResult::Skipped { .. }
+        ));
+        assert_eq!(ran(&registry), "");
+    }
+
+    #[test]
+    fn skips_what_another_engine_holds_under_the_same_name() {
+        let platform = mac(DF);
+        fs::create_dir_all(platform.root.join("desktop")).unwrap();
+        fs::write(platform.root.join("desktop/Docker.raw"), "").unwrap();
+        let registry = registry(platform);
+        let home = registry.platform().home_dir().to_owned();
+        let volume = id("docker-volume", "shop_pgdata");
+        let reviewed = plan(&registry, std::slice::from_ref(&volume)).unwrap();
+
+        fs::write(
+            home.join("host"),
+            format!("unix://{}/.docker/run/docker.sock", home.display()),
+        )
+        .unwrap();
+        registry.discover();
+        let outcome = execute(&registry, &approve(&reviewed));
+
+        assert!(matches!(
+            outcome.steps[0].result,
+            StepResult::Skipped { .. }
+        ));
+        assert_eq!(ran(&registry), "");
+    }
+
+    #[test]
+    fn asks_docker_again_right_before_each_step() {
+        let registry = registry(mac(DF));
+        let home = registry.platform().home_dir().to_owned();
+        let reviewed = plan(
+            &registry,
+            &[
+                id("docker-build-cache", "all"),
+                id("docker-container", "e795abc"),
+            ],
+        )
+        .unwrap();
+
+        // The container runs again and writes while the prune runs.
+        fs::write(
+            home.join("after-prune"),
+            DF.replace(r#""Size": "155MB""#, r#""Size": "2.1GB""#),
+        )
+        .unwrap();
+        let outcome = execute(&registry, &approve(&reviewed));
+
+        assert!(matches!(outcome.steps[0].result, StepResult::Done { .. }));
+        assert!(matches!(
+            outcome.steps[1].result,
+            StepResult::Skipped { .. }
+        ));
+        assert_eq!(ran(&registry), "builder prune --all --force\n");
+    }
+
     #[test]
     fn an_engine_that_answers_but_cannot_be_read_is_not_offered_a_start() {
         let registry = registry(mac("not what Docker prints"));
@@ -1337,7 +1519,7 @@ mod tests {
             &registry,
             &[Approved {
                 id: pgdata,
-                identity: Some("68.03MB of data".to_owned()),
+                identity: alone.steps[0].identity.clone(),
                 notes: alone.steps[0].notes.clone(),
             }],
         );

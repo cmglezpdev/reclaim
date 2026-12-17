@@ -140,7 +140,11 @@ impl Registry {
                 _ => None,
             })
             .ok_or_else(|| format!("Reclaim cannot start {}.", item.name))?;
-        docker::start(self.platform(), command)
+        docker::start(self.platform(), command)?;
+        // A search that began before the engine answered lists it as
+        // stopped. Waiting for it means the rescan after this starts anew.
+        drop(self.searching.lock());
+        Ok(())
     }
 
     /// How many uncommitted changes the worktree at `path` has now, leaving

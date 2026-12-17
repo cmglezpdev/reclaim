@@ -562,7 +562,7 @@ fn recheck(
         ));
     }
     if let StepAction::Docker { .. } = step.action {
-        return Ok(None);
+        return Ok(docker_changed(registry, step));
     }
     if let Some(reason) = off_limits_for(&step.action, &step.path, platform) {
         return Ok(Some(reason));
@@ -618,6 +618,29 @@ fn recheck(
         }
     }
     Ok(None)
+}
+
+/// Why a Docker step must not run, from what Docker says right now: an
+/// earlier step, such as a long prune, may have given a container time to
+/// run again or a volume time to be made again.
+fn docker_changed(registry: &Registry, step: &PlanStep) -> Option<String> {
+    let now = registry.find(&step.id).and_then(|item| {
+        registry
+            .removals(std::slice::from_ref(&item))
+            .remove(&item.id)
+    });
+    match now {
+        None => Some("Docker no longer has it.".to_owned()),
+        Some(Err(reason)) => Some(reason),
+        Some(Ok(cleaning)) if cleaning.identity != step.identity => Some(changed_since(
+            step.identity.as_deref(),
+            cleaning.identity.as_deref(),
+        )),
+        Some(Ok(cleaning)) if cleaning.notes != step.notes || cleaning.action != step.action => {
+            Some("What Docker says about it changed since the plan. Review it again.".to_owned())
+        }
+        Some(Ok(_)) => None,
+    }
 }
 
 fn changed_since(seen: Option<&str>, now: Option<&str>) -> String {
