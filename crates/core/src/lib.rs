@@ -7,6 +7,7 @@ mod action;
 mod catalog;
 mod detect;
 mod discover;
+mod forge;
 mod git;
 mod history;
 mod item;
@@ -16,6 +17,7 @@ mod process;
 mod provider;
 mod registry;
 mod tool;
+mod verdict;
 mod worktree;
 
 pub use action::{
@@ -24,7 +26,10 @@ pub use action::{
 pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
 pub use discover::Discovery;
-pub use item::{ActionKind, Bytes, Fact, FactValue, Item, ItemId, Risk, Section, Timestamp};
+pub use item::{
+    ActionKind, Bytes, Check, Fact, FactValue, Item, ItemId, Risk, Safety, Section, Timestamp,
+    Verdict,
+};
 pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{OpenFile, Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};

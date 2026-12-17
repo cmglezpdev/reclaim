@@ -29,6 +29,16 @@ fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
 #[derive(Default)]
 struct LatestScan(AtomicU64);
 
+/// Checks whether each worktree of the last search is safe to delete, and
+/// returns those worktrees with their verdicts.
+///
+/// Runs off the main thread and after `list_items`, so the list shows first:
+/// it asks GitHub or Azure DevOps about each branch over the network.
+#[tauri::command(async)]
+fn inspect_items(registry: State<'_, Registry>) -> Vec<Item> {
+    registry.inspect()
+}
+
 /// Measures every item on a background thread and streams what it finds.
 ///
 /// Returns at once; the last event on `on_event` is `finished`. The scan stops
@@ -87,6 +97,7 @@ pub fn run() {
     let builder = Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             list_items,
+            inspect_items,
             measure_items,
             reveal_item,
             plan_actions,

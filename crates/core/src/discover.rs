@@ -16,9 +16,10 @@ use crate::detect::{
     BuildJunk, Detection, Detector, DirView, Entry, EntryKind, GitRepos, JunkEntry, Marker,
     NamePattern, ProjectMarkers, folder_item,
 };
+use crate::forge::{self, Forge};
 use crate::git::{self, Git};
-use crate::worktree;
 use crate::{Fact, FactValue, Item, Platform, Timestamp};
+use crate::{verdict, worktree};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
@@ -47,11 +48,15 @@ struct Skip {
 /// Finds the user's repos, worktrees and projects wherever they keep them,
 /// by searching the home folder once and showing each folder to every
 /// detector, then asking each repo found for the worktrees it knows.
+///
+/// Asks forges about the pull requests of worktrees only in
+/// [`Discovery::inspect`], after the search, since that waits on the network.
 #[derive(Default)]
 pub struct Discovery {
     detectors: Vec<Box<dyn Detector>>,
     skip: Skip,
     worktrees: worktree::Catalog,
+    forges: Vec<Box<dyn Forge>>,
 }
 
 /// A folder in which at least one detector recognized something.
@@ -102,6 +107,7 @@ impl Discovery {
             ],
             skip: file.skip,
             worktrees: file.worktrees,
+            forges: forge::builtin(),
         })
     }
 
@@ -181,6 +187,24 @@ impl Discovery {
             items.extend(elsewhere);
             items
         })
+    }
+
+    /// The worktrees among `items`, each with its verdict: whether deleting
+    /// it is safe.
+    ///
+    /// Slow: asks git about each worktree, and its forge about the pull
+    /// request of each branch, over the network.
+    pub(crate) fn inspect(&self, platform: &dyn Platform, items: &[Item]) -> Vec<Item> {
+        if !items
+            .iter()
+            .any(|item| worktree::State::of(&item.kind).is_some())
+        {
+            return Vec::new();
+        }
+        let git = Git::find(platform);
+        let working = platform.working_folders().ok();
+        let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
+        verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items)
     }
 
     /// Whether the item's folder is still what the last search found there,
@@ -369,9 +393,9 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
                 Detection::Item(mut item) if item.path == folder.path => {
                     item.last_change = folder.newest;
                     owners.push((folder.path.clone(), items.len(), folder.newest));
-                    items.push((item, Vec::new()));
+                    items.push((*item, Vec::new()));
                 }
-                Detection::Item(item) => inside.push(item),
+                Detection::Item(item) => inside.push(*item),
                 Detection::ProjectKind(kind) => kinds.push(kind),
             }
         }
@@ -423,7 +447,7 @@ fn seconds_since_1970(time: Option<SystemTime>) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::thread;
     use std::time::Duration;
 
@@ -789,8 +813,23 @@ mod tests {
             format!("{}\n", on_disk.join(".git").display()),
         )
         .unwrap();
+        let sealed = platform.root.join("code/sealed");
+        let unread = sealed.join("unread");
+        add_worktree(&app, &unread, "unread");
+        let replaced = platform.root.join("code/replaced");
+        let under_file = replaced.join("wt");
+        add_worktree(&app, &under_file, "under-file");
+        fs::remove_dir_all(&replaced).unwrap();
+        fs::write(&replaced, "").unwrap();
+        let looped = platform.root.join("code/looped");
+        let in_loop = looped.join("wt");
+        add_worktree(&app, &in_loop, "in-loop");
+        fs::remove_dir_all(&looped).unwrap();
+        symlink(&looped, &looped).unwrap();
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
 
         let items = discover(&platform, &[]);
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o755)).unwrap();
 
         let prunable = |path: &Path| {
             let item = items.iter().find(|item| item.path == path).unwrap();
@@ -817,6 +856,18 @@ mod tests {
                 crate::Risk::High,
                 "On a disk that is not connected".to_owned()
             )
+        );
+        assert_eq!(
+            prunable(&unread),
+            (
+                crate::Risk::High,
+                "Blocked by its permissions or by macOS privacy settings".to_owned()
+            )
+        );
+        assert_eq!(prunable(&under_file), prunable(&gone));
+        assert_eq!(
+            prunable(&in_loop),
+            (crate::Risk::High, "Cannot be reached".to_owned())
         );
     }
 

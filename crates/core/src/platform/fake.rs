@@ -65,10 +65,15 @@ impl FakePlatform {
         }
     }
 
-    /// A platform whose `PATH` holds the real `git`.
+    /// A platform whose `PATH` holds the real `git`, after the tools that
+    /// [`FakePlatform::install_tool`] puts in it.
     pub fn with_git() -> Self {
         let mut platform = Self::new();
-        let path = std::env::var_os("PATH").unwrap();
+        let real = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(
+            std::iter::once(platform.bin.clone()).chain(std::env::split_paths(&real)),
+        )
+        .unwrap();
         platform.env.insert("PATH".into(), path);
         platform
     }

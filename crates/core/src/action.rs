@@ -919,6 +919,7 @@ mod tests {
             parent: None,
             last_change: None,
             group: None,
+            verdict: None,
         }
     }
 
@@ -1065,6 +1066,7 @@ mod tests {
                 parent: None,
                 last_change: None,
                 group: None,
+                verdict: None,
             };
             let registry = Registry::new(
                 Box::new(platform),

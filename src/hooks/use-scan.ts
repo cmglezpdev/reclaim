@@ -23,6 +23,7 @@ type ScanAction =
   | { type: "requested" }
   | { type: "listed"; items: Item[] }
   | { type: "failed"; error: string }
+  | { type: "inspected"; items: Item[] }
   | ScanEvent;
 
 function reduce(state: ScanState, action: ScanAction): ScanState {
@@ -46,6 +47,13 @@ function reduce(state: ScanState, action: ScanAction): ScanState {
         listing: false,
         error: action.error,
       };
+    case "inspected": {
+      const inspected = new Map(action.items.map((item) => [item.id, item]));
+      return {
+        ...state,
+        items: state.items.map((item) => inspected.get(item.id) ?? item),
+      };
+    }
     case "progress":
       return withMeasurement(state, action.id, {
         status: "measuring",
@@ -76,8 +84,10 @@ function withMeasurement(
 }
 
 /**
- * Lists every item and measures it, live. Starts on mount; `rescan` runs it
- * again, and a newer scan replaces one still running.
+ * Lists every item, then measures it live and checks what the engine
+ * checks in the background, such as whether a worktree is safe to delete.
+ * Starts on mount; `rescan` runs it again, and a newer scan replaces one
+ * still running.
  */
 export function useScan() {
   const [state, dispatch] = useReducer(reduce, {
@@ -101,6 +111,13 @@ export function useScan() {
       const items = await commands.listItems();
       if (!isLatest()) return;
       dispatch({ type: "listed", items });
+      // A failed check leaves the items without verdicts.
+      commands
+        .inspectItems()
+        .then((inspected) => {
+          if (isLatest()) dispatch({ type: "inspected", items: inspected });
+        })
+        .catch(() => {});
       const channel = new Channel<ScanEvent>();
       channel.onmessage = (event) => {
         if (isLatest()) dispatch(event);

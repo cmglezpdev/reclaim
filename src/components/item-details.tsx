@@ -14,6 +14,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { VerdictBadge, VerdictChecks } from "@/components/verdict";
 import type { Measurement } from "@/hooks/use-scan";
 import { formatAge, formatCount, formatDate, formatFact } from "@/lib/format";
 
@@ -97,6 +98,17 @@ export function ItemDetails({
               <Row label="Risk">
                 <RiskBadge risk={item.risk} />
               </Row>
+              {item.verdict && (
+                <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-2">
+                  <dt className="text-muted-foreground">Verdict</dt>
+                  <dd className="text-right">
+                    <VerdictBadge verdict={item.verdict} />
+                  </dd>
+                  <dd className="col-span-2">
+                    <VerdictChecks verdict={item.verdict} />
+                  </dd>
+                </div>
+              )}
               <Row label="Kind">{item.kind}</Row>
               {item.lastChange != null && (
                 <Row label="Last change">
