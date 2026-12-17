@@ -1,0 +1,30 @@
+name: Install script
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/install.yml
+      - install.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # Against the newest published release, as a user would run it.
+      - name: Install, refuse while Reclaim runs, then upgrade over it
+        run: |
+          sh < install.sh # installs and opens Reclaim
+          sleep 5
+          pgrep -f /Applications/Reclaim.app/Contents/MacOS/reclaim
+          if sh < install.sh 2> error.txt; then exit 1; fi
+          grep -Fx 'install.sh: quit Reclaim, then run this again' error.txt
+          pkill -f /Applications/Reclaim.app/Contents/MacOS/reclaim
+          while pgrep -f /Applications/Reclaim.app/Contents/MacOS/reclaim; do sleep 1; done
+          sh < install.sh
+          if xattr -r /Applications/Reclaim.app | grep -F com.apple.quarantine; then exit 1; fi

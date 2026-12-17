@@ -12,6 +12,25 @@ Every cleanup goes through a plan you review, and Reclaim checks each item again
 
 Status: early development. macOS only for now.
 
+## Install
+
+Run this in Terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/cmglezpdev/reclaim/main/install.sh | sh
+```
+
+The script downloads the latest release, installs it in `/Applications`, and opens it. It runs on Apple silicon and
+Intel Macs. To install an older version, set `RECLAIM_VERSION`, such as `RECLAIM_VERSION=0.1.0`. To install somewhere
+else, set `RECLAIM_INSTALL_DIR`. Quit Reclaim before you run it over an installed copy.
+
+Reclaim is not notarized by Apple. The script downloads with `curl`, which does not quarantine the file, so the app
+opens without the Gatekeeper warning. If you download the disk image from the
+[releases page](https://github.com/cmglezpdev/reclaim/releases/latest) instead, macOS blocks the first launch. Allow
+it in **System Settings > Privacy & Security > Open Anyway**.
+
+After that, Reclaim updates itself from the sidebar.
+
 ## Stack
 
 - [Tauri v2](https://tauri.app) app with a Rust core (`crates/core`) and a React + TypeScript + Tailwind UI (`src/`).

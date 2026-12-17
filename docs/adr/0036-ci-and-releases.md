@@ -6,6 +6,8 @@ Accepted. Landed in PR #12, with fixes in PR #16.
 
 Updated by [ADR 0039](0039-update-in-place-from-github-releases.md). The release workflow signs an update for each version and publishes `latest.json`, the feed the app's updater reads.
 
+Updated by [ADR 0040](0040-install-with-a-curl-script.md). `install.sh` installs a release with `curl`, so a first launch needs no **Open Anyway**.
+
 ## Context
 
 The feature PRs #6 to #11 ran no checks, so a broken build or a failing test could land on `main`. Reclaim also had no build of the app, no version bump, and no release notes.
