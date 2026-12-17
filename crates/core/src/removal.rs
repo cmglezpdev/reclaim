@@ -45,13 +45,14 @@ pub struct Backup {
 }
 
 /// How to remove each worktree among `items` right now, or why Reclaim keeps
-/// it. `items` carry verdicts Reclaim has just made. The map leaves out
-/// every item that is not a worktree.
+/// it. `items` carry verdicts Reclaim has just made, and `found` is what the
+/// last search found. The map leaves out every item that is not a worktree.
 pub(crate) fn plan(
     facts: &Facts,
     git: Option<&Git>,
     regenerated: &[Regenerated],
     items: &[Item],
+    found: &[Item],
 ) -> HashMap<ItemId, Result<Cleaning, String>> {
     // Its own threads, as for the verdict: waiting on git must not hold up
     // the threads that measure.
@@ -67,8 +68,17 @@ pub(crate) fn plan(
                         State::Linked | State::Prunable if item.path.to_str().is_none() => {
                             Err(NOT_UTF8.to_owned())
                         }
+                        State::Linked | State::Orphan
+                            if let Some(inner) = repo_inside(item, found) =>
+                        {
+                            Err(format!(
+                                "It holds {}, which would be deleted with it. Remove that one \
+                                 first.",
+                                inner.display()
+                            ))
+                        }
                         State::Linked => linked(facts, git, regenerated, item),
-                        State::Orphan => Ok(orphan(item)),
+                        State::Orphan => orphan(item),
                         State::Prunable => match &item.group {
                             Some(repo) => Ok(Cleaning {
                                 action: StepAction::PruneWorktree {
@@ -98,6 +108,19 @@ pub(crate) fn folder_left(path: &Path) -> Option<String> {
         .map(|folder| format!("{folder}, so Reclaim cannot check what it holds."))
 }
 
+/// Another repo or worktree inside the folder of `item`, if the last search
+/// found one there. Neither git nor a backup would keep it.
+fn repo_inside<'a>(item: &Item, found: &'a [Item]) -> Option<&'a Path> {
+    found
+        .iter()
+        .filter(|other| {
+            other.kind == "git-repo"
+                || matches!(State::of(&other.kind), Some(State::Linked | State::Orphan))
+        })
+        .map(|other| other.path.as_path())
+        .find(|path| *path != item.path && path.starts_with(&item.path))
+}
+
 /// A linked worktree is removed with `git worktree remove`. One that is not
 /// safe to delete is high risk and backed up first. One that is locked, or
 /// that a process or a chat works in, is kept.
@@ -109,6 +132,9 @@ fn linked(
 ) -> Result<Cleaning, String> {
     let git = git.ok_or(NO_GIT)?;
     let link = worktree::link(&item.path).ok_or("It is no longer a git worktree.")?;
+    if item.path.join(".gitmodules").exists() {
+        return Err("It has submodules, whose files and commits a backup cannot save.".to_owned());
+    }
     if link.record.join("locked").exists() {
         return Err("It is locked. Run git worktree unlock first to remove it.".to_owned());
     }
@@ -161,8 +187,15 @@ fn linked(
 }
 
 /// Git no longer knows an orphan, so it can only be deleted like any folder,
-/// and nothing can back it up.
-fn orphan(item: &Item) -> Cleaning {
+/// and nothing can back it up. One whose repo is on a disk that is not
+/// connected is kept: its repo still knows it.
+fn orphan(item: &Item) -> Result<Cleaning, String> {
+    if worktree::link(&item.path).is_some_and(|link| worktree::on_missing_disk(&link.record)) {
+        return Err(
+            "Its repo is on a disk that is not connected. Connect it to check this worktree."
+                .to_owned(),
+        );
+    }
     let mut notes = vec![
         "Git no longer knows this folder, so Reclaim cannot back up what it holds. \
          Everything in it is deleted, ignored files too."
@@ -177,12 +210,12 @@ fn orphan(item: &Item) -> Cleaning {
                 FactValue::Bytes(_) => None,
             }),
     );
-    Cleaning {
+    Ok(Cleaning {
         action: StepAction::Delete,
         risk: Risk::High,
         identity: None,
         notes,
-    }
+    })
 }
 
 /// What the worktree at `path` has checked out: its branch, if any, and its
@@ -242,7 +275,7 @@ fn ignored_note(facts: &Facts, path: &Path, regenerated: &[Regenerated]) -> Opti
 pub(crate) fn back_up(git: &Git, repo: &Path, path: &Path) -> Result<Backup, String> {
     let link = worktree::link(path).ok_or("It is no longer a git worktree.")?;
     let index = link.record.join("reclaim-backup-index");
-    let saved = save(git, path, &index);
+    let saved = save(git, path, &link.record.join("index"), &index);
     let _ = fs::remove_file(&index);
     let commit = saved?;
     let date = git.run(
@@ -257,7 +290,7 @@ pub(crate) fn back_up(git: &Git, repo: &Path, path: &Path) -> Result<Backup, Str
         &[],
         TIME_LIMIT,
     )?;
-    let reference = format!("{BACKUPS}/{}/{date}", ref_name(path));
+    let reference = format!("{BACKUPS}/{}/{date}-{}", ref_name(path), &commit[..7]);
     // An empty old value makes git refuse to replace a backup with the same name.
     git.run(
         path,
@@ -276,11 +309,31 @@ pub(crate) fn back_up(git: &Git, repo: &Path, path: &Path) -> Result<Backup, Str
     })
 }
 
-/// Builds the backup commit with `index` and returns its id.
-fn save(git: &Git, path: &Path, index: &Path) -> Result<String, String> {
+/// Builds the backup commit with `index`, starting from a copy of the
+/// worktree's own index at `own` so git hashes only the files that changed,
+/// and returns its id.
+fn save(git: &Git, path: &Path, own: &Path, index: &Path) -> Result<String, String> {
     let with_index = [("GIT_INDEX_FILE", index.as_os_str())];
-    git.run(path, &["read-tree", "HEAD"], &with_index, TIME_LIMIT)?;
+    if fs::copy(own, index).is_err() {
+        git.run(path, &["read-tree", "HEAD"], &with_index, TIME_LIMIT)?;
+    }
     git.run(path, &["add", "--all"], &with_index, TIME_LIMIT)?;
+    // Git saves another repo inside it as one commit id, not its files.
+    let entries = git.run(
+        path,
+        &["ls-files", "--stage", "-z"],
+        &with_index,
+        TIME_LIMIT,
+    )?;
+    if let Some(inner) = entries
+        .split('\0')
+        .find_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t'))
+    {
+        return Err(format!(
+            "It holds another repo at {}, whose files and commits a backup cannot save.",
+            inner.1
+        ));
+    }
     let tree = git.run(path, &["write-tree"], &with_index, TIME_LIMIT)?;
     let reclaim = OsStr::new("Reclaim");
     let email = OsStr::new("reclaim@localhost");
@@ -507,6 +560,8 @@ mod tests {
                 .reference
                 .starts_with("refs/reclaim/backups/wt-dirty/")
         );
+        let saved = output(&app, &["rev-parse", &backup.reference]);
+        assert!(backup.reference.ends_with(&format!("-{}", &saved[..7])));
         assert_eq!(
             output(&app, &["ls-tree", "-r", "--name-only", &backup.reference]),
             ".gitignore\nnotes.md\npackage.json\nreadme.md"
@@ -642,6 +697,135 @@ mod tests {
                 .notes
                 .iter()
                 .any(|note| note.starts_with("Git ignores .env,")),
+            "{:?}",
+            plan.steps[0].notes
+        );
+    }
+
+    #[test]
+    fn keeps_a_worktree_that_holds_another_worktree_or_has_submodules() {
+        let platform = FakePlatform::with_git();
+        let (app, worktrees) = repo_with_worktrees(&platform, &["outer", "modules"]);
+        let inner = worktrees[0].join("inner");
+        git(
+            &app,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "inner",
+                inner.to_str().unwrap(),
+            ],
+        );
+        fs::write(worktrees[1].join(".gitmodules"), "").unwrap();
+        let registry = registry(platform);
+        let ids: Vec<ItemId> = worktrees.iter().map(|path| worktree_id(path)).collect();
+
+        let plan = crate::plan(&registry, &ids).unwrap();
+
+        let reasons: Vec<&str> = plan
+            .left_out
+            .iter()
+            .map(|left| left.reason.as_str())
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                format!(
+                    "It holds {}, which would be deleted with it. Remove that one first.",
+                    inner.display()
+                )
+                .as_str(),
+                "It has submodules, whose files and commits a backup cannot save.",
+            ]
+        );
+        assert!(inner.exists());
+    }
+
+    #[test]
+    fn keeps_a_worktree_with_a_repo_inside_that_a_backup_cannot_save() {
+        let platform = FakePlatform::with_git();
+        let (app, worktrees) = repo_with_worktrees(&platform, &["cloned"]);
+        let wt = &worktrees[0];
+        let registry = registry(platform);
+        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let nested = wt.join("vendor");
+        fs::create_dir(&nested).unwrap();
+        git(&nested, &["init", "--quiet"]);
+        git(
+            &nested,
+            &["commit", "--quiet", "--allow-empty", "-m", "by hand"],
+        );
+
+        let outcome = execute(&registry, &approve(&plan));
+
+        assert_eq!(
+            outcome.steps[0].result,
+            StepResult::Skipped {
+                reason: "Reclaim could not back it up, so it kept it. It holds another repo at \
+                         vendor, whose files and commits a backup cannot save."
+                    .to_owned()
+            }
+        );
+        assert!(nested.join(".git").exists());
+        assert_eq!(output(&app, &["for-each-ref", "refs/reclaim"]), "");
+    }
+
+    #[test]
+    fn says_how_to_repair_a_worktree_that_moved_inside_its_repo() {
+        let platform = FakePlatform::with_git();
+        let (app, _) = repo_with_worktrees(&platform, &[]);
+        fs::write(app.join(".gitignore"), ".env\nnode_modules\ninner\n").unwrap();
+        git(&app, &["commit", "--quiet", "-am", "ignore inner"]);
+        let inner = app.join("inner");
+        git(
+            &app,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "inner",
+                inner.to_str().unwrap(),
+            ],
+        );
+        let moved = platform.root.join("moved-app");
+        fs::rename(&app, &moved).unwrap();
+        let registry = registry(platform);
+        let inner = moved.join("inner");
+
+        let plan = crate::plan(&registry, &[ItemId::new("orphan-worktree", &inner)]).unwrap();
+
+        let repair = plan.steps[0]
+            .notes
+            .iter()
+            .find(|note| note.contains("worktree repair"))
+            .unwrap_or_else(|| panic!("{:?}", plan.steps[0].notes));
+        let command = repair.split("run: ").nth(1).unwrap();
+        let repaired = Command::new("sh").args(["-c", command]).status().unwrap();
+        assert!(repaired.success(), "{command}");
+        assert_eq!(output(&inner, &["branch", "--show-current"]), "inner");
+    }
+
+    #[test]
+    fn warns_about_an_ignored_venv_that_may_hold_packages_installed_by_hand() {
+        let platform = FakePlatform::with_git();
+        let (_, worktrees) = repo_with_worktrees(&platform, &["python"]);
+        let wt = &worktrees[0];
+        fs::write(wt.join(".gitignore"), ".env\nnode_modules\n.venv\n").unwrap();
+        fs::write(wt.join("pyproject.toml"), "").unwrap();
+        fs::create_dir_all(wt.join(".venv/lib")).unwrap();
+        fs::write(wt.join(".venv/lib/by-hand.py"), "").unwrap();
+        let registry = registry(platform);
+
+        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+
+        assert!(
+            plan.steps[0]
+                .notes
+                .iter()
+                .any(|note| note.starts_with("Git ignores .venv/,")),
             "{:?}",
             plan.steps[0].notes
         );

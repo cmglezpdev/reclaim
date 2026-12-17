@@ -83,7 +83,7 @@ pub(crate) fn link(dir: &Path) -> Option<Link> {
 
 /// Whether `path` is on a disk macOS would mount in `/Volumes` that is not
 /// mounted now.
-fn on_missing_disk(path: &Path) -> bool {
+pub(crate) fn on_missing_disk(path: &Path) -> bool {
     path.strip_prefix("/Volumes")
         .ok()
         .and_then(|inside| inside.iter().next())
@@ -203,20 +203,31 @@ pub(crate) fn find_moved_repos(items: &mut [Item]) {
         .iter_mut()
         .filter(|item| State::of(&item.kind) == Some(State::Orphan))
     {
+        let git_file = item.path.join(".git");
         // Spelled as git wrote it or through a symlink, such as /tmp.
-        let Ok(git_file) = fs::canonicalize(item.path.join(".git")) else {
+        let Ok(canonical) = fs::canonicalize(&git_file) else {
             continue;
         };
+        let old = link(&item.path);
         let moved = repos.iter().find(|repo| {
             fs::read_dir(repo.join(".git/worktrees"))
                 .into_iter()
                 .flatten()
                 .flatten()
                 .any(|record| {
-                    fs::read_to_string(record.path().join("gitdir")).is_ok_and(|text| {
-                        fs::canonicalize(record.path().join(text.trim_end()))
-                            .is_ok_and(|named| named == git_file)
-                    })
+                    let Ok(text) = fs::read_to_string(record.path().join("gitdir")) else {
+                        return false;
+                    };
+                    let named = record.path().join(text.trim_end());
+                    // A worktree inside its repo moves with it, so the record
+                    // still names it inside the old folder.
+                    let moved_with = old.as_ref().is_some_and(|old| {
+                        old.record.file_name() == Some(&record.file_name())
+                            && named.strip_prefix(&old.repo).ok().is_some_and(|inside| {
+                                git_file.strip_prefix(repo).ok() == Some(inside)
+                            })
+                    });
+                    moved_with || fs::canonicalize(&named).is_ok_and(|named| named == canonical)
                 })
         });
         if let Some(repo) = moved {

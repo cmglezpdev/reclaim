@@ -205,11 +205,13 @@ impl Detector for BuildJunk {
 }
 
 impl JunkEntry {
-    pub(crate) fn regenerated(&self) -> Regenerated {
-        Regenerated {
+    /// What it names, if a tool brings it all back. Junk that may hold
+    /// something made by hand, such as a Python venv, is left out.
+    pub(crate) fn regenerated(&self) -> Option<Regenerated> {
+        (self.risk == Risk::Low).then(|| Regenerated {
             names: self.names.clone(),
             next_to: self.next_to.clone(),
-        }
+        })
     }
 
     fn item(&self, project: &Path, folder: &OsStr) -> Item {
