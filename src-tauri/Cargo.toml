@@ -27,6 +27,11 @@ specta-typescript = "0.0.16"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 specta = "=2.0.0-rc.29"
 
+[features]
+# Reads `RECLAIM_UPDATE_FEED`, to test an update against a local feed.
+# Never on in a shipped build.
+update-feed-override = []
+
 [dev-dependencies]
 # Real network errors for the tests of `updates::errors`, with the TLS
 # provider the plugin installs before its first request.

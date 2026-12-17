@@ -18,6 +18,9 @@ pub fn error_message(error: &Error) -> String {
         Error::Reqwest(error) if error.is_connect() || error.is_request() || error.is_body() => {
             "Couldn't reach the update server.".to_owned()
         }
+        // The plugin drops the status of a failed check, such as a 404, a 503
+        // or a rate limit.
+        Error::ReleaseNotFound => "The update server answered with an error.".to_owned(),
         // The plugin reports an HTTP error on the download only as text, such
         // as "Download request failed with status: 404 Not Found".
         Error::Network(message) => match status_code(message) {
@@ -117,6 +120,14 @@ mod tests {
         let error = Error::Network("Download request failed with status: 404 Not Found".to_owned());
 
         assert_eq!(error_message(&error), "The update server answered 404.");
+    }
+
+    #[test]
+    fn a_feed_the_server_did_not_send_is_an_error() {
+        assert_eq!(
+            error_message(&Error::ReleaseNotFound),
+            "The update server answered with an error."
+        );
     }
 
     #[test]

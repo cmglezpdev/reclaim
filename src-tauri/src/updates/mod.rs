@@ -8,22 +8,26 @@
 mod errors;
 mod state;
 
+use std::ffi::OsString;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, TryLockError};
+use std::sync::{
+    Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError,
+};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use specta::Type;
 use tauri::{AppHandle, Manager, Url};
-use tauri_plugin_updater::{Error, Update, UpdaterExt};
+use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_specta::Event;
 
 use errors::error_message;
 use state::{Release, UnsupportedReason, UpdateEvent, UpdateState, parse_release_notes};
 
 /// Points a release build at another feed, such as a local server, to test
-/// an update. A value that is not a URL fails the check: it never falls back
-/// to the real feed.
+/// an update. Read only by a build with the `update-feed-override` feature,
+/// so a shipped copy ignores it. A value that is not a URL fails the check:
+/// it never falls back to the real feed.
 const FEED_OVERRIDE: &str = "RECLAIM_UPDATE_FEED";
 
 /// How long a check or a download may wait to connect, or for its next bytes,
@@ -36,19 +40,54 @@ const FOCUS_CHECK_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// How often the page hears about download progress.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Lets an update wait for a running cleanup before it replaces the app.
+/// How often an update that waits for cleanups looks again.
+const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Lets an update wait for running cleanups before it replaces the app.
 ///
 /// Each cleanup holds it for reading while it runs. The install takes it for
-/// writing, so it starts only when no cleanup runs, and a cleanup that starts
-/// during the install waits for it.
+/// writing only once no cleanup runs, and never queues for it: a queued
+/// writer would block the next cleanup until the app restarts. A cleanup
+/// asked for during the install is refused.
 #[derive(Default)]
 pub struct Cleanups(RwLock<()>);
 
+/// Why a cleanup did not start.
+#[derive(Debug, Clone, Serialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum CleanupRefused {
+    /// An update is replacing the app, which then restarts.
+    UpdateInstalling,
+}
+
 impl Cleanups {
-    /// Marks a cleanup as running until the guard is dropped.
-    pub fn start(&self) -> RwLockReadGuard<'_, ()> {
-        // The lock guards no data, so a panic while it was held broke nothing.
-        self.0.read().unwrap_or_else(PoisonError::into_inner)
+    /// Marks a cleanup as running until the guard is dropped, unless an
+    /// update is being installed.
+    pub fn start(&self) -> Result<RwLockReadGuard<'_, ()>, CleanupRefused> {
+        match self.0.try_read() {
+            Ok(guard) => Ok(guard),
+            // The lock guards no data, so a panic while it was held broke nothing.
+            Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => Err(CleanupRefused::UpdateInstalling),
+        }
+    }
+
+    /// Takes the lock for the install, and calls `on_wait` once if a cleanup
+    /// is running. Blocks until no cleanup runs.
+    fn wait_until_idle(&self, on_wait: impl FnOnce()) -> RwLockWriteGuard<'_, ()> {
+        let mut on_wait = Some(on_wait);
+        loop {
+            match self.0.try_write() {
+                Ok(guard) => return guard,
+                Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    if let Some(on_wait) = on_wait.take() {
+                        on_wait();
+                    }
+                    std::thread::sleep(CLEANUP_POLL_INTERVAL);
+                }
+            }
+        }
     }
 }
 
@@ -91,11 +130,11 @@ impl Updates {
     }
 }
 
-/// Lets a release build reach a plain `http` feed when `RECLAIM_UPDATE_FEED`
+/// Lets a test build reach a plain `http` feed when `RECLAIM_UPDATE_FEED`
 /// is set, so an update can be tested against a local server. The real feed
 /// is `https`, and without the override nothing changes.
 pub fn allow_insecure_feed_override(context: &mut tauri::Context) {
-    if std::env::var_os(FEED_OVERRIDE).is_none() {
+    if feed_override().is_none() {
         return;
     }
     if let Some(serde_json::Value::Object(updater)) =
@@ -135,9 +174,11 @@ pub fn check(app: &AppHandle) {
                 app.state::<Updates>().lock().update = Some(update);
                 UpdateEvent::Available { release }
             }
-            // The feed answers 404 until the first release that has one, and
-            // the plugin reports any status but success as `ReleaseNotFound`.
-            Ok(None) | Err(Error::ReleaseNotFound) => UpdateEvent::NotAvailable {
+            // The plugin reports any status but success as `ReleaseNotFound`,
+            // so a 404 is as much a failure as a 503 or a rate limit. Every
+            // published release has a feed: the release stays a draft until
+            // `latest.json` is uploaded.
+            Ok(None) => UpdateEvent::NotAvailable {
                 checked_at: now_millis(),
             },
             Err(error) => UpdateEvent::Failed {
@@ -208,23 +249,20 @@ pub fn install(app: &AppHandle) {
 /// and restarts it. Blocks, so it runs on a thread of its own.
 fn install_when_idle(app: &AppHandle, update: &Update, bytes: &[u8]) {
     let cleanups = app.state::<Cleanups>();
+    let mut waited = false;
     // Held until the app restarts, or until the install fails.
-    let _no_cleanup = match cleanups.0.try_write() {
-        Ok(guard) => {
-            dispatch(app, UpdateEvent::Downloaded { busy: false });
-            guard
-        }
-        Err(TryLockError::Poisoned(poisoned)) => {
-            dispatch(app, UpdateEvent::Downloaded { busy: false });
-            poisoned.into_inner()
-        }
-        Err(TryLockError::WouldBlock) => {
-            dispatch(app, UpdateEvent::Downloaded { busy: true });
-            let guard = cleanups.0.write().unwrap_or_else(PoisonError::into_inner);
-            dispatch(app, UpdateEvent::CleanupFinished);
-            guard
-        }
-    };
+    let _no_cleanup = cleanups.wait_until_idle(|| {
+        waited = true;
+        dispatch(app, UpdateEvent::Downloaded { busy: true });
+    });
+    dispatch(
+        app,
+        if waited {
+            UpdateEvent::CleanupFinished
+        } else {
+            UpdateEvent::Downloaded { busy: false }
+        },
+    );
 
     // On macOS, `install` swaps the new bundle in with one rename, and asks
     // for an administrator password when the user cannot write there.
@@ -241,8 +279,19 @@ fn install_when_idle(app: &AppHandle, update: &Update, bytes: &[u8]) {
     }
 }
 
+/// The feed `RECLAIM_UPDATE_FEED` names, in a build with the
+/// `update-feed-override` feature. Any process that can set the app's
+/// environment could otherwise point a shipped copy at a feed of its own.
+fn feed_override() -> Option<OsString> {
+    if cfg!(feature = "update-feed-override") {
+        std::env::var_os(FEED_OVERRIDE)
+    } else {
+        None
+    }
+}
+
 /// Builds an updater for the configured feed, or for `RECLAIM_UPDATE_FEED`
-/// when it is set, and checks it.
+/// in a test build, and checks it.
 async fn find_update(app: &AppHandle) -> tauri_plugin_updater::Result<Option<Update>> {
     let mut builder = app
         .updater_builder()
@@ -253,7 +302,7 @@ async fn find_update(app: &AppHandle) -> tauri_plugin_updater::Result<Option<Upd
                 .connect_timeout(STALL_LIMIT)
                 .read_timeout(STALL_LIMIT)
         });
-    if let Some(feed) = std::env::var_os(FEED_OVERRIDE) {
+    if let Some(feed) = feed_override() {
         let feed: Url = feed.to_string_lossy().parse()?;
         builder = builder.endpoints(vec![feed])?;
     }
@@ -312,4 +361,50 @@ fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn a_cleanup_is_refused_while_an_update_installs() {
+        let cleanups = Cleanups::default();
+        let _installing = cleanups.wait_until_idle(|| panic!("no cleanup is running"));
+
+        assert!(matches!(
+            cleanups.start(),
+            Err(CleanupRefused::UpdateInstalling)
+        ));
+    }
+
+    #[test]
+    fn a_waiting_update_lets_new_cleanups_start_and_waits_for_them() {
+        let cleanups = Cleanups::default();
+        let cleanups = &cleanups;
+        let first = cleanups.start().unwrap();
+        let (waiting, update_waits) = mpsc::channel();
+
+        std::thread::scope(|scope| {
+            let install = scope.spawn(move || {
+                let _installing = cleanups.wait_until_idle(|| waiting.send(()).unwrap());
+            });
+            update_waits.recv().unwrap();
+
+            let second = cleanups
+                .start()
+                .expect("a cleanup starts while the update waits");
+            drop(first);
+            std::thread::sleep(CLEANUP_POLL_INTERVAL * 3);
+            assert!(
+                !install.is_finished(),
+                "the update waits for the second cleanup"
+            );
+
+            drop(second);
+            install.join().unwrap();
+        });
+    }
 }

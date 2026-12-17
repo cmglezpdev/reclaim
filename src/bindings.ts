@@ -51,7 +51,8 @@ export const commands = {
 	 * Never trusts a plan from the page: it takes only ids, and what each item
 	 * was when the user reviewed the plan, to skip items that changed since.
 	 * 
-	 * An update that is ready to install waits until the cleanup ends.
+	 * An update that is ready to install waits until the cleanup ends. While an
+	 * update replaces the app, the cleanup is refused and nothing is cleaned.
 	 */
 	executePlan: (steps: Approved[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { steps }, options),
 	/** What the updater is doing, and the version that is running. */
@@ -168,6 +169,11 @@ export type Check = {
 	safety: Safety,
 	text: string,
 };
+
+/**  Why a cleanup did not start. */
+export type CleanupRefused = 
+/**  An update is replacing the app, which then restarts. */
+{ type: "updateInstalling" };
 
 /**  A labeled piece of information about an item. */
 export type Fact = {

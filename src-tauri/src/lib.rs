@@ -13,7 +13,7 @@ use reclaim_core::{
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
-use updates::{Cleanups, UpdateChanged, UpdateSnapshot, Updates};
+use updates::{CleanupRefused, Cleanups, UpdateChanged, UpdateSnapshot, Updates};
 
 /// Searches the home folder for repos, worktrees and projects again, then
 /// returns every item the engine knows about.
@@ -103,15 +103,16 @@ fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Plan,
 /// Never trusts a plan from the page: it takes only ids, and what each item
 /// was when the user reviewed the plan, to skip items that changed since.
 ///
-/// An update that is ready to install waits until the cleanup ends.
+/// An update that is ready to install waits until the cleanup ends. While an
+/// update replaces the app, the cleanup is refused and nothing is cleaned.
 #[tauri::command(async)]
 fn execute_plan(
     registry: State<'_, Registry>,
     cleanups: State<'_, Cleanups>,
     steps: Vec<Approved>,
-) -> Outcome {
-    let _running = cleanups.start();
-    execute(&registry, &steps)
+) -> Result<Outcome, CleanupRefused> {
+    let _running = cleanups.start()?;
+    Ok(execute(&registry, &steps))
 }
 
 /// What the updater is doing, and the version that is running.

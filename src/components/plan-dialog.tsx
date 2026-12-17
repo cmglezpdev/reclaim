@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+  type CleanupRefused,
   commands,
   type Item,
   type ItemId,
@@ -43,6 +44,15 @@ function isPlanError(error: unknown): error is PlanError {
     error !== null &&
     "type" in error &&
     error.type === "bulkHighRisk"
+  );
+}
+
+function isCleanupRefused(error: unknown): error is CleanupRefused {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "updateInstalling"
   );
 }
 
@@ -106,6 +116,15 @@ export function PlanDialog({
           .map((step) => step.id),
       );
     } catch (error) {
+      if (isCleanupRefused(error)) {
+        setStage({
+          step: "failed",
+          title: "Nothing was cleaned",
+          message:
+            "Reclaim is installing an update and will restart. Clean again after it opens.",
+        });
+        return;
+      }
       setStage({
         step: "failed",
         title: "Some items may have been cleaned",

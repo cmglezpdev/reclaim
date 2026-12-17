@@ -130,9 +130,16 @@ impl UpdateState {
         let next = match (self, event) {
             (State::Unsupported { .. }, _) => return None,
 
-            (State::Idle { .. } | State::Available { .. } | State::Error { .. }, Event::Check) => {
-                State::Checking
-            }
+            // A known release stays: a check from it, such as the one when
+            // the window gains focus, would drop it, and lose it if it failed.
+            (
+                State::Idle { .. }
+                | State::Error {
+                    retry: Retry::Check,
+                    ..
+                },
+                Event::Check,
+            ) => State::Checking,
             (State::Checking, Event::NotAvailable { checked_at }) => State::Idle {
                 checked_at: Some(checked_at),
             },
@@ -274,6 +281,15 @@ mod tests {
     fn a_second_check_waits_for_the_first() {
         assert_eq!(UpdateState::Checking.transition(UpdateEvent::Check), None);
         assert_eq!(downloading().transition(UpdateEvent::Check), None);
+    }
+
+    #[test]
+    fn a_check_keeps_a_release_already_found() {
+        let available = UpdateState::Available { release: release() };
+        let download_failed = run(downloading(), vec![failed()]);
+
+        assert_eq!(available.transition(UpdateEvent::Check), None);
+        assert_eq!(download_failed.transition(UpdateEvent::Check), None);
     }
 
     #[test]

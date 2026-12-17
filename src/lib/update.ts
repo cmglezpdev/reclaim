@@ -12,10 +12,10 @@ export function updateButtonView(state: UpdateState) {
         : "release" in state
           ? ("update" as const)
           : null,
+    // Rust ignores a check while a release is known, so it is not lost.
     canCheck:
       state.kind === "idle" ||
-      state.kind === "available" ||
-      state.kind === "error",
+      (state.kind === "error" && state.retry.kind === "check"),
     popover: "release" in state || state.kind === "error",
   };
 }
