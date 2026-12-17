@@ -100,11 +100,12 @@ locate: Locate } |
 
 /**
  *  A step of a plan the user approved: its item, and what the plan said
- *  the item was.
+ *  the item was and what the user should know about it.
  */
 export type Approved = {
 	id: ItemId,
 	identity?: string | null,
+	notes: string[],
 };
 
 /**

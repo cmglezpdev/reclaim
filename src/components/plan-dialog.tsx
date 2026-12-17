@@ -97,7 +97,7 @@ export function PlanDialog({
     setStage({ step: "cleaning", plan });
     try {
       const outcome = await commands.executePlan(
-        plan.steps.map(({ id, identity }) => ({ id, identity })),
+        plan.steps.map(({ id, identity, notes }) => ({ id, identity, notes })),
       );
       setStage({ step: "done", plan, outcome });
       onCleaned(
