@@ -44,5 +44,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU4OUVBQTkxMUNGNzNEQTAKUldTZ1BmY2NrYXFlNlBIT0kzcUk5T2hjUDFhc2lrUDBvOTYxNWFHNHZvTU1UaGE2UmVwVW1JL2wK",
+      "endpoints": [
+        "https://github.com/cmglezpdev/reclaim/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

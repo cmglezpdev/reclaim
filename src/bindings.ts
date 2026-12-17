@@ -50,8 +50,28 @@ export const commands = {
 	 * 
 	 * Never trusts a plan from the page: it takes only ids, and what each item
 	 * was when the user reviewed the plan, to skip items that changed since.
+	 * 
+	 * An update that is ready to install waits until the cleanup ends.
 	 */
 	executePlan: (steps: Approved[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { steps }, options),
+	/** What the updater is doing, and the version that is running. */
+	getUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateSnapshot>("get_update", undefined, options),
+	/**
+	 * Checks the update feed for a newer version. Returns at once; the result
+	 * comes as an `UpdateChanged` event.
+	 */
+	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("check_for_update", undefined, options),
+	/**
+	 * Downloads the newer version the last check found, then installs it and
+	 * restarts Reclaim once no cleanup is running. Returns at once; progress
+	 * comes as `UpdateChanged` events.
+	 */
+	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("install_update", undefined, options),
+};
+
+/** Events */
+export const events = {
+	updateChanged: makeEvent<UpdateChanged, UpdateChanged>("update-changed"),
 };
 
 /** Built-in Tauri events */
@@ -226,6 +246,12 @@ export type Locate = {
 	subfolder?: string | null,
 };
 
+/**  One `### Title` of the release notes and its `* item` lines. */
+export type NoteSection = {
+	title: string,
+	items: string[],
+};
+
 /**  What running a plan did. */
 export type Outcome = {
 	steps: StepOutcome[],
@@ -272,6 +298,15 @@ export type PlanStep = {
 	 */
 	notes: string[],
 };
+
+/**  A newer version on the update feed, and what changed in it. */
+export type Release = {
+	version: string,
+	notes: NoteSection[],
+};
+
+/**  What a failed step can try again. */
+export type Retry = { kind: "check" } | { kind: "download"; release: Release };
 
 /**  How much the user could lose by removing an item. */
 export type Risk = "low" | "medium" | "high";
@@ -349,6 +384,41 @@ export type Timestamp = number;
  *  Commands run directly, never through a shell.
  */
 export type ToolCommand = string[];
+
+/**  Why this copy of Reclaim cannot update itself. */
+export type UnsupportedReason = 
+/**  A debug build, run with `pnpm tauri dev`. */
+"development" | 
+/**
+ *  macOS runs the app from a place the update cannot replace: a quarantined
+ *  copy that macOS moved to a random read-only folder, or the disk image.
+ */
+"readOnlyLocation";
+
+/**  Sent to the page each time the update state changes. */
+export type UpdateChanged = UpdateState;
+
+/**  What `get_update` returns: the state, and the version that is running. */
+export type UpdateSnapshot = {
+	state: UpdateState,
+	version: string,
+};
+
+/**  Everything the update button can show. */
+export type UpdateState = 
+/**  Never changes: no event applies. */
+{ kind: "unsupported"; reason: UnsupportedReason } | 
+/**
+ *  No update known. `checked_at` is when the last check ended, in
+ *  milliseconds since 1970 UTC, or `None` before the first one.
+ */
+{ kind: "idle"; checkedAt?: number | null } | { kind: "checking" } | { kind: "available"; release: Release } | 
+/**  `total` is `None` when the server does not say how big the update is. */
+{ kind: "downloading"; release: Release; received: number; total?: number | null } | 
+/**  Downloaded, and a cleanup is running. Restarting waits for it to end. */
+{ kind: "waiting"; release: Release } | 
+/**  Replacing the app, then restarting it. */
+{ kind: "installing"; release: Release } | { kind: "error"; message: string; retry: Retry };
 
 /**
  *  Whether removing an item is safe, and the checks that decided it.

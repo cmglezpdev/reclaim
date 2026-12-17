@@ -17,8 +17,18 @@ tauri-build = { version = "2", features = [] }
 reclaim-core = { path = "../crates/core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+# `configure_client` hands over the plugin's `reqwest` builder, which a minor
+# release of the plugin may change, so only patch releases are allowed.
+tauri-plugin-updater = "~2.14.1"
+rustix = { version = "1.1.6", features = ["fs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 specta-typescript = "0.0.16"
-tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
+tauri-specta = { version = "=2.0.0-rc.30", features = ["derive", "typescript"] }
 specta = "=2.0.0-rc.29"
+
+[dev-dependencies]
+# Real network errors for the tests of `updates::errors`, with the TLS
+# provider the plugin installs before its first request.
+reqwest = { version = "0.13", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }

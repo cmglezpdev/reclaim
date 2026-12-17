@@ -1,4 +1,7 @@
-//! Thin layer: each command calls into `reclaim_core` and returns the result.
+//! Thin layer: each command calls into `reclaim_core` or the updater in
+//! `updates`, and returns the result.
+
+mod updates;
 
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -8,8 +11,9 @@ use reclaim_core::{
     plan, scan,
 };
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
-use tauri_specta::{Builder, collect_commands};
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_specta::{Builder, collect_commands, collect_events};
+use updates::{Cleanups, UpdateChanged, UpdateSnapshot, Updates};
 
 /// Searches the home folder for repos, worktrees and projects again, then
 /// returns every item the engine knows about.
@@ -98,9 +102,37 @@ fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Plan,
 ///
 /// Never trusts a plan from the page: it takes only ids, and what each item
 /// was when the user reviewed the plan, to skip items that changed since.
+///
+/// An update that is ready to install waits until the cleanup ends.
 #[tauri::command(async)]
-fn execute_plan(registry: State<'_, Registry>, steps: Vec<Approved>) -> Outcome {
+fn execute_plan(
+    registry: State<'_, Registry>,
+    cleanups: State<'_, Cleanups>,
+    steps: Vec<Approved>,
+) -> Outcome {
+    let _running = cleanups.start();
     execute(&registry, &steps)
+}
+
+/// What the updater is doing, and the version that is running.
+#[tauri::command(async)]
+fn get_update(app: AppHandle) -> UpdateSnapshot {
+    updates::snapshot(&app)
+}
+
+/// Checks the update feed for a newer version. Returns at once; the result
+/// comes as an `UpdateChanged` event.
+#[tauri::command(async)]
+fn check_for_update(app: AppHandle) {
+    updates::check(&app);
+}
+
+/// Downloads the newer version the last check found, then installs it and
+/// restarts Reclaim once no cleanup is running. Returns at once; progress
+/// comes as `UpdateChanged` events.
+#[tauri::command(async)]
+fn install_update(app: AppHandle) {
+    updates::install(&app);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -113,8 +145,12 @@ pub fn run() {
             reveal_item,
             start_engine,
             plan_actions,
-            execute_plan
+            execute_plan,
+            get_update,
+            check_for_update,
+            install_update
         ])
+        .events(collect_events![UpdateChanged])
         // Sizes stay far below 2^53, so `number` is exact.
         .dangerously_cast_bigints_to_number()
         // Each type has one shape both ways, so one TypeScript type is enough.
@@ -130,32 +166,48 @@ pub fn run() {
 
     let registry = Registry::with_defaults().expect("failed to start the Reclaim engine");
 
-    #[allow(unused_mut)]
     let mut context = tauri::generate_context!();
-    #[allow(unused_mut)]
-    let mut app = tauri::Builder::default();
+    updates::allow_insecure_feed_override(&mut context);
 
     // Debug builds started with `RECLAIM_BACKGROUND=1` never take focus:
     // no Dock icon, and the window opens behind the app in front.
     // The page keeps running while other windows cover it.
     #[cfg(all(debug_assertions, target_os = "macos"))]
-    if std::env::var_os("RECLAIM_BACKGROUND").is_some() {
+    let background = std::env::var_os("RECLAIM_BACKGROUND").is_some();
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    if background {
         for window in &mut context.config_mut().app.windows {
             window.focus = false;
             window.background_throttling =
                 Some(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
         }
-        app = app.setup(|app| {
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            Ok(())
-        });
     }
 
     // `reveal_item` calls the opener crate directly, so its plugin is not
     // registered: the plugin would add a link handler the webview may not use.
-    app.manage(registry)
+    // The updater plugin is registered for Rust only: the webview has no
+    // `updater:*` permission.
+    tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(registry)
         .manage(LatestScan::default())
+        .manage(Cleanups::default())
+        .manage(Updates::new())
         .invoke_handler(builder.invoke_handler())
+        .setup(move |app| {
+            #[cfg(all(debug_assertions, target_os = "macos"))]
+            if background {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            builder.mount_events(app)?;
+            updates::check(app.handle());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::Focused(true) = event {
+                updates::check_if_stale(window.app_handle());
+            }
+        })
         .run(context)
         .expect("error while running tauri application");
 }
