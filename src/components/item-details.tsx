@@ -135,7 +135,9 @@ export function ItemDetails({
             <SheetFooter>
               {item.actions.some(
                 (action) =>
-                  action.type === "delete" || action.type === "runTool",
+                  action.type === "delete" ||
+                  action.type === "runTool" ||
+                  action.type === "removeWorktree",
               ) && (
                 <Button onClick={() => onClean(item)}>
                   <SparklesIcon />

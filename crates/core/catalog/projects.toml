@@ -191,7 +191,7 @@ names = [
 paths.macos = ["~/Library", "~/.Trash"]
 
 [worktrees]
-ignore_changes = [".watchman-cookie-*", ".pnpm-store"]
+ignore_changes = [".watchman-cookie-*", ".pnpm-store", ".DS_Store"]
 
 [[worktrees.creator]]
 name = "T3 Code"

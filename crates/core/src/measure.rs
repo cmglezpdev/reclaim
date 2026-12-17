@@ -27,6 +27,8 @@ pub struct Measurement {
     /// Folders inside that belong to another volume, such as a disk mounted
     /// there. The walk does not enter them.
     pub other_volumes: u64,
+    /// Repos and worktrees inside: each `.git` below the folder's own.
+    pub repos: u64,
 }
 
 /// What a scan reports while it measures items.
@@ -129,6 +131,7 @@ fn measure_every(
         total.files += measurement.files;
         total.unreadable += measurement.unreadable;
         total.other_volumes += measurement.other_volumes;
+        total.repos += measurement.repos;
     }
     let skip: HashSet<PathBuf> = inner.iter().map(|(path, _)| path.clone()).collect();
     let root_metadata = match fs::metadata(root) {
@@ -186,6 +189,9 @@ fn measure_every(
             .is_some_and(|children| children.error().is_some());
         if unreadable_folder {
             total.unreadable += 1;
+        }
+        if entry.depth > 1 && entry.file_name == ".git" {
+            total.repos += 1;
         }
         let Some(metadata) = &entry.client_state else {
             // The entry vanished or could not be read after it was listed.
@@ -261,7 +267,8 @@ mod tests {
                 size: Bytes(100),
                 files: 4,
                 unreadable: 0,
-                other_volumes: 0
+                other_volumes: 0,
+                repos: 0
             }
         );
     }
@@ -314,7 +321,8 @@ mod tests {
                 size: Bytes(10),
                 files: 1,
                 unreadable: 1,
-                other_volumes: 0
+                other_volumes: 0,
+                repos: 0
             }
         );
     }

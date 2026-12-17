@@ -171,4 +171,6 @@ pub enum ActionKind {
     Unavailable {
         reason: String,
     },
+    /// Remove a git worktree with git, so its repo forgets it too.
+    RemoveWorktree,
 }

@@ -16,12 +16,14 @@ mod platform;
 mod process;
 mod provider;
 mod registry;
+mod removal;
 mod tool;
 mod verdict;
 mod worktree;
 
 pub use action::{
-    LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult, execute, plan,
+    Approved, LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult,
+    execute, plan,
 };
 pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
@@ -34,4 +36,5 @@ pub use measure::{Measurement, ScanEvent, measure, scan};
 pub use platform::{OpenFile, Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};
 pub use registry::Registry;
+pub use removal::Backup;
 pub use tool::ToolCommand;

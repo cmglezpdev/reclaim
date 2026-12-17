@@ -1,9 +1,10 @@
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use crate::forge::Remote;
-use crate::tool::user_command;
+use crate::tool::{tail, user_command};
 use crate::{Fact, FactValue, Platform, ToolCommand, process};
 
 /// The longest one git command may take before Reclaim stops it.
@@ -29,7 +30,8 @@ const REPO_ENV: [&str; 15] = [
     "GIT_COMMON_DIR",
 ];
 
-/// The user's `git`, which Reclaim only asks questions that change nothing.
+/// The user's `git`. [`Git::ask`] asks it questions that change nothing;
+/// only [`Git::run`] changes a repo.
 pub(crate) struct Git<'a> {
     executable: PathBuf,
     platform: &'a dyn Platform,
@@ -70,18 +72,10 @@ impl<'a> Git<'a> {
     /// `git status` from running the signature program or the file monitor
     /// hook that the repo's own config may name.
     pub(crate) fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
-        let mut command = user_command(&self.executable, self.platform);
-        for name in REPO_ENV {
-            command.env_remove(name);
-        }
         let finished = process::run(
-            command
-                .arg("-C")
-                .arg(path)
+            self.command(path)
                 .args(["--no-optional-locks", "-c", "log.showSignature=false"])
-                .args(["-c", "core.fsmonitor=false"])
-                .args(args)
-                .env("GIT_TERMINAL_PROMPT", "0"),
+                .args(args),
             GIT_TIME_LIMIT,
         )
         .ok()?;
@@ -94,6 +88,47 @@ impl<'a> Git<'a> {
             Some(1) => Some(Answer::No),
             _ => None,
         }
+    }
+
+    /// Runs git in the checkout at `path` to change it, with `env` added to
+    /// the user's environment, and stops it after `limit`.
+    ///
+    /// Returns what it printed, or why it failed.
+    pub(crate) fn run(
+        &self,
+        path: &Path,
+        args: &[&str],
+        env: &[(&str, &OsStr)],
+        limit: Duration,
+    ) -> Result<String, String> {
+        let command = format!("git {}", args.first().unwrap_or(&""));
+        let finished = process::run(
+            self.command(path).args(args).envs(env.iter().copied()),
+            limit,
+        )
+        .map_err(|error| format!("{command} did not finish: {error}."))?;
+        if finished.status.success() {
+            return Ok(String::from_utf8_lossy(&finished.stdout)
+                .trim_end()
+                .to_owned());
+        }
+        let stderr = String::from_utf8_lossy(&finished.stderr);
+        Err(format!("{command} failed: {}", tail(stderr.trim(), 500)))
+    }
+
+    /// Git in the checkout at `path`, never in a repo the user's shell names,
+    /// and without the file monitor hook the repo's own config may name.
+    fn command(&self, path: &Path) -> Command {
+        let mut command = user_command(&self.executable, self.platform);
+        for name in REPO_ENV {
+            command.env_remove(name);
+        }
+        command
+            .arg("-C")
+            .arg(path)
+            .args(["-c", "core.fsmonitor=false"])
+            .env("GIT_TERMINAL_PROMPT", "0");
+        command
     }
 }
 
@@ -363,6 +398,28 @@ mod tests {
         let facts = facts(Git::find(&platform).as_ref(), repo.path());
 
         assert_eq!(values(&facts)[2], ("Branch", "main"));
+    }
+
+    #[test]
+    fn changes_the_repo_at_the_path_even_when_the_shell_names_another() {
+        let mut platform = FakePlatform::with_git();
+        let repo = TempDir::new().unwrap();
+        let other = TempDir::new().unwrap();
+        for dir in [repo.path(), other.path()] {
+            git(dir, &["init", "--quiet", "--initial-branch=main"]);
+            git(dir, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        }
+        platform
+            .env
+            .insert("GIT_DIR".into(), other.path().join(".git").into());
+
+        Git::find(&platform)
+            .unwrap()
+            .run(repo.path(), &["branch", "made"], &[], GIT_TIME_LIMIT)
+            .unwrap();
+
+        let has = |dir: &Path| dir.join(".git/refs/heads/made").exists();
+        assert_eq!((has(repo.path()), has(other.path())), (true, false));
     }
 
     #[test]

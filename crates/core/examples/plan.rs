@@ -1,4 +1,5 @@
-//! Lists every item on this Mac and plans cleaning each one. Touches nothing.
+//! Lists every item on this Mac, the repos, worktrees and projects of the home
+//! folder included, and plans cleaning each one. Touches nothing.
 //!
 //! Run with `cargo run --release -p reclaim-core --example plan`.
 //! Prefix it with `env -i HOME="$HOME" SHELL="$SHELL"` to see what an app
@@ -11,6 +12,7 @@ use reclaim_core::{Registry, StepAction, plan};
 fn main() {
     let started = Instant::now();
     let registry = Registry::with_defaults().expect("failed to start the Reclaim engine");
+    registry.discover();
     let items = registry.items();
     println!("{} items listed in {:.2?}", items.len(), started.elapsed());
 
@@ -29,6 +31,15 @@ fn main() {
                     executable.display(),
                     step.size.0
                 ),
+                StepAction::RemoveWorktree { repo, backup } => format!(
+                    "git worktree remove {} B from {}{}",
+                    step.size.0,
+                    repo.display(),
+                    if *backup { ", after a backup" } else { "" }
+                ),
+                StepAction::PruneWorktree { repo } => {
+                    format!("drop its record in {}", repo.display())
+                }
             },
             (None, Some(left_out)) => format!("left out: {}", left_out.reason),
             (None, None) => "nothing".to_owned(),
@@ -38,5 +49,8 @@ fn main() {
             item.kind,
             item.path.display()
         );
+        for note in plan.steps.iter().flat_map(|step| &step.notes) {
+            println!("                 note: {note}");
+        }
     }
 }

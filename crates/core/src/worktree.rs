@@ -12,6 +12,7 @@ use crate::catalog::expand;
 use crate::detect::{NamePattern, folder_item};
 use crate::git::{self, Answer, Git, UNKNOWN};
 use crate::platform::OpenFile;
+use crate::removal;
 use crate::{ActionKind, Fact, FactValue, Item, Platform, Risk, Section};
 
 /// Where a linked worktree stands with the repo it was made from. Each state
@@ -82,7 +83,7 @@ pub(crate) fn link(dir: &Path) -> Option<Link> {
 
 /// Whether `path` is on a disk macOS would mount in `/Volumes` that is not
 /// mounted now.
-fn on_missing_disk(path: &Path) -> bool {
+pub(crate) fn on_missing_disk(path: &Path) -> bool {
     path.strip_prefix("/Volumes")
         .ok()
         .and_then(|inside| inside.iter().next())
@@ -176,10 +177,114 @@ fn item(path: &Path, repo: &Path, state: State) -> Item {
     let mut item = folder_item(state.kind(), path, Vec::new());
     item.section = Section::Worktrees;
     item.group = Some(repo.display().to_string());
-    if state == State::Prunable {
-        item.actions.retain(|action| *action != ActionKind::Reveal);
-    }
+    item.actions = match state {
+        State::Linked => vec![ActionKind::Reveal, ActionKind::RemoveWorktree],
+        State::Orphan => vec![ActionKind::Reveal, ActionKind::Delete],
+        State::Prunable => vec![ActionKind::RemoveWorktree],
+    };
     item
+}
+
+/// The label of the fact that says how to link an orphan to its repo again.
+pub(crate) const REPAIR: &str = "Repair";
+
+/// Adds to each orphan among `items` whose repo moved to one of the repos
+/// among `items` a fact that says how to link them again.
+///
+/// A repo that moved still keeps its record of the worktree, and the
+/// record's `gitdir` file still names the worktree's `.git` file.
+pub(crate) fn find_moved_repos(items: &mut [Item]) {
+    let repos: Vec<PathBuf> = items
+        .iter()
+        .filter(|item| item.kind == "git-repo")
+        .map(|item| item.path.clone())
+        .collect();
+    for item in items
+        .iter_mut()
+        .filter(|item| State::of(&item.kind) == Some(State::Orphan))
+    {
+        let git_file = item.path.join(".git");
+        // Spelled as git wrote it or through a symlink, such as /tmp.
+        let Ok(canonical) = fs::canonicalize(&git_file) else {
+            continue;
+        };
+        let old = link(&item.path);
+        let moved = repos.iter().find(|repo| {
+            fs::read_dir(repo.join(".git/worktrees"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|record| {
+                    let Ok(text) = fs::read_to_string(record.path().join("gitdir")) else {
+                        return false;
+                    };
+                    let named = record.path().join(text.trim_end());
+                    // A worktree inside its repo moves with it, so the record
+                    // still names it inside the old folder.
+                    let moved_with = old.as_ref().is_some_and(|old| {
+                        old.record.file_name() == Some(&record.file_name())
+                            && named.strip_prefix(&old.repo).ok().is_some_and(|inside| {
+                                git_file.strip_prefix(repo).ok() == Some(inside)
+                            })
+                    });
+                    moved_with || fs::canonicalize(&named).is_ok_and(|named| named == canonical)
+                })
+        });
+        if let Some(repo) = moved {
+            item.facts.push(text(
+                REPAIR,
+                format!(
+                    "Its repo seems to have moved to {}. To link them again, run: \
+                     git -C {} worktree repair {}",
+                    repo.display(),
+                    removal::quote(&repo.to_string_lossy()),
+                    removal::quote(&item.path.to_string_lossy())
+                ),
+            ));
+        }
+    }
+}
+
+/// The filter settings, such as `filter.x.clean`, that the config of the
+/// repo at `path` names itself, and not the user's for all repos, such as
+/// Git LFS. `None` if git cannot tell.
+pub(crate) fn repo_filters(git: &Git, path: &Path) -> Option<Vec<String>> {
+    let names = match git.ask(
+        path,
+        &[
+            "config",
+            "--show-scope",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|process|required)$",
+        ],
+    )? {
+        Answer::Yes(names) => names,
+        Answer::No => String::new(),
+    };
+    names
+        .lines()
+        .map(|line| line.split_once('\t'))
+        .filter(|scope| !matches!(scope, Some(("global" | "system", _))))
+        .map(|scope| scope.map(|(_, name)| name.to_owned()))
+        .collect()
+}
+
+/// Whether git still lists the worktree at `path` of the prunable `item`
+/// as one whose folder is gone.
+pub(crate) fn still_prunable(git: &Git, item: &Item) -> bool {
+    let Some(repo) = &item.group else {
+        return false;
+    };
+    if fs::symlink_metadata(&item.path).is_ok() {
+        return false;
+    }
+    match git.ask(Path::new(repo), &["worktree", "list", "--porcelain"]) {
+        Some(Answer::Yes(text)) => parse_list(&text)
+            .iter()
+            .any(|listed| listed.prunable && listed.path == item.path),
+        _ => false,
+    }
 }
 
 /// The `[worktrees]` table of `catalog/projects.toml`, which documents each field.
@@ -187,7 +292,7 @@ fn item(path: &Path, repo: &Path, state: State) -> Item {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Catalog {
     #[serde(default)]
-    ignore_changes: Vec<NamePattern>,
+    pub(crate) ignore_changes: Vec<NamePattern>,
     #[serde(default)]
     creator: Vec<Creator>,
     chats: Option<Chats>,
@@ -435,57 +540,8 @@ impl<'a> Facts<'a> {
 
     /// How many files and folders have changes git has not committed,
     /// leaving out the ones the catalog ignores. `None` if git cannot tell.
-    ///
-    /// `git status` runs the clean filters the repo's config names on files
-    /// whose times changed, so each one is set to nothing first. Filters the
-    /// user set up for all repos, such as Git LFS, are theirs and stay. A
-    /// filter whose name holds `=` cannot be set that way, and git would run
-    /// a submodule's own filters, so then git is not asked.
     pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
-        let git = self.git?;
-        if path.join(".gitmodules").exists() {
-            return None;
-        }
-        let filters = match git.ask(
-            path,
-            &[
-                "config",
-                "--show-scope",
-                "--name-only",
-                "--get-regexp",
-                r"^filter\..*\.(clean|process|required)$",
-            ],
-        )? {
-            Answer::Yes(names) => names,
-            Answer::No => String::new(),
-        };
-        let mut args = Vec::new();
-        for line in filters.lines() {
-            let (scope, name) = line.split_once('\t')?;
-            if scope == "global" || scope == "system" {
-                continue;
-            }
-            let (_, setting) = name.rsplit_once('.')?;
-            if name.contains('=') {
-                return None;
-            }
-            let value = if setting == "required" { "false" } else { "" };
-            args.extend(["-c".to_owned(), format!("{name}={value}")]);
-        }
-        args.extend(
-            [
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=normal",
-                "--ignore-submodules=dirty",
-            ]
-            .map(str::to_owned),
-        );
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let Answer::Yes(status) = git.ask(path, &args)? else {
-            return None;
-        };
+        let status = self.status(path, &["--ignore-submodules=dirty"])?;
         let mut count = 0;
         let mut entries = status.split('\0');
         while let Some(entry) = entries.next() {
@@ -506,6 +562,41 @@ impl<'a> Facts<'a> {
             }
         }
         Some(count)
+    }
+
+    /// What `git status --porcelain=v1 -z --untracked-files=normal` with
+    /// `flags` prints for the worktree at `path`. `None` if git cannot tell.
+    ///
+    /// `git status` runs the clean filters the repo's config names on files
+    /// whose times changed, so each one is set to nothing first. Filters the
+    /// user set up for all repos, such as Git LFS, are theirs and stay. A
+    /// filter whose name holds `=` cannot be set that way, and git would run
+    /// a submodule's own filters, so then git is not asked.
+    pub(crate) fn status(&self, path: &Path, flags: &[&str]) -> Option<String> {
+        let git = self.git?;
+        if path.join(".gitmodules").exists() {
+            return None;
+        }
+        let mut args = Vec::new();
+        for name in repo_filters(git, path)? {
+            let (_, setting) = name.rsplit_once('.')?;
+            if name.contains('=') {
+                return None;
+            }
+            let value = if setting == "required" { "false" } else { "" };
+            args.extend(["-c".to_owned(), format!("{name}={value}")]);
+        }
+        args.extend(
+            ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+                .iter()
+                .chain(flags)
+                .map(|arg| (*arg).to_owned()),
+        );
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match git.ask(path, &args)? {
+            Answer::Yes(status) => Some(status),
+            Answer::No => None,
+        }
     }
 
     /// The worktree's commits on no remote. Without an upstream, commits
