@@ -11,6 +11,7 @@ import type { Section } from "@/bindings";
 import {
   Sidebar,
   SidebarContent,
+  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarHeader,
@@ -19,6 +20,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
+import { UpdateButton } from "@/components/update-button";
 import { formatBytes } from "@/lib/format";
 
 export type View = "overview" | Section;
@@ -85,6 +87,9 @@ export function AppSidebar({
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
+      <SidebarFooter>
+        <UpdateButton />
+      </SidebarFooter>
     </Sidebar>
   );
 }
