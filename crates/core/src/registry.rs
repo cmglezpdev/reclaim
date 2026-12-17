@@ -93,11 +93,7 @@ impl Registry {
     /// made again for those items only, or why Reclaim keeps it. Other
     /// items are not in the map.
     pub(crate) fn removals(&self, items: &[Item]) -> HashMap<ItemId, Result<Cleaning, String>> {
-        let found = self
-            .discovered
-            .read()
-            .expect("no one panics holding the lock");
-        self.discovery.removals(self.platform(), items, &found)
+        self.discovery.removals(self.platform(), items)
     }
 
     /// How many uncommitted changes the worktree at `path` has now, leaving

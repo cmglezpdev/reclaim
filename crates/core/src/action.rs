@@ -15,6 +15,7 @@ use crate::git::Git;
 use crate::history::History;
 use crate::measure::measure_whole;
 use crate::removal::{self, NO_GIT};
+use crate::worktree;
 use crate::{
     ActionKind, Backup, Bytes, Item, ItemId, Locate, Measurement, OpenFile, Platform, Registry,
     Risk, ToolCommand,
@@ -111,17 +112,22 @@ pub enum PlanError {
 }
 
 /// A step of a plan the user approved: its item, and what the plan said
-/// the item was.
+/// the item was and what the user should know about it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Approved {
     pub id: ItemId,
     pub identity: Option<String>,
+    pub notes: Vec<String>,
 }
 
 impl From<ItemId> for Approved {
     fn from(id: ItemId) -> Self {
-        Self { id, identity: None }
+        Self {
+            id,
+            identity: None,
+            notes: Vec::new(),
+        }
     }
 }
 
@@ -197,8 +203,14 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
                 reason,
             }),
             None => {
-                let size = measure_whole(&item.path).size;
-                steps.push(step(item, cleaning, size));
+                let measurement = measure_whole(&item.path);
+                match holds_repo(&item.kind, &cleaning.action, &measurement) {
+                    Some(reason) => left_out.push(LeftOut {
+                        id: item.id,
+                        reason,
+                    }),
+                    None => steps.push(step(item, cleaning, measurement.size)),
+                }
             }
         }
     }
@@ -375,10 +387,7 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
         .map_err(|error| format!("Could not open the history file: {error}"));
     for (item, cleaning) in items {
         let id = item.id.clone();
-        let seen = approved
-            .iter()
-            .find(|approved| approved.id == id)
-            .and_then(|approved| approved.identity.as_deref());
+        let seen = approved.iter().find(|approved| approved.id == id);
         let (result, backup) = match &mut history {
             Err(reason) => (
                 StepResult::Skipped {
@@ -422,14 +431,14 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
 }
 
 /// Checks the step again and runs it. Returns what it did and the backup it
-/// made, if any. `seen` is the item's identity in the plan the user approved.
+/// made, if any. `seen` is the step the user approved.
 ///
 /// Fails, touching nothing, when it cannot tell what is open: the next steps
 /// could not be checked either.
 fn run(
     registry: &Registry,
     step: &PlanStep,
-    seen: Option<&str>,
+    seen: Option<&Approved>,
     measurement: &Measurement,
 ) -> Result<(StepResult, Option<Backup>), String> {
     let platform = registry.platform();
@@ -501,12 +510,21 @@ fn recheck(
     registry: &Registry,
     git: Option<&Git>,
     step: &PlanStep,
-    seen: Option<&str>,
+    seen: Option<&Approved>,
     measurement: &Measurement,
 ) -> Result<Option<String>, String> {
     let platform = registry.platform();
+    let seen_notes = seen.map_or(&[][..], |seen| &seen.notes);
+    let seen = seen.and_then(|seen| seen.identity.as_deref());
     if step.identity.as_deref() != seen {
         return Ok(Some(changed_since(seen, step.identity.as_deref())));
+    }
+    if step.notes != seen_notes {
+        return Ok(Some(
+            "What Reclaim found about it changed since you reviewed the plan, such as the \
+             files git ignores in it. Review it again."
+                .to_owned(),
+        ));
     }
     if let Some(reason) = off_limits_for(&step.action, &step.path, platform) {
         return Ok(Some(reason));
@@ -520,6 +538,9 @@ fn recheck(
             "It holds another disk or volume mounted inside it, which Reclaim never deletes."
                 .to_owned(),
         ));
+    }
+    if let Some(reason) = holds_repo(&step.kind, &step.action, measurement) {
+        return Ok(Some(reason));
     }
     if let StepAction::RunTool {
         command, locate, ..
@@ -632,6 +653,18 @@ fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
     changed(path).or_else(|| {
         mounted_at(path)
             .then_some("Another disk or volume is mounted at it, which Reclaim never deletes.")
+    })
+}
+
+/// Why a worktree must stay when its folder holds another repo or worktree,
+/// which neither git nor a backup would keep.
+fn holds_repo(kind: &str, action: &StepAction, measurement: &Measurement) -> Option<String> {
+    let worktree = matches!(action, StepAction::RemoveWorktree { .. })
+        || worktree::State::of(kind) == Some(worktree::State::Orphan);
+    (worktree && measurement.repos > 0).then(|| {
+        "It holds another repo or worktree, which would be deleted with it. Move or remove \
+         that one first."
+            .to_owned()
     })
 }
 

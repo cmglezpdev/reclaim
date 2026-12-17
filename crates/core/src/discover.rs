@@ -223,13 +223,10 @@ impl Discovery {
     /// made again, or why Reclaim keeps it. Other items are not in the map.
     ///
     /// Slow for the same reasons as [`Discovery::inspect`].
-    /// `found` is what the last search found, to keep a worktree that
-    /// holds another repo or worktree.
     pub(crate) fn removals(
         &self,
         platform: &dyn Platform,
         items: &[Item],
-        found: &[Item],
     ) -> HashMap<ItemId, Result<Cleaning, String>> {
         if !items
             .iter()
@@ -241,7 +238,7 @@ impl Discovery {
         let working = platform.working_folders().ok();
         let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
         let judged = verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items);
-        removal::plan(&facts, git.as_ref(), &self.regenerated, &judged, found)
+        removal::plan(&facts, git.as_ref(), &self.regenerated, &judged)
     }
 
     pub(crate) fn changes(&self, platform: &dyn Platform, path: &Path) -> Option<u64> {
