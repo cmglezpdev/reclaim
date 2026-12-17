@@ -16,6 +16,7 @@ on:
       - Cargo.lock
       - crates/**
       - src-tauri/**
+      - scripts/**
   workflow_dispatch:
 
 permissions:
@@ -57,11 +58,32 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build the universal app and disk image
+      # A tag signs the update with the release key. Any other run signs it with
+      # a throwaway key, which no installed copy trusts.
+      - name: Create a throwaway update key for a test build
+        if: "!startsWith(github.ref, 'refs/tags/')"
+        run: scripts/create-updater-key.sh "$RUNNER_TEMP/reclaim-signing"
+      - name: Build the universal app, disk image and signed update
         env:
           # In CI, Tauri skips the Finder step that lays out the disk image window.
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
-        run: pnpm tauri build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
+          RELEASE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            if [ -z "$RELEASE_KEY" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then
+              echo "::error::Set the TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD secrets. See docs/adr/0039-update-in-place-from-github-releases.md."
+              exit 1
+            fi
+            # `$(...)` drops the newline that a secret set from a file ends with.
+            key=$(printf '%s' "$RELEASE_KEY")
+            password=$(printf '%s' "$RELEASE_KEY_PASSWORD")
+          else
+            key=$(cat "$RUNNER_TEMP/reclaim-signing/updater.key")
+            password=$(cat "$RUNNER_TEMP/reclaim-signing/password")
+          fi
+          TAURI_SIGNING_PRIVATE_KEY=$key TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$password \
+            pnpm tauri build --ci --target universal-apple-darwin --bundles app,dmg -- --locked
       - name: Check the app's version and signature
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -74,11 +96,43 @@ jobs:
           fi
           lipo -archs "$app/Contents/MacOS/reclaim" | grep -Fw arm64 | grep -Fw x86_64
           codesign --verify --deep --strict "$app"
+      # latest.json is the update feed. Installed copies read it from the newest
+      # release, with the notes they show before they update.
+      - name: Write the update feed
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bundle=target/universal-apple-darwin/release/bundle
+          sig=$bundle/macos/Reclaim.app.tar.gz.sig
+          if [ ! -s "$sig" ]; then
+            echo "::error::tauri build wrote no update signature at $sig."
+            exit 1
+          fi
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/release-notes.md"
+          else
+            printf '### Features\n\n* Test build\n' > "$RUNNER_TEMP/release-notes.md"
+          fi
+          name=Reclaim_${VERSION}_universal.app.tar.gz
+          out=$RUNNER_TEMP/release
+          mkdir -p "$out"
+          cp "$bundle"/dmg/Reclaim_*_universal.dmg "$out/"
+          cp "$bundle/macos/Reclaim.app.tar.gz" "$out/$name"
+          node scripts/updater-manifest.mjs "$VERSION" \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/$name" \
+            "$sig" "$RUNNER_TEMP/release-notes.md" > "$out/latest.json"
+          cat "$out/latest.json"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: macos-universal
-          path: target/universal-apple-darwin/release/bundle/dmg/Reclaim_*_universal.dmg
+          path: |
+            ${{ runner.temp }}/release/Reclaim_*_universal.dmg
+            ${{ runner.temp }}/release/Reclaim_*_universal.app.tar.gz
+            ${{ runner.temp }}/release/latest.json
           if-no-files-found: error
+      - name: Remove the update key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/reclaim-signing"
 
   publish:
     if: startsWith(github.ref, 'refs/tags/')
@@ -92,7 +146,7 @@ jobs:
         with:
           name: macos-universal
           path: dist
-      - name: Upload the disk image and publish the release
+      - name: Upload the disk image and update, then publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -101,5 +155,5 @@ jobs:
             echo "$GITHUB_REF_NAME is already published."
             exit 0
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/*.dmg --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$GITHUB_REF_NAME" dist/*.dmg dist/*.app.tar.gz dist/latest.json --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false
