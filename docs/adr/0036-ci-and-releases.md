@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #12, with fixes in PR #16.
 
+Updated by [ADR 0039](0039-update-in-place-from-github-releases.md). The release workflow signs an update for each version and publishes `latest.json`, the feed the app's updater reads.
+
 ## Context
 
 The feature PRs #6 to #11 ran no checks, so a broken build or a failing test could land on `main`. Reclaim also had no build of the app, no version bump, and no release notes.
@@ -54,7 +56,7 @@ Two repository settings live outside the repo. GitHub Actions may create and app
 - **The version in `tauri.conf.json` and `package.json` too.** Rejected. release-please would have to bump three files, and a missed one would ship an app whose version disagrees with its tag.
 - **`if: always()` on `check`.** Replaced in PR #16. A run that a newer run cancelled still posted a `failure` status for its commit.
 - **Build the release only on tags.** Replaced in PR #16. A dependency bump that broke the universal build would fail only after the release was tagged.
-- **Notarization and an updater.** Postponed. Both need Apple and Tauri secrets.
+- **Notarization and an updater.** Postponed. Both need Apple and Tauri secrets. The updater landed later, in [ADR 0039](0039-update-in-place-from-github-releases.md).
 - **Linux and Windows builds.** Not done. Reclaim is macOS first.
 
 ## Consequences
