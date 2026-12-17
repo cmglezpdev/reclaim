@@ -440,7 +440,9 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
                 text("Created", &image.created_since),
                 bytes("Size with shared layers", &image.size),
             ],
-            ["docker", "image", "rm", &reference],
+            // By id: Docker then refuses an image with other tags, where
+            // removing one tag would only untag it.
+            ["docker", "image", "rm", &image.id],
         );
         object.blocker = unused(&image.containers);
         object.identity = Some(format!("image {}", short(&image.id)));
@@ -467,7 +469,10 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
         if !matches!(container.state.as_str(), "exited" | "created" | "dead") {
             object.blocker = Some("It is running. Stop it first.");
         }
-        object.identity = Some(container.state);
+        object.identity = Some(format!(
+            "{} with {} written",
+            container.state, container.size
+        ));
         object
     });
 
@@ -638,13 +643,21 @@ fn size_of(text: &str) -> Bytes {
 }
 
 fn parse_size(text: &str) -> Option<Bytes> {
-    let split = text.find(|c: char| !(c.is_ascii_digit() || c == '.'))?;
-    let (number, unit) = text.split_at(split);
-    let power = ["B", "kB", "MB", "GB", "TB", "PB"]
-        .iter()
-        .position(|known| *known == unit)?;
+    // Longest units first, so `kB` is not read as `B`. The number may have
+    // an exponent, as Go's `%g` prints `1e+03` for 999.7 at 3 digits.
+    let (power, number) = [
+        (1, "kB"),
+        (2, "MB"),
+        (3, "GB"),
+        (4, "TB"),
+        (5, "PB"),
+        (0, "B"),
+    ]
+    .into_iter()
+    .find_map(|(power, unit)| Some((power, text.strip_suffix(unit)?)))?;
     let value: f64 = number.parse().ok()?;
-    Some(Bytes((value * 1000_f64.powi(power as i32)).round() as u64))
+    (value.is_finite() && value >= 0.0)
+        .then(|| Bytes((value * 1000_f64.powi(power)).round() as u64))
 }
 
 fn text(label: &str, value: &str) -> Fact {
@@ -991,7 +1004,8 @@ mod tests {
         );
         assert_eq!(
             ran(&registry),
-            "image rm postgres:18.2\nimage rm redis:8\nbuilder prune --all --force\n"
+            "image rm sha256:aaaaaaaaaaaa1111\nimage rm sha256:bbbbbbbbbbbb2222\n\
+             builder prune --all --force\n"
         );
     }
 
@@ -1125,6 +1139,30 @@ mod tests {
     }
 
     #[test]
+    fn skips_a_container_that_wrote_more_after_the_review() {
+        let registry = registry(mac(DF));
+        let db = id("docker-container", "e795abc");
+        let reviewed = plan(&registry, std::slice::from_ref(&db)).unwrap();
+
+        let ran_again = DF.replace(r#""Size": "155MB""#, r#""Size": "2.1GB""#);
+        fs::write(registry.platform().home_dir().join("df.json"), ran_again).unwrap();
+        let outcome = execute(
+            &registry,
+            &[Approved {
+                id: db,
+                identity: reviewed.steps[0].identity.clone(),
+                notes: reviewed.steps[0].notes.clone(),
+            }],
+        );
+
+        assert!(matches!(
+            outcome.steps[0].result,
+            StepResult::Skipped { .. }
+        ));
+        assert_eq!(ran(&registry), "");
+    }
+
+    #[test]
     fn skips_a_volume_whose_data_changed_after_the_review() {
         let registry = registry(mac(DF));
         let volume = id("docker-volume", "shop_pgdata");
@@ -1175,7 +1213,9 @@ mod tests {
 
     #[test]
     fn reads_sizes_as_docker_prints_them() {
-        let sizes = ["0B", "774B", "4.096kB", "68.03MB", "1.289GB", "N/A", "12"];
+        let sizes = [
+            "0B", "774B", "4.096kB", "68.03MB", "1.289GB", "1e+03kB", "N/A", "12",
+        ];
 
         let parsed: Vec<Option<Bytes>> = sizes.iter().map(|size| parse_size(size)).collect();
 
@@ -1187,6 +1227,7 @@ mod tests {
                 Some(Bytes(4_096)),
                 Some(Bytes(68_030_000)),
                 Some(Bytes(1_289_000_000)),
+                Some(Bytes(1_000_000)),
                 None,
                 None
             ]

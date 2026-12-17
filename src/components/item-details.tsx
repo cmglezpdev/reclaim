@@ -105,12 +105,12 @@ export function ItemDetails({
               <Row label="Size">
                 <SizeCell measurement={measurement} />
               </Row>
-              {item.size === null &&
+              {item.size == null &&
                 measurement &&
                 measurement.status !== "pending" && (
                   <Row label="Files">{formatCount(measurement.files)}</Row>
                 )}
-              {item.size === null && measurement?.status === "done" && (
+              {item.size == null && measurement?.status === "done" && (
                 <Row label="Unreadable">
                   {formatCount(measurement.unreadable)}
                 </Row>
@@ -148,7 +148,7 @@ export function ItemDetails({
                 Some folders need Full Disk Access in System Settings.
               </p>
             )}
-            {item.size === null && (
+            {item.size == null && (
               <p className="px-4 text-xs text-muted-foreground">
                 Sizes add up file lengths. Cloned files share space on disk, so
                 removing them may free less.
