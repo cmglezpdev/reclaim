@@ -106,15 +106,6 @@ export function PlanDialog({
           .map((step) => step.id),
       );
     } catch (error) {
-      // Only a PlanError comes before anything is touched.
-      if (isPlanError(error)) {
-        setStage({
-          step: "failed",
-          title: "Nothing was cleaned",
-          message: errorMessage(error),
-        });
-        return;
-      }
       setStage({
         step: "failed",
         title: "Some items may have been cleaned",
@@ -221,18 +212,23 @@ function PlannedView({
   );
   const runsTools = plan.steps.some((step) => step.action.type === "runTool");
   const planned = new Set(plan.steps.map((step) => step.id));
-  const notes = [
-    ...new Set([
-      ...plan.steps.flatMap((step) =>
-        step.notes.map((note) => `${step.name}: ${note}`),
-      ),
-      ...items
+  // Two steps may share a name and a note, so each step's notes stay apart.
+  const stepNotes = plan.steps.flatMap((step) =>
+    step.notes.map((note, index) => ({
+      key: `${step.id}:${index}`,
+      text: `${step.name}: ${note}`,
+    })),
+  );
+  const catalogNotes = [
+    ...new Set(
+      items
         .filter((item) => planned.has(item.id))
         .flatMap((item) => item.facts)
         .filter((fact) => fact.label === "Note")
         .map((fact) => `${formatFact(fact)}.`),
-    ]),
-  ];
+    ),
+  ].map((text) => ({ key: text, text }));
+  const notes = [...stepNotes, ...catalogNotes];
   return (
     <>
       <DialogHeader>
@@ -287,7 +283,7 @@ function PlannedView({
           <AlertDescription>
             <ul>
               {notes.map((note) => (
-                <li key={note}>{note}</li>
+                <li key={note.key}>{note.text}</li>
               ))}
             </ul>
           </AlertDescription>
