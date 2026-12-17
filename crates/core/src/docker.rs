@@ -455,6 +455,9 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
         let untagged = image.tag == NONE && tags.is_empty();
         let reference = if dangling || untagged {
             image.id.clone()
+        } else if image.repository == NONE || image.tag == NONE {
+            // Tagged since `system df` listed it.
+            tags.first().unwrap_or(&image.id).clone()
         } else {
             format!("{}:{}", image.repository, image.tag)
         };
@@ -1174,6 +1177,21 @@ mod tests {
                 .facts
                 .contains(&text("Tags", "postgres:18.2, postgres:latest"))
         );
+    }
+
+    #[test]
+    fn names_an_image_by_a_tag_that_only_image_ls_lists() {
+        let platform = mac(DF);
+        fs::write(
+            platform.root.join("images"),
+            r#"{"ID": "sha256:dddddddddddd4444", "Repository": "shop", "Tag": "1"}"#,
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        let items = registry.items();
+
+        assert_eq!(item(&items, "shop:1").id, id("docker-image", "shop:1"));
     }
 
     #[test]

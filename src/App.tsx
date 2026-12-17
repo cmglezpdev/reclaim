@@ -37,7 +37,7 @@ const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
 
 const searching = {
   title: "Searching…",
-  text: "Reclaim is looking for repos, worktrees and projects in your home folder.",
+  text: "Reclaim is looking for repos, worktrees and projects in your home folder, and asking Docker what it holds.",
 };
 
 export default function App() {
@@ -112,7 +112,8 @@ export default function App() {
     const sectionItems = items.filter((item) => item.section === view);
     if (sectionItems.length === 0) {
       const empty =
-        listing && (view === "projects" || view === "worktrees")
+        listing &&
+        (view === "projects" || view === "worktrees" || view === "docker")
           ? searching
           : emptyViews[view];
       return (
