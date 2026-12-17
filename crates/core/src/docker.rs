@@ -59,6 +59,15 @@ pub struct Docker {
     engines: Vec<Engine>,
 }
 
+/// The kinds of the things Docker holds, which [`Docker::cleanings`] plans.
+const OBJECT_KINDS: &[&str] = &[
+    "docker-image",
+    "docker-dangling-image",
+    "docker-container",
+    "docker-volume",
+    "docker-build-cache",
+];
+
 /// One thing Docker holds that Reclaim can show and may remove.
 struct Object {
     item: Item,
@@ -182,6 +191,7 @@ impl Docker {
                 (Some(docker), Some(current)) if std::ptr::eq(current, engine) => {
                     match usage(docker, platform) {
                         Ok(usage) => Status::Running(usage),
+                        Err(error) if answers(docker, platform) => Status::Unreadable(error),
                         Err(error) => Status::Stopped(error),
                     }
                 }
@@ -201,7 +211,9 @@ impl Docker {
             if let Status::Running(usage) = status {
                 items.extend(objects(usage, &disk).into_iter().map(|object| {
                     let actions = match object.blocker {
-                        Some(_) => Vec::new(),
+                        Some(reason) => vec![ActionKind::Unavailable {
+                            reason: reason.to_owned(),
+                        }],
                         None => object.item.actions,
                     };
                     Item {
@@ -222,9 +234,10 @@ impl Docker {
         platform: &dyn Platform,
         items: &[Item],
     ) -> HashMap<ItemId, Result<Cleaning, String>> {
+        // Asked about blocked ones too: a container may have stopped since.
         let asked: Vec<&Item> = items
             .iter()
-            .filter(|item| item.actions.contains(&ActionKind::Docker))
+            .filter(|item| OBJECT_KINDS.contains(&item.kind.as_str()))
             .collect();
         if asked.is_empty() {
             return HashMap::new();
@@ -279,10 +292,14 @@ impl Docker {
         .ok()?;
         let host = String::from_utf8_lossy(&printed).trim().to_owned();
         let socket = PathBuf::from(host.strip_prefix("unix://")?);
-        let real = fs::canonicalize(&socket).unwrap_or_else(|_| socket.clone());
+        // A link to the socket of a stopped engine leads nowhere, so its
+        // target is read as well as followed.
+        let real = fs::canonicalize(&socket).ok();
+        let target = fs::read_link(&socket).ok();
         self.engines.iter().find(|engine| {
-            [&socket, &real]
-                .iter()
+            [Some(&socket), real.as_ref(), target.as_ref()]
+                .into_iter()
+                .flatten()
                 .any(|path| path.to_string_lossy().contains(&engine.socket))
         })
     }
@@ -301,9 +318,8 @@ pub(crate) fn start(platform: &dyn Platform, start: &ToolCommand) -> Result<(), 
         .ok_or_else(|| format!("Reclaim did not find {} in your PATH.", start.program()))?;
     start.run(&executable, platform, START_TIME_LIMIT)?;
     let docker = command(&["docker"]).find(platform).ok_or(NO_DOCKER)?;
-    let ping = command(&["docker", "version", "--format", "{{.Server.Version}}"]);
     let deadline = Instant::now() + ANSWER_WAIT;
-    while ping.run(&docker, platform, ASK_TIME_LIMIT).is_err() {
+    while !answers(&docker, platform) {
         if Instant::now() > deadline {
             return Err(format!(
                 "Docker did not answer within {} seconds. Rescan in a moment.",
@@ -315,11 +331,20 @@ pub(crate) fn start(platform: &dyn Platform, start: &ToolCommand) -> Result<(), 
     Ok(())
 }
 
+/// Whether the engine of the current context answers.
+fn answers(docker: &Path, platform: &dyn Platform) -> bool {
+    command(&["docker", "version", "--format", "{{.Server.Version}}"])
+        .run(docker, platform, ASK_TIME_LIMIT)
+        .is_ok()
+}
+
 /// Whether an engine answers, and what it holds when it does.
 enum Status {
     Running(DiskUsage),
     /// It is the current engine and does not answer; Docker said why.
     Stopped(String),
+    /// It answers, but Reclaim could not list what it holds, for this reason.
+    Unreadable(String),
     NotCurrent,
     NoDocker,
 }
@@ -338,11 +363,12 @@ fn vm_disk(engine: &Engine, disk: &Path, size: Option<Bytes>, status: &Status) -
     let state = match status {
         Status::Running(_) => "Running",
         Status::Stopped(_) => "Not running. Start it to see its images, containers and volumes",
+        Status::Unreadable(_) => "Running, but Reclaim could not list what it holds",
         Status::NotCurrent => "Not the current Docker context",
         Status::NoDocker => NO_DOCKER,
     };
     let mut facts = vec![text("State", state), text("Engine", &engine.name)];
-    if let Status::Stopped(error) = status {
+    if let Status::Stopped(error) | Status::Unreadable(error) = status {
         facts.push(text("Docker said", tail(error, 300)));
     }
     facts.push(text(
@@ -384,7 +410,10 @@ fn vm_disk(engine: &Engine, disk: &Path, size: Option<Bytes>, status: &Status) -
 fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
     let images = usage.images.into_iter().map(|image| {
         let dangling = image.repository == "<none>";
-        let reference = if dangling {
+        // Pulled by digest, or its tag moved to a newer image: it has a
+        // repository but no tag to name it by.
+        let untagged = image.tag == "<none>";
+        let reference = if dangling || untagged {
             image.id.clone()
         } else {
             format!("{}:{}", image.repository, image.tag)
@@ -392,6 +421,9 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
         let (kind, name, risk) = if dangling {
             let name = format!("Untagged image {}", short(&image.id));
             ("docker-dangling-image", name, Risk::Low)
+        } else if untagged {
+            let name = format!("{} {}", image.repository, short(&image.id));
+            ("docker-image", name, Risk::Medium)
         } else {
             ("docker-image", reference.clone(), Risk::Medium)
         };
@@ -476,6 +508,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
         .iter()
         .filter(|record| record.shared != "true");
     let total: u64 = unshared.clone().map(|record| size_of(&record.size).0).sum();
+    // `docker builder prune` keeps what a build uses now.
     let in_use: u64 = unshared
         .filter(|record| record.in_use == "true")
         .map(|record| size_of(&record.size).0)
@@ -487,7 +520,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             "all",
             "Docker build cache".to_owned(),
             "Build cache",
-            Bytes(total),
+            Bytes(total - in_use),
             Risk::Low,
             vec![
                 text("Regenerates", "Yes, the next builds take longer"),
@@ -658,11 +691,14 @@ mod tests {
     "#;
 
     /// A `docker` that answers from files in the fake home: `df.json` is
-    /// what Docker holds, `stopped` makes the engine not answer, and every
-    /// other command is written to `ran` instead of running.
+    /// what Docker holds, `stopped` makes the engine not answer, `host`
+    /// replaces the context's socket, and every other command is written to
+    /// `ran` instead of running.
     const FAKE_DOCKER: &str = r#"
         case "$1 $2" in
-        "context inspect") echo "unix://$HOME/.orbstack/run/docker.sock" ;;
+        "context inspect")
+            if [ -f "$HOME/host" ]; then /bin/cat "$HOME/host"
+            else echo "unix://$HOME/.orbstack/run/docker.sock"; fi ;;
         "system df")
             if [ -f "$HOME/stopped" ]; then
                 echo "Cannot connect to the Docker daemon. Is the docker daemon running?" >&2
@@ -833,7 +869,7 @@ mod tests {
                 (
                     "docker-build-cache",
                     "Docker build cache",
-                    Some(Bytes(2_105_000_000)),
+                    Some(Bytes(105_000_000)),
                     Some("Build cache"),
                     true
                 ),
@@ -946,7 +982,7 @@ mod tests {
         let outcome = execute(&registry, &approved);
 
         assert_eq!(plan.steps.len(), 3);
-        assert_eq!(plan.total, Bytes(668_100_000 + 132_600_000 + 2_105_000_000));
+        assert_eq!(plan.total, Bytes(668_100_000 + 132_600_000 + 105_000_000));
         assert!(
             outcome
                 .steps
@@ -972,8 +1008,96 @@ mod tests {
         )
         .unwrap();
 
+        let reasons: Vec<&str> = plan
+            .left_out
+            .iter()
+            .map(|left_out| left_out.reason.as_str())
+            .collect();
         assert!(plan.steps.is_empty());
-        assert_eq!(plan.left_out.len(), 2);
+        assert_eq!(
+            reasons,
+            [
+                "A container uses it, even if it is stopped. Remove the container first.",
+                "It is running. Stop it first."
+            ]
+        );
+        assert_eq!(
+            item(&registry.items(), "web").actions,
+            [ActionKind::Unavailable {
+                reason: "It is running. Stop it first.".to_owned()
+            }]
+        );
+    }
+
+    #[test]
+    fn plans_a_container_that_stopped_after_the_search() {
+        let registry = registry(mac(DF));
+        let stopped = DF.replacen(r#""State": "running""#, r#""State": "exited""#, 1);
+        fs::write(registry.platform().home_dir().join("df.json"), stopped).unwrap();
+
+        let plan = plan(&registry, &[id("docker-container", "f00dabc")]).unwrap();
+
+        assert_eq!(plan.steps.len(), 1, "{:?}", plan.left_out);
+    }
+
+    #[test]
+    fn removes_an_image_with_no_tag_by_its_id() {
+        let untagged = DF.replacen(r#""Tag": "18.2""#, r#""Tag": "<none>""#, 1);
+        let registry = registry(mac(&untagged));
+        let postgres = id("docker-image", "sha256:aaaaaaaaaaaa1111");
+
+        let reviewed = plan(&registry, std::slice::from_ref(&postgres)).unwrap();
+        let outcome = execute(
+            &registry,
+            &[Approved {
+                id: postgres,
+                identity: reviewed.steps[0].identity.clone(),
+                notes: reviewed.steps[0].notes.clone(),
+            }],
+        );
+
+        assert_eq!(reviewed.steps[0].name, "postgres aaaaaaaaaaaa");
+        assert!(matches!(outcome.steps[0].result, StepResult::Done { .. }));
+        assert_eq!(ran(&registry), "image rm sha256:aaaaaaaaaaaa1111\n");
+    }
+
+    #[test]
+    fn an_engine_that_answers_but_cannot_be_read_is_not_offered_a_start() {
+        let registry = registry(mac("not what Docker prints"));
+
+        let items = registry.items();
+
+        assert_eq!(items.len(), 1);
+        assert!(
+            !items[0]
+                .actions
+                .iter()
+                .any(|action| matches!(action, ActionKind::Start { .. }))
+        );
+        assert_eq!(
+            items[0].facts[0],
+            text("State", "Running, but Reclaim could not list what it holds")
+        );
+    }
+
+    #[test]
+    fn finds_a_stopped_engine_behind_a_link_to_its_missing_socket() {
+        let platform = mac(DF);
+        fs::write(platform.root.join("stopped"), "").unwrap();
+        let link = platform.root.join("docker.sock");
+        std::os::unix::fs::symlink(platform.root.join(".orbstack/run/docker.sock"), &link).unwrap();
+        fs::write(
+            platform.root.join("host"),
+            format!("unix://{}", link.display()),
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        let items = registry.items();
+
+        assert!(items[0].actions.contains(&ActionKind::Start {
+            command: command(&["orb", "start"])
+        }));
     }
 
     #[test]
