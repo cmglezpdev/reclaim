@@ -28,6 +28,8 @@ const START_TIME_LIMIT: Duration = Duration::from_secs(120);
 /// How long Reclaim waits for Docker to answer after it started the engine.
 const ANSWER_WAIT: Duration = Duration::from_secs(90);
 
+/// What Docker prints for a repository or tag an image does not have.
+const NONE: &str = "<none>";
 const NO_DOCKER: &str = "Reclaim did not find docker in your PATH.";
 const FREED_IN_VM: &str = "Docker frees it inside its VM disk. Your Mac gets the space back \
                            only when that disk shrinks, which can take a few minutes";
@@ -94,6 +96,21 @@ struct DiskUsage {
     volumes: Vec<Volume>,
     #[serde(default, deserialize_with = "list")]
     build_cache: Vec<CacheRecord>,
+    /// Every name of every image, from `docker image ls`: `system df` gives
+    /// each image only its first tag.
+    #[serde(skip)]
+    names: Vec<ImageName>,
+}
+
+/// One line of `docker image ls --format json`: one tag of an image, or its
+/// repository alone when it was pulled by digest.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ImageName {
+    #[serde(rename = "ID")]
+    id: String,
+    repository: String,
+    tag: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -355,8 +372,19 @@ fn usage(docker: &Path, platform: &dyn Platform) -> Result<DiskUsage, String> {
         platform,
         LIST_TIME_LIMIT,
     )?;
-    serde_json::from_slice(&printed)
-        .map_err(|error| format!("Reclaim could not read what Docker said: {error}"))
+    let mut usage: DiskUsage = serde_json::from_slice(&printed)
+        .map_err(|error| format!("Reclaim could not read what Docker said: {error}"))?;
+    // Without them each image keeps the one name `system df` gives it.
+    usage.names = command(&["docker", "image", "ls", "--no-trunc", "--format", "json"])
+        .run(docker, platform, ASK_TIME_LIMIT)
+        .map(|printed| {
+            printed
+                .split(|byte| *byte == b'\n')
+                .filter_map(|line| serde_json::from_slice(line).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(usage)
 }
 
 fn vm_disk(engine: &Engine, disk: &Path, size: Option<Bytes>, status: &Status) -> Item {
@@ -408,11 +436,23 @@ fn vm_disk(engine: &Engine, disk: &Path, size: Option<Bytes>, status: &Status) -
 
 /// Everything in `usage` as objects whose bytes are in the VM disk at `disk`.
 fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
+    let names = usage.names;
     let images = usage.images.into_iter().map(|image| {
-        let dangling = image.repository == "<none>";
+        let names: Vec<&ImageName> = names.iter().filter(|name| name.id == image.id).collect();
+        let tags: Vec<String> = names
+            .iter()
+            .filter(|name| name.repository != NONE && name.tag != NONE)
+            .map(|name| format!("{}:{}", name.repository, name.tag))
+            .collect();
+        let repository = [image.repository.as_str()]
+            .into_iter()
+            .chain(names.iter().map(|name| name.repository.as_str()))
+            .find(|repository| *repository != NONE);
+        // No repository names it: a build left it behind.
+        let dangling = repository.is_none();
         // Pulled by digest, or its tag moved to a newer image: it has a
         // repository but no tag to name it by.
-        let untagged = image.tag == "<none>";
+        let untagged = image.tag == NONE && tags.is_empty();
         let reference = if dangling || untagged {
             image.id.clone()
         } else {
@@ -421,12 +461,20 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
         let (kind, name, risk) = if dangling {
             let name = format!("Untagged image {}", short(&image.id));
             ("docker-dangling-image", name, Risk::Low)
-        } else if untagged {
-            let name = format!("{} {}", image.repository, short(&image.id));
+        } else if let Some(repository) = repository.filter(|_| untagged) {
+            let name = format!("{repository} {}", short(&image.id));
             ("docker-image", name, Risk::Medium)
         } else {
             ("docker-image", reference.clone(), Risk::Medium)
         };
+        let mut facts = vec![
+            used_by(&image.containers),
+            text("Created", &image.created_since),
+            bytes("Size with shared layers", &image.size),
+        ];
+        if !tags.is_empty() {
+            facts.push(text("Tags", &tags.join(", ")));
+        }
         let mut object = Object::new(
             disk,
             kind,
@@ -435,17 +483,15 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             "Images",
             size_of(&image.unique_size),
             risk,
-            vec![
-                used_by(&image.containers),
-                text("Created", &image.created_since),
-                bytes("Size with shared layers", &image.size),
-            ],
-            // By id: Docker then refuses an image with other tags, where
-            // removing one tag would only untag it.
-            ["docker", "image", "rm", &image.id],
+            facts,
+            &remove_image(&image.id, &tags),
         );
         object.blocker = unused(&image.containers);
-        object.identity = Some(format!("image {}", short(&image.id)));
+        object.identity = Some(format!(
+            "image {} tagged {}",
+            short(&image.id),
+            tags.join(", ")
+        ));
         object
     });
 
@@ -464,7 +510,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             size_of(&container.size),
             Risk::Medium,
             facts,
-            ["docker", "container", "rm", &container.id],
+            &["docker", "container", "rm", &container.id],
         );
         if !matches!(container.state.as_str(), "exited" | "created" | "dead") {
             object.blocker = Some("It is running. Stop it first.");
@@ -494,7 +540,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             size_of(&volume.size),
             Risk::High,
             facts,
-            ["docker", "volume", "rm", &volume.name],
+            &["docker", "volume", "rm", &volume.name],
         );
         object.blocker = unused(&volume.links);
         object.identity = Some(format!("{} of data", volume.size));
@@ -535,7 +581,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
                 },
                 text("Entries", &usage.build_cache.len().to_string()),
             ],
-            ["docker", "builder", "prune", "--all", "--force"],
+            &["docker", "builder", "prune", "--all", "--force"],
         )
     });
 
@@ -548,7 +594,7 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
 
 impl Object {
     #[allow(clippy::too_many_arguments)]
-    fn new<const N: usize>(
+    fn new(
         disk: &Path,
         kind: &str,
         key: &str,
@@ -557,7 +603,7 @@ impl Object {
         size: Bytes,
         risk: Risk,
         mut facts: Vec<Fact>,
-        words: [&str; N],
+        words: &[&str],
     ) -> Self {
         facts.push(text("Note", FREED_IN_VM));
         Self {
@@ -576,7 +622,7 @@ impl Object {
                 group: Some(group.to_owned()),
                 verdict: None,
             },
-            command: command(&words),
+            command: command(words),
             blocker: None,
             identity: None,
             notes: Vec::new(),
@@ -598,6 +644,18 @@ impl Object {
             size: self.item.size,
         })
     }
+}
+
+/// The words that remove the image with this id and these tags. Removing
+/// one of several tags only untags the image, so every tag goes; with one
+/// tag or none, the id names it.
+fn remove_image<'a>(id: &'a str, tags: &'a [String]) -> Vec<&'a str> {
+    let mut words = vec!["docker", "image", "rm"];
+    match tags {
+        [_, _, ..] => words.extend(tags.iter().map(String::as_str)),
+        _ => words.push(id),
+    }
+    words
 }
 
 /// Only an object no container uses, as far as Docker can tell, may go.
@@ -719,6 +777,7 @@ mod tests {
             fi
             /bin/cat "$HOME/df.json" ;;
         "version --format") [ ! -f "$HOME/stopped" ] ;;
+        "image ls") if [ -f "$HOME/images" ]; then /bin/cat "$HOME/images"; fi ;;
         *) echo "$@" >> "$HOME/ran" ;;
         esac
     "#;
@@ -1073,6 +1132,65 @@ mod tests {
         assert_eq!(reviewed.steps[0].name, "postgres aaaaaaaaaaaa");
         assert!(matches!(outcome.steps[0].result, StepResult::Done { .. }));
         assert_eq!(ran(&registry), "image rm sha256:aaaaaaaaaaaa1111\n");
+    }
+
+    #[test]
+    fn removes_every_tag_of_an_image_so_it_goes() {
+        let platform = mac(DF);
+        fs::write(
+            platform.root.join("images"),
+            [
+                r#"{"ID": "sha256:aaaaaaaaaaaa1111", "Repository": "postgres", "Tag": "18.2"}"#,
+                r#"{"ID": "sha256:aaaaaaaaaaaa1111", "Repository": "postgres", "Tag": "latest"}"#,
+                r#"{"ID": "sha256:bbbbbbbbbbbb2222", "Repository": "redis", "Tag": "8"}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let registry = registry(platform);
+        let ids = [
+            id("docker-image", "postgres:18.2"),
+            id("docker-image", "redis:8"),
+        ];
+
+        let reviewed = plan(&registry, &ids).unwrap();
+        let approved: Vec<Approved> = reviewed
+            .steps
+            .iter()
+            .map(|step| Approved {
+                id: step.id.clone(),
+                identity: step.identity.clone(),
+                notes: step.notes.clone(),
+            })
+            .collect();
+        execute(&registry, &approved);
+
+        assert_eq!(
+            ran(&registry),
+            "image rm postgres:18.2 postgres:latest\nimage rm sha256:bbbbbbbbbbbb2222\n"
+        );
+        assert!(
+            item(&registry.items(), "postgres:18.2")
+                .facts
+                .contains(&text("Tags", "postgres:18.2, postgres:latest"))
+        );
+    }
+
+    #[test]
+    fn an_image_pulled_by_digest_is_not_left_behind_by_a_build() {
+        let platform = mac(DF);
+        fs::write(
+            platform.root.join("images"),
+            r#"{"ID": "sha256:dddddddddddd4444", "Repository": "postgres", "Tag": "<none>"}"#,
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        let items = registry.items();
+        let pinned = item(&items, "postgres dddddddddddd");
+
+        assert_eq!(pinned.kind, "docker-image");
+        assert_eq!(pinned.risk, Risk::Medium);
     }
 
     #[test]
