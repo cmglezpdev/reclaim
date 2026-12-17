@@ -18,13 +18,14 @@ The `Registry` keeps what the last search found. `Registry::items` and `Registry
 
 - `Registry` in `crates/core/src/registry.rs` holds `discovered: RwLock<Vec<Item>>`. Tauri hands commands a shared `&Registry`, so the field needs a lock to change. `RwLock` allows many readers or one writer.
 - `Registry::discover` runs the search and replaces the list. `list_items` calls it, so the search runs on launch and on every **Rescan**.
+- One search runs at a time. `discover` holds the `searching` mutex while it runs. A call that finds the mutex taken (`TryLockError::WouldBlock`) waits for the running search and keeps its result instead of starting another (PR #8). Two searches at once had run every git question twice. A search that panicked leaves the mutex poisoned, and `into_inner` takes it anyway, so one panic does not stop every later search.
 - `Registry::items` returns the providers' items, which are listed fresh on each call, and the remembered ones. It keeps one item per path, and the first source wins.
-- `Registry::find(id)` returns a provider's item as is. For a found item, it calls `Discovery::confirm`, which:
+- `Registry::find(id)` returns a provider's item as is, because providers list fresh on each call. For a found item, it calls `Discovery::confirm`, which:
   1. Checks that the path is still a real folder (`fs::symlink_metadata(...).is_dir()`).
-  2. Reads the entries of the folder and of its parent folder, and runs every detector on them again.
-  3. Runs `resolve` on that result and checks that the same id comes out.
+  2. Reads the entries of the folder and of its parent folder, and runs every detector on them again, with `in_tool_folder` set as the search sets it.
+  3. Runs `resolve` on each of the two results and checks that the same id comes out of one of them.
 - The parent folder matters because build junk is recognized from its parent: a `node_modules` is junk only next to a `package.json` (PR #9).
-- A prunable worktree has no folder, so `confirm` never succeeds for it. Plans and **Show in Finder** refuse it.
+- A prunable worktree has no folder. In PR #10, `confirm` never succeeded for it. Since PR #13, `confirm` accepts it while its folder is still gone and `git worktree list --porcelain` in its repo still lists it as prunable (`worktree::still_prunable`, see [ADR 0026](0026-remove-worktrees-with-git.md)). It offers no `Reveal`, so **Show in Finder** still refuses it.
 
 ## Alternatives considered
 
@@ -35,4 +36,4 @@ The `Registry` keeps what the last search found. `Registry::items` and `Registry
 
 - Facts such as "Last commit" or "Uncommitted changes" are as old as the last search. **Rescan** refreshes them.
 - Verdicts are not kept in the `Registry`. Each scan asks again (see [ADR 0025](0025-background-inspection.md)).
-- Today found items that the user can delete are build junk only. Repos and projects offer only `Reveal`.
+- Found items that the user can clean are build junk, worktrees and orphan worktrees (PR #13). Repos and projects offer only `Reveal`.

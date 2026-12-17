@@ -23,9 +23,11 @@ Data-only knowledge lives in TOML files in `crates/core/catalog/`. Logic stays i
   - `[skip]` for folders the search never enters (PR #8, see [ADR 0014](0014-search-the-home-folder.md)).
   - `[worktrees]` for worktree facts (PR #10, see [ADR 0022](0022-worktree-in-use-and-creator.md)).
 - Each file starts with a comment that documents every field.
-- `include_str!` copies each file into the binary at compile time (`BUILTIN` in `catalog.rs` and `discover.rs`). Startup parses it with the `toml` crate and serde. A test parses each built-in file, so `CatalogCaches::builtin()` and `Discovery::builtin()` can `expect` success.
+- `include_str!` copies each file into the binary at compile time (`BUILTIN` in `catalog.rs`, `discover.rs` and `docker.rs`). The file becomes a `&'static str`, a string that lives as long as the program, and a missing file fails the build. Startup parses it with the `toml` crate and serde. A test parses each built-in file, so `CatalogCaches::builtin()`, `Discovery::builtin()` and `Docker::builtin()` can `expect` success.
 - Every catalog struct has `#[serde(deny_unknown_fields)]`, so a typo such as `cleen` fails the parse instead of being ignored.
-- Paths are keyed by platform id, such as `paths.macos`. `expand` in `catalog.rs` turns a path that starts with `/`, `~/` or `$VAR/` into an absolute path. `~` is the home folder, and `$VAR` comes from the user's environment (see [ADR 0013](0013-login-shell-environment.md)). A variable that is not set drops that path.
+- `CatalogCaches::parse` also rejects an entry that has `clean` but no `locate`, because nothing would say which folder the command cleans (see [ADR 0012](0012-locate-and-clean-caches-with-the-tool.md)).
+- `the_builtin_catalog_is_valid` in `catalog.rs` checks more than the parse: ids are unique, every entry can be found on macOS, each platform id is `macos`, `linux` or `windows`, each path starts with `/`, `~/` or `$`, and a `subfolder` stays inside the located folder.
+- Paths are keyed by platform id, such as `paths.macos`. `expand` in `catalog.rs` turns a path that starts with `/`, `~/` or `$VAR/`, or is a bare `~` or `$VAR`, into an absolute path. `~` is the home folder, and `$VAR` comes from the user's environment (see [ADR 0013](0013-login-shell-environment.md)). A variable that is not set, or one whose value is not an absolute path, drops that path.
 - Names in `projects.toml` are `NamePattern` values. A leading `*` matches any start, so `*.csproj` matches `App.csproj`. A trailing `*` matches any end.
 
 ## Alternatives considered
