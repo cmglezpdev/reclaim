@@ -140,12 +140,15 @@ impl Platform for MacOs {
     }
 }
 
-/// The files `lsof` lists with these extra arguments, leaving out Reclaim's own.
+/// The files `lsof` lists with these extra arguments, leaving out Reclaim's
+/// own. A fork of Reclaim that has not yet run its program holds Reclaim's
+/// files too, under its own pid, so it is left out as well: its parent is
+/// Reclaim and its command is still Reclaim's.
 fn lsof(args: &[&str]) -> io::Result<Vec<OpenFile>> {
     let lsof = process::run(
         Command::new("/usr/sbin/lsof")
             .args(args)
-            .args(["-n", "-P", "-w", "-F", "n"])
+            .args(["-n", "-P", "-w", "-F", "cRn"])
             .env("LC_ALL", "en_US.UTF-8"),
         LSOF_TIME_LIMIT,
     )
@@ -157,20 +160,58 @@ fn lsof(args: &[&str]) -> io::Result<Vec<OpenFile>> {
         )));
     }
 
-    let own = format!("p{}", std::process::id()).into_bytes();
-    let mut ours = false;
-    Ok(lsof
-        .stdout
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| {
-            if line.starts_with(b"p") {
-                ours = line == own;
-            }
-            line.strip_prefix(b"n").filter(|_| !ours)
+    let own = std::process::id().to_string().into_bytes();
+    let processes = processes(&lsof.stdout);
+    let own_command = processes
+        .iter()
+        .find(|process| process.pid == own)
+        .map(|process| process.command);
+    Ok(processes
+        .into_iter()
+        .filter(|process| {
+            process.pid != own && !(process.parent == own && Some(process.command) == own_command)
         })
+        .flat_map(|process| process.names)
         .filter(|name| name.starts_with(b"/"))
         .map(read_name)
         .collect())
+}
+
+/// One process in `lsof -F cRn` output, with the names of the files it holds.
+struct LsofProcess<'a> {
+    pid: &'a [u8],
+    command: &'a [u8],
+    parent: &'a [u8],
+    names: Vec<&'a [u8]>,
+}
+
+/// Splits `lsof -F` output into its processes. Each starts at a `p` line.
+fn processes(output: &[u8]) -> Vec<LsofProcess<'_>> {
+    let mut processes: Vec<LsofProcess> = Vec::new();
+    for line in output.split(|byte| *byte == b'\n') {
+        let Some((&field, value)) = line.split_first() else {
+            continue;
+        };
+        if field == b'p' {
+            processes.push(LsofProcess {
+                pid: value,
+                command: b"",
+                parent: b"",
+                names: Vec::new(),
+            });
+            continue;
+        }
+        let Some(process) = processes.last_mut() else {
+            continue;
+        };
+        match field {
+            b'c' => process.command = value,
+            b'R' => process.parent = value,
+            b'n' => process.names.push(value),
+            _ => {}
+        }
+    }
+    processes
 }
 
 /// The environment a login, interactive shell ends up with, which is where
@@ -249,6 +290,7 @@ fn hex_byte(high: u8, low: u8) -> Option<u8> {
 mod tests {
     use std::fs::{self, File};
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::thread;
 
@@ -403,6 +445,32 @@ mod tests {
         let _held = File::create(&path).unwrap();
 
         let open_files = MacOs::new().unwrap().open_files().unwrap();
+
+        assert!(!open_files.contains(&OpenFile::Path(path)));
+    }
+
+    #[test]
+    fn open_files_leaves_out_what_a_fork_of_reclaim_holds_before_it_runs_its_program() {
+        let dir = TempDir::new().unwrap();
+        let path = fs::canonicalize(dir.path()).unwrap().join("held");
+        let _held = File::create(&path).unwrap();
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let mut command = Command::new("/usr/bin/true");
+        // SAFETY: read is async-signal-safe and allocates nothing. The fork
+        // waits in it, still holding this process's files, until told to go.
+        unsafe {
+            command.pre_exec(move || {
+                let _ = rustix::io::read(&reader, &mut [0u8; 1]);
+                Ok(())
+            });
+        }
+        // `spawn` returns only once the fork runs its program.
+        let spawned = thread::spawn(move || command.status());
+        thread::sleep(Duration::from_millis(300));
+
+        let open_files = MacOs::new().unwrap().open_files().unwrap();
+        std::io::Write::write_all(&mut writer, b"x").unwrap();
+        spawned.join().unwrap().unwrap();
 
         assert!(!open_files.contains(&OpenFile::Path(path)));
     }
