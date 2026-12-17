@@ -1,14 +1,25 @@
 # Reclaim
 
-A desktop app to see what fills your disk and clean it safely. Built for developer machines:
-`node_modules`, build output, package manager caches, git worktrees, Docker, and the leftovers of AI coding tools.
+A desktop app to see what fills your disk and clean it safely. Built for developer machines, it has four sections:
 
-Status: early development. macOS first.
+- **Caches.** App caches and package manager caches, cleaned with each tool's own command when it has one.
+- **Projects.** Build output such as `node_modules`, `target`, `bin` and `obj` in the projects of your home folder.
+- **Worktrees.** Git worktrees, including the ones Claude Code, Codex and Cursor make, each with a verdict on whether
+  it is safe to delete.
+- **Docker.** Images, containers, volumes and build cache of OrbStack or Docker Desktop.
+
+Every cleanup goes through a plan you review, and Reclaim checks each item again right before it touches it.
+
+Status: early development. macOS only for now.
 
 ## Stack
 
 - [Tauri v2](https://tauri.app) app with a Rust core (`crates/core`) and a React + TypeScript + Tailwind UI (`src/`).
 - The UI shows and asks. The Rust core measures, decides and deletes.
+- UI components come from [shadcn/ui](https://ui.shadcn.com) (preset Nova). Add new ones with
+  `pnpm dlx shadcn@latest add <name>`.
+- [docs/architecture.md](docs/architecture.md) explains how the pieces fit, and [docs/adr](docs/adr/README.md) records
+  why each decision was made.
 
 ## Layout
 
@@ -20,7 +31,13 @@ Status: early development. macOS first.
 
 ## Develop
 
-Requires Rust, Node and pnpm.
+Requires [rustup](https://rustup.rs), Node and pnpm. The repo pins their versions. `rust-toolchain.toml` pins Rust
+1.100.1, `.node-version` pins Node 26.14.0, and `packageManager` in `package.json` pins pnpm 12.25.1. Install the pinned
+Rust once:
+
+```sh
+rustup toolchain install
+```
 
 ```sh
 pnpm install
@@ -52,6 +69,12 @@ To list the repos and projects Reclaim finds in your home folder, and time the s
 cargo run --release -p reclaim-core --example discover
 ```
 
+To list every item and plan cleaning each one, without touching anything:
+
+```sh
+cargo run --release -p reclaim-core --example plan
+```
+
 Checks for the frontend:
 
 ```sh
@@ -68,7 +91,10 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-CI runs both sets of checks and `pnpm build` on every pull request. The `check` job passes only when all of them pass.
+CI runs both sets of checks and `pnpm build` on every pull request and on each push to `main`. The `check` job passes
+only when all of them pass, and `main` requires it. A pull request that changes the build inputs, such as `Cargo.lock`,
+`pnpm-lock.yaml`, `crates/` or `src-tauri/`, also runs the `Release` workflow, which builds the disk image without
+publishing it.
 
 ## Releases
 
@@ -82,5 +108,3 @@ universal macOS disk image, attaches it to the GitHub release, and publishes it.
 
 The app is ad-hoc signed and not notarized. The first time you open it, macOS blocks it. Allow it in
 **System Settings > Privacy & Security**.
-
-UI components come from [shadcn/ui](https://ui.shadcn.com) (preset Nova). Add new ones with `pnpm dlx shadcn@latest add <name>`.
