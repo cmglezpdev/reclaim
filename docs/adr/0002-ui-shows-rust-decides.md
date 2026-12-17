@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #1 (CMG-124).
 
+Updated by [ADR 0038](0038-strict-csp-and-no-opener-access.md) in PR #19. The webview gets no plugin permissions, and release builds load it under a strict CSP.
+
 ## Context
 
 Reclaim deletes files. Every safety rule, such as "re-check right before deleting" or "skip what is in use", must hold no matter what the UI does. A bug in a React component must not be able to delete the wrong folder.
@@ -13,16 +15,17 @@ The UI and the engine also share many types: items, plans, outcomes and scan eve
 ## Decision
 
 - Everything that measures, decides or deletes lives in `crates/core`. The TypeScript side shows data and asks the core to act.
-- The UI names items by `ItemId` only. It never sends a path, and it never sends a plan back. `execute_plan` takes ids and plans again (see [ADR 0007](0007-safe-action-path.md)).
+- The UI names items by `ItemId` only. It never sends a path, and it never sends a plan back. `execute_plan` takes the ids again, each with the `identity` and `notes` the user reviewed, and plans again (see [ADR 0007](0007-safe-action-path.md) and [ADR 0028](0028-identity-token.md)).
 - `tauri-specta` generates the TypeScript types and command wrappers from the Rust code. The generated file, `src/bindings.ts`, is committed and never edited by hand.
 
 ## How it works
 
-- Core types derive `specta::Type` next to `serde::Serialize`. `ItemId` also derives `Deserialize`, because the UI sends ids back.
+- Core types derive `specta::Type` next to `serde::Serialize`. The two types the UI sends back derive `Deserialize`: `ItemId` in `crates/core/src/item.rs`, and `Approved { id, identity, notes }` in `crates/core/src/action.rs`.
 - `run` in `src-tauri/src/lib.rs` builds a `tauri_specta::Builder` with `collect_commands![...]`. Debug builds export the bindings to `src/bindings.ts` when the app starts.
 - Two builder options shape the output. `.dangerously_cast_bigints_to_number()` turns `u64` sizes into TypeScript `number`, which is exact because sizes stay far below 2^53. `.disable_serde_phases()` makes one TypeScript type per Rust type, because each type has the same shape in both directions.
-- The `Registry` is Tauri managed state (`.manage(registry)`). Each command receives it as `State<'_, Registry>` and calls one core function.
-- Commands that take time are `#[tauri::command(async)]`, so they run off the main thread: `list_items`, `inspect_items`, `plan_actions` and `execute_plan`. `measure_items` starts its own thread and streams `ScanEvent` values through a typed `Channel<ScanEvent>`.
+- The `Registry` is Tauri managed state (`.manage(registry)`), and so is `LatestScan`, the number of the newest scan (see [ADR 0037](0037-only-the-newest-scan-runs.md)). A command receives managed state as `State<'_, T>` and calls one core function.
+- Commands that take time are `#[tauri::command(async)]`, so they run off the main thread: `list_items`, `inspect_items`, `start_engine`, `plan_actions` and `execute_plan`. `measure_items` starts its own thread and streams `ScanEvent` values through a typed `Channel<ScanEvent>`.
+- The webview gets no permission beyond `core:default` (`src-tauri/capabilities/default.json`). `reveal_item` checks that the item still exists and offers `Reveal`, then calls `tauri_plugin_opener::reveal_item_in_dir` from Rust, so no script in the page can show a raw path in Finder (see [ADR 0038](0038-strict-csp-and-no-opener-access.md)).
 - `specta` is pinned to `=2.0.0-rc.29` and `tauri-specta` to `=2.0.0-rc.30`. Both are release candidates, so an exact pin keeps a minor update from changing the generated file.
 
 ## Alternatives considered

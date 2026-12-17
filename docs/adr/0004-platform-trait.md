@@ -15,9 +15,9 @@ One trait, `Platform` in `crates/core/src/platform/mod.rs`, holds everything tha
 ## How it works
 
 - `Platform: Send + Sync` has these methods: `id`, `home_dir`, `cache_dir`, `temp_dir`, `data_dir`, `free_space`, `open_files`, `working_folders` and `user_env`.
-- `MacOs` in `platform/macos.rs` is the only real implementation. It compiles only under `#[cfg(target_os = "macos")]`. Its folders are `~/Library/Caches`, `std::env::temp_dir()` and `~/Library/Application Support/io.github.cmglezpdev.reclaim`.
-- `platform::current()` returns `Box<dyn Platform>`. On any other system it returns `PlatformError::Unsupported`.
-- `FakePlatform` in `platform/fake.rs` compiles only for tests. Its home is a fresh temporary folder. Its free space is a fixed capacity minus what that folder holds, so a test can check freed space exactly. Tests set what `open_files` and `working_folders` return, or set them to `None` to make them fail. Its `PATH` holds one folder where tests install stub tools.
+- `MacOs` in `platform/macos.rs` is the only real implementation. It compiles only under `#[cfg(target_os = "macos")]`. Its folders are `~/Library/Caches`, `std::env::temp_dir()` and `~/Library/Application Support/io.github.cmglezpdev.reclaim`. `MacOs::at` keeps the home, cache and temp folders at their real location, with `fs::canonicalize`, so item paths match what the safety checks resolve (see [ADR 0007](0007-safe-action-path.md)).
+- `platform::current()` returns `Result<Box<dyn Platform>, PlatformError>`. On any other system it returns `PlatformError::Unsupported`. `Box<dyn Platform>` is a pointer to some type that implements the trait, chosen while the app runs, so the rest of the core does not name `MacOs`.
+- `FakePlatform` in `platform/fake.rs` compiles only for tests. Its home is a fresh temporary folder. Its free space is a fixed capacity minus what that folder holds, so a test can check freed space exactly. A test sets what each call to `open_files` returns, in turn, and what `working_folders` returns. `None` makes that call fail. Its `PATH` holds one folder where tests install stub tools, and `FakePlatform::with_git` adds the real `PATH` after it.
 - Catalog paths are keyed by `platform.id()`, such as `paths.macos`, so a Linux entry is one more key.
 
 ## Alternatives considered
@@ -29,4 +29,4 @@ One trait, `Platform` in `crates/core/src/platform/mod.rs`, holds everything tha
 
 - The trait grows with each need: `data_dir`, `free_space` and `open_files` in PR #6, `user_env` in PR #7, `working_folders` in PR #10.
 - Windows or Linux support means a new implementation and new catalog paths, not changes across the core.
-- Tests never touch the real home folder. A few macOS-only tests in `platform/macos.rs` run the real `lsof` and the user's shell on purpose.
+- Tests never touch the real home folder. A few macOS-only tests in `platform/macos.rs` run the real `lsof` and the user's shell on purpose. Two more mount a small disk image with `hdiutil`. They are `#[ignore]`, so they run only with `cargo test -p reclaim-core -- --ignored`.
