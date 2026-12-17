@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, TryLockError};
 
 use crate::action::Cleaning;
@@ -94,6 +94,12 @@ impl Registry {
     /// items are not in the map.
     pub(crate) fn removals(&self, items: &[Item]) -> HashMap<ItemId, Result<Cleaning, String>> {
         self.discovery.removals(self.platform(), items)
+    }
+
+    /// How many uncommitted changes the worktree at `path` has now, leaving
+    /// out the ones the catalog ignores. `None` if git cannot tell.
+    pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
+        self.discovery.changes(self.platform(), path)
     }
 
     /// Items from every provider and from the last search, one per folder:

@@ -91,7 +91,7 @@ fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Plan,
 /// Never trusts a plan from the page: it takes only ids, and what each item
 /// was when the user reviewed the plan, to skip items that changed since.
 #[tauri::command(async)]
-fn execute_plan(registry: State<'_, Registry>, steps: Vec<Approved>) -> Result<Outcome, PlanError> {
+fn execute_plan(registry: State<'_, Registry>, steps: Vec<Approved>) -> Outcome {
     execute(&registry, &steps)
 }
 

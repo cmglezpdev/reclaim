@@ -277,7 +277,7 @@ mod tests {
             .into_iter()
             .map(|item| item.id.into())
             .collect();
-        let outcome = execute(registry, &ids).unwrap();
+        let outcome = execute(registry, &ids);
         outcome.steps.into_iter().map(|step| step.result).collect()
     }
 

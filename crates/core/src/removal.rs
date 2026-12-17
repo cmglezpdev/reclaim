@@ -13,7 +13,7 @@ use serde::Serialize;
 use specta::Type;
 
 use crate::action::Cleaning;
-use crate::detect::NamePattern;
+use crate::detect::Regenerated;
 use crate::git::{self, Answer, Git, Head};
 use crate::worktree::{self, Facts, InUse, State};
 use crate::{FactValue, Item, ItemId, Risk, Safety, StepAction};
@@ -28,6 +28,8 @@ const BACKUPS: &str = "refs/reclaim/backups";
 const IGNORED_SHOWN: usize = 5;
 
 pub(crate) const NO_GIT: &str = "Reclaim did not find git in your PATH.";
+
+const NOT_UTF8: &str = "Its path is not valid UTF-8, so Reclaim cannot hand it to git.";
 
 /// What a worktree held, saved in its repo before Reclaim removed it: its
 /// uncommitted changes and new files on top of the commit it had checked out.
@@ -48,7 +50,7 @@ pub struct Backup {
 pub(crate) fn plan(
     facts: &Facts,
     git: Option<&Git>,
-    regenerated: &[NamePattern],
+    regenerated: &[Regenerated],
     items: &[Item],
 ) -> HashMap<ItemId, Result<Cleaning, String>> {
     // Its own threads, as for the verdict: waiting on git must not hold up
@@ -60,7 +62,11 @@ pub(crate) fn plan(
             items
                 .par_iter()
                 .filter_map(|item| {
-                    let cleaning = match State::of(&item.kind)? {
+                    let state = State::of(&item.kind)?;
+                    let cleaning = match state {
+                        State::Linked | State::Prunable if item.path.to_str().is_none() => {
+                            Err(NOT_UTF8.to_owned())
+                        }
                         State::Linked => linked(facts, git, regenerated, item),
                         State::Orphan => Ok(orphan(item)),
                         State::Prunable => match &item.group {
@@ -98,7 +104,7 @@ pub(crate) fn folder_left(path: &Path) -> Option<String> {
 fn linked(
     facts: &Facts,
     git: Option<&Git>,
-    regenerated: &[NamePattern],
+    regenerated: &[Regenerated],
     item: &Item,
 ) -> Result<Cleaning, String> {
     let git = git.ok_or(NO_GIT)?;
@@ -142,7 +148,7 @@ fn linked(
             link.repo.display()
         ));
     }
-    notes.extend(ignored_note(git, &item.path, regenerated));
+    notes.extend(ignored_note(facts, &item.path, regenerated));
     Ok(Cleaning {
         action: StepAction::RemoveWorktree {
             repo: link.repo,
@@ -193,18 +199,10 @@ pub(crate) fn identity(git: &Git, path: &Path) -> Option<String> {
 
 /// What the plan says about the files git ignores in the worktree, which
 /// `git worktree remove` deletes without a word. Leaves out what tools make
-/// again, such as `node_modules`.
-fn ignored_note(git: &Git, path: &Path, regenerated: &[NamePattern]) -> Option<String> {
-    let Some(Answer::Yes(status)) = git.ask(
-        path,
-        &[
-            "status",
-            "--ignored",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=normal",
-        ],
-    ) else {
+/// again, such as `node_modules` next to `package.json`, but not what is
+/// inside a folder of that name.
+fn ignored_note(facts: &Facts, path: &Path, regenerated: &[Regenerated]) -> Option<String> {
+    let Some(status) = facts.status(path, &["--ignored=matching"]) else {
         return Some(
             "Reclaim could not list the files git ignores in it. They are deleted too, \
              and nothing backs them up."
@@ -215,9 +213,8 @@ fn ignored_note(git: &Git, path: &Path, regenerated: &[NamePattern]) -> Option<S
         .split('\0')
         .filter_map(|entry| entry.strip_prefix("!! "))
         .filter(|entry| {
-            !Path::new(entry)
-                .iter()
-                .any(|name| regenerated.iter().any(|pattern| pattern.matches(name)))
+            let entry = path.join(entry);
+            !regenerated.iter().any(|junk| junk.holds(&entry))
         })
         .collect();
     let (shown, rest) = ignored.split_at(ignored.len().min(IGNORED_SHOWN));
@@ -302,16 +299,18 @@ fn save(git: &Git, path: &Path, index: &Path) -> Result<String, String> {
 }
 
 /// Removes the worktree at `path` from `repo` with git: its folder, if it
-/// still has one, and the repo's record of it. Only `force` removes a
-/// worktree with changes.
-pub(crate) fn remove(git: &Git, repo: &Path, path: &Path, force: bool) -> Result<(), String> {
-    let path = path.to_str().ok_or("Its path is not valid UTF-8.")?;
-    let mut args = vec!["worktree", "remove"];
-    if force {
-        args.push("--force");
-    }
-    args.push(path);
-    git.run(repo, &args, &[], TIME_LIMIT).map(|_| ())
+/// still has one, and the repo's record of it. Removes it even with changes,
+/// so call it only once they are backed up or known to be none. A locked
+/// worktree stays.
+pub(crate) fn remove(git: &Git, repo: &Path, path: &Path) -> Result<(), String> {
+    let path = path.to_str().ok_or(NOT_UTF8)?;
+    git.run(
+        repo,
+        &["worktree", "remove", "--force", path],
+        &[],
+        TIME_LIMIT,
+    )
+    .map(|_| ())
 }
 
 /// The worktree's folder name as a ref name: letters, digits, `-` and `_`.
@@ -353,7 +352,7 @@ fn restore(repo: &Path, path: &Path, reference: &str, branch: Option<&str>) -> S
 }
 
 /// `text` in single quotes for a shell.
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
@@ -476,7 +475,7 @@ mod tests {
         let registry = registry(platform);
 
         let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
-        let outcome = execute(&registry, &approve(&plan)).unwrap();
+        let outcome = execute(&registry, &approve(&plan));
 
         let step = &plan.steps[0];
         assert_eq!(
@@ -541,7 +540,7 @@ mod tests {
         let ids: Vec<ItemId> = worktrees.iter().map(|path| worktree_id(path)).collect();
 
         let plan = crate::plan(&registry, &ids).unwrap();
-        let outcome = execute(&registry, &approve(&plan)).unwrap();
+        let outcome = execute(&registry, &approve(&plan));
 
         assert!(plan.steps.iter().all(|step| step.risk == Risk::Medium
             && step.action
@@ -553,6 +552,99 @@ mod tests {
             && matches!(step.result, StepResult::Done { .. })));
         assert!(worktrees.iter().all(|path| !path.exists()));
         assert_eq!(output(&app, &["for-each-ref", "refs/reclaim"]), "");
+    }
+
+    #[test]
+    fn removes_a_safe_worktree_with_a_ds_store_and_skips_one_with_new_changes() {
+        let platform = FakePlatform::with_git();
+        let (app, worktrees) = repo_with_worktrees(&platform, &["finder", "edited"]);
+        merged_on_github(&platform, &[&worktrees[0], &worktrees[1]]);
+        fs::write(worktrees[0].join(".DS_Store"), "").unwrap();
+        let registry = registry(platform);
+        let ids: Vec<ItemId> = worktrees.iter().map(|path| worktree_id(path)).collect();
+
+        let plan = crate::plan(&registry, &ids).unwrap();
+        fs::write(worktrees[1].join("notes.md"), "new\n").unwrap();
+        let outcome = execute(&registry, &approve(&plan));
+
+        let result = |path: &Path| {
+            let id = worktree_id(path);
+            &outcome
+                .steps
+                .iter()
+                .find(|step| step.id == id)
+                .unwrap()
+                .result
+        };
+        assert!(
+            matches!(result(&worktrees[0]), StepResult::Done { .. }),
+            "{:?}",
+            result(&worktrees[0])
+        );
+        assert_eq!(
+            result(&worktrees[1]),
+            &StepResult::Skipped {
+                reason: "It is high risk now, but was not when you reviewed the plan. Clean it \
+                         on its own."
+                    .to_owned()
+            }
+        );
+        assert!(!worktrees[0].exists());
+        assert!(worktrees[1].join("notes.md").exists());
+        assert_eq!(output(&app, &["for-each-ref", "refs/reclaim"]), "");
+    }
+
+    #[test]
+    fn warns_about_ignored_files_that_only_share_a_name_with_build_output() {
+        let platform = FakePlatform::with_git();
+        let (_, worktrees) = repo_with_worktrees(&platform, &["named"]);
+        let wt = &worktrees[0];
+        fs::write(wt.join(".gitignore"), ".env\nnode_modules\n*.key\n").unwrap();
+        fs::create_dir_all(wt.join("build")).unwrap();
+        fs::write(wt.join("build/release.key"), "").unwrap();
+        fs::create_dir_all(wt.join("tools/node_modules")).unwrap();
+        fs::write(wt.join("tools/node_modules/patched.js"), "").unwrap();
+        fs::create_dir_all(wt.join("node_modules/dep")).unwrap();
+        fs::write(wt.join("node_modules/dep/index.js"), "").unwrap();
+        let registry = registry(platform);
+
+        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+
+        assert!(
+            plan.steps[0].notes.contains(
+                &"Git ignores build/release.key, tools/node_modules/, so they are deleted too, \
+                  and nothing backs them up."
+                    .to_owned()
+            ),
+            "{:?}",
+            plan.steps[0].notes
+        );
+    }
+
+    #[test]
+    fn lists_ignored_files_without_running_the_filters_the_repo_config_names() {
+        let platform = FakePlatform::with_git();
+        let (app, worktrees) = repo_with_worktrees(&platform, &["filtered"]);
+        let wt = &worktrees[0];
+        let ran = platform.root.join("ran");
+        let touch = format!("touch '{}'; cat", ran.display());
+        git(&app, &["config", "filter.x.clean", &touch]);
+        fs::write(wt.join(".gitattributes"), "readme.md filter=x\n").unwrap();
+        fs::write(wt.join("readme.md"), "first\n").unwrap();
+        fs::write(wt.join(".env"), "").unwrap();
+        let registry = registry(platform);
+
+        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+
+        assert!(!ran.exists(), "git ran the repo's clean filter");
+        assert!(
+            plan.steps[0]
+                .notes
+                .iter()
+                .any(|note| note.starts_with("Git ignores .env,")),
+            "{:?}",
+            plan.steps[0].notes
+        );
     }
 
     #[test]
@@ -583,7 +675,7 @@ mod tests {
             wt,
             &["commit", "--quiet", "--allow-empty", "-m", "an agent"],
         );
-        let outcome = execute(&registry, &approve(&plan)).unwrap();
+        let outcome = execute(&registry, &approve(&plan));
 
         let StepResult::Skipped { reason } = &outcome.steps[0].result else {
             panic!("the step is skipped");
@@ -633,7 +725,7 @@ mod tests {
         let id = ItemId::new("prunable-worktree", &worktrees[0]);
 
         let plan = crate::plan(&registry, std::slice::from_ref(&id)).unwrap();
-        let outcome = execute(&registry, &approve(&plan)).unwrap();
+        let outcome = execute(&registry, &approve(&plan));
 
         assert_eq!(
             plan.steps[0].action,
@@ -649,7 +741,7 @@ mod tests {
     #[test]
     fn says_how_to_repair_an_orphan_whose_repo_moved_and_deletes_it_alone() {
         let platform = FakePlatform::with_git();
-        let (app, worktrees) = repo_with_worktrees(&platform, &["moved"]);
+        let (app, worktrees) = repo_with_worktrees(&platform, &["o'moved"]);
         let wt = &worktrees[0];
         let moved = platform.root.join("moved-app");
         fs::rename(&app, &moved).unwrap();
@@ -668,7 +760,7 @@ mod tests {
         let command = repair.split("run: ").nth(1).unwrap();
         let repaired = Command::new("sh").args(["-c", command]).status().unwrap();
         assert!(repaired.success(), "{command}");
-        assert_eq!(output(wt, &["branch", "--show-current"]), "moved");
+        assert_eq!(output(wt, &["branch", "--show-current"]), "o'moved");
     }
 
     #[test]
@@ -743,7 +835,7 @@ mod tests {
         let registry = registry(platform);
 
         let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
-        let outcome = execute(&registry, &approve(&plan)).unwrap();
+        let outcome = execute(&registry, &approve(&plan));
 
         let StepResult::Skipped { reason } = &outcome.steps[0].result else {
             panic!("the step is skipped");

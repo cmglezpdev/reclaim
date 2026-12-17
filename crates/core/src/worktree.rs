@@ -12,6 +12,7 @@ use crate::catalog::expand;
 use crate::detect::{NamePattern, folder_item};
 use crate::git::{self, Answer, Git, UNKNOWN};
 use crate::platform::OpenFile;
+use crate::removal;
 use crate::{ActionKind, Fact, FactValue, Item, Platform, Risk, Section};
 
 /// Where a linked worktree stands with the repo it was made from. Each state
@@ -202,15 +203,20 @@ pub(crate) fn find_moved_repos(items: &mut [Item]) {
         .iter_mut()
         .filter(|item| State::of(&item.kind) == Some(State::Orphan))
     {
-        let git_file = item.path.join(".git");
+        // Spelled as git wrote it or through a symlink, such as /tmp.
+        let Ok(git_file) = fs::canonicalize(item.path.join(".git")) else {
+            continue;
+        };
         let moved = repos.iter().find(|repo| {
             fs::read_dir(repo.join(".git/worktrees"))
                 .into_iter()
                 .flatten()
                 .flatten()
                 .any(|record| {
-                    fs::read_to_string(record.path().join("gitdir"))
-                        .is_ok_and(|text| Path::new(text.trim_end()) == git_file)
+                    fs::read_to_string(record.path().join("gitdir")).is_ok_and(|text| {
+                        fs::canonicalize(record.path().join(text.trim_end()))
+                            .is_ok_and(|named| named == git_file)
+                    })
                 })
         });
         if let Some(repo) = moved {
@@ -218,10 +224,10 @@ pub(crate) fn find_moved_repos(items: &mut [Item]) {
                 REPAIR,
                 format!(
                     "Its repo seems to have moved to {}. To link them again, run: \
-                     git -C '{}' worktree repair '{}'",
+                     git -C {} worktree repair {}",
                     repo.display(),
-                    repo.display(),
-                    item.path.display()
+                    removal::quote(&repo.to_string_lossy()),
+                    removal::quote(&item.path.to_string_lossy())
                 ),
             ));
         }
@@ -498,13 +504,39 @@ impl<'a> Facts<'a> {
 
     /// How many files and folders have changes git has not committed,
     /// leaving out the ones the catalog ignores. `None` if git cannot tell.
+    pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
+        let status = self.status(path, &["--ignore-submodules=dirty"])?;
+        let mut count = 0;
+        let mut entries = status.split('\0');
+        while let Some(entry) = entries.next() {
+            let (Some(code), Some(changed)) = (entry.get(..2), entry.get(3..)) else {
+                continue;
+            };
+            if code.contains(['R', 'C']) {
+                entries.next();
+            }
+            let ignored = Path::new(changed).iter().any(|name| {
+                self.catalog
+                    .ignore_changes
+                    .iter()
+                    .any(|pattern| pattern.matches(name))
+            });
+            if !ignored {
+                count += 1;
+            }
+        }
+        Some(count)
+    }
+
+    /// What `git status --porcelain=v1 -z --untracked-files=normal` with
+    /// `flags` prints for the worktree at `path`. `None` if git cannot tell.
     ///
     /// `git status` runs the clean filters the repo's config names on files
     /// whose times changed, so each one is set to nothing first. Filters the
     /// user set up for all repos, such as Git LFS, are theirs and stay. A
     /// filter whose name holds `=` cannot be set that way, and git would run
     /// a submodule's own filters, so then git is not asked.
-    pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
+    pub(crate) fn status(&self, path: &Path, flags: &[&str]) -> Option<String> {
         let git = self.git?;
         if path.join(".gitmodules").exists() {
             return None;
@@ -536,39 +568,16 @@ impl<'a> Facts<'a> {
             args.extend(["-c".to_owned(), format!("{name}={value}")]);
         }
         args.extend(
-            [
-                "status",
-                "--porcelain=v1",
-                "-z",
-                "--untracked-files=normal",
-                "--ignore-submodules=dirty",
-            ]
-            .map(str::to_owned),
+            ["status", "--porcelain=v1", "-z", "--untracked-files=normal"]
+                .iter()
+                .chain(flags)
+                .map(|arg| (*arg).to_owned()),
         );
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let Answer::Yes(status) = git.ask(path, &args)? else {
-            return None;
-        };
-        let mut count = 0;
-        let mut entries = status.split('\0');
-        while let Some(entry) = entries.next() {
-            let (Some(code), Some(changed)) = (entry.get(..2), entry.get(3..)) else {
-                continue;
-            };
-            if code.contains(['R', 'C']) {
-                entries.next();
-            }
-            let ignored = Path::new(changed).iter().any(|name| {
-                self.catalog
-                    .ignore_changes
-                    .iter()
-                    .any(|pattern| pattern.matches(name))
-            });
-            if !ignored {
-                count += 1;
-            }
+        match git.ask(path, &args)? {
+            Answer::Yes(status) => Some(status),
+            Answer::No => None,
         }
-        Some(count)
     }
 
     /// The worktree's commits on no remote. Without an upstream, commits

@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -204,8 +205,11 @@ impl Detector for BuildJunk {
 }
 
 impl JunkEntry {
-    pub(crate) fn names(&self) -> &[NamePattern] {
-        &self.names
+    pub(crate) fn regenerated(&self) -> Regenerated {
+        Regenerated {
+            names: self.names.clone(),
+            next_to: self.next_to.clone(),
+        }
     }
 
     fn item(&self, project: &Path, folder: &OsStr) -> Item {
@@ -246,6 +250,47 @@ fn matching<'a>(
     dir.entries.iter().filter(move |entry| {
         entry.kind == kind && patterns.iter().any(|name| name.matches(&entry.name))
     })
+}
+
+/// What tools make again, such as `node_modules` next to `package.json`.
+#[derive(Debug, Clone)]
+pub(crate) struct Regenerated {
+    names: Vec<NamePattern>,
+    /// Files one of which must sit next to it. Empty to match anywhere.
+    next_to: Vec<NamePattern>,
+}
+
+impl Regenerated {
+    /// Matches these names anywhere.
+    pub(crate) fn anywhere(names: &[NamePattern]) -> Self {
+        Self {
+            names: names.to_vec(),
+            next_to: Vec::new(),
+        }
+    }
+
+    /// Whether `path` itself, and not a folder that holds it, is what tools
+    /// make again.
+    pub(crate) fn holds(&self, path: &Path) -> bool {
+        let Some(name) = path.file_name() else {
+            return false;
+        };
+        self.names.iter().any(|pattern| pattern.matches(name))
+            && (self.next_to.is_empty()
+                || path.parent().is_some_and(|dir| {
+                    fs::read_dir(dir)
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .any(|entry| {
+                            entry.file_type().is_ok_and(|kind| kind.is_file())
+                                && self
+                                    .next_to
+                                    .iter()
+                                    .any(|pattern| pattern.matches(&entry.file_name()))
+                        })
+                }))
+    }
 }
 
 /// A folder or file name from the catalog. A leading `*` matches any start,

@@ -15,7 +15,7 @@ use crate::action::Cleaning;
 use crate::catalog::expand;
 use crate::detect::{
     BuildJunk, Detection, Detector, DirView, Entry, EntryKind, GitRepos, JunkEntry, Marker,
-    NamePattern, ProjectMarkers, folder_item,
+    NamePattern, ProjectMarkers, Regenerated, folder_item,
 };
 use crate::forge::{self, Forge};
 use crate::git::{self, Git};
@@ -58,9 +58,9 @@ pub struct Discovery {
     skip: Skip,
     worktrees: worktree::Catalog,
     forges: Vec<Box<dyn Forge>>,
-    /// Names of what tools make again, such as `node_modules`, which the
-    /// warning about the ignored files of a worktree leaves out.
-    regenerated: Vec<NamePattern>,
+    /// What tools make again, such as `node_modules`, which the warning
+    /// about the ignored files of a worktree leaves out.
+    regenerated: Vec<Regenerated>,
 }
 
 /// A folder in which at least one detector recognized something.
@@ -106,9 +106,8 @@ impl Discovery {
         let regenerated = file
             .junk
             .iter()
-            .flat_map(|junk| junk.names())
-            .chain(&file.worktrees.ignore_changes)
-            .cloned()
+            .map(JunkEntry::regenerated)
+            .chain([Regenerated::anywhere(&file.worktrees.ignore_changes)])
             .collect();
         Ok(Self {
             detectors: vec![
@@ -240,6 +239,11 @@ impl Discovery {
         let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
         let judged = verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items);
         removal::plan(&facts, git.as_ref(), &self.regenerated, &judged)
+    }
+
+    pub(crate) fn changes(&self, platform: &dyn Platform, path: &Path) -> Option<u64> {
+        let git = Git::find(platform)?;
+        worktree::Facts::new(&self.worktrees, platform, Some(&git), None).changes(path)
     }
 
     /// Whether the item's folder is still what the last search found there,
