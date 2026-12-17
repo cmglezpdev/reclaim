@@ -67,22 +67,22 @@ The core never runs a shell to run a program, except once to read the user's env
 
 ### Layout
 
-| Path                                  | What it holds                                                                                       |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `Cargo.toml`                          | The Cargo workspace: `crates/*` and `src-tauri`.                                                    |
-| `crates/core/src/`                    | The engine, `reclaim-core`.                                                                         |
-| `crates/core/catalog/caches.toml`     | Tool caches: where they are, how to locate and clean them.                                          |
-| `crates/core/catalog/projects.toml`   | Project markers, build junk, skipped folders, worktree settings.                                    |
-| `crates/core/catalog/docker.toml`     | Docker engines: the socket hint, the VM disk and the start command.                                 |
-| `crates/core/examples/`               | `scan`, `plan` and `discover`: run the engine from the terminal. They change nothing.               |
-| `src-tauri/src/lib.rs`                | The Tauri commands and app setup.                                                                   |
-| `src-tauri/src/updates/`              | The updater: the state machine in `state.rs`, error messages in `errors.rs`, the shell in `mod.rs`. |
-| `src-tauri/tauri.conf.json`           | The window, the CSP, the bundle settings, and the updater's feed and public key.                    |
-| `src-tauri/capabilities/default.json` | What the page may call in Tauri: only `core:default`.                                               |
-| `src/`                                | The React UI. `src/bindings.ts` is generated.                                                       |
-| `.github/workflows/`                  | `ci.yml`, `release-please.yml` and `release.yml`.                                                   |
-| `scripts/`                            | `create-updater-key.sh`, `release-notes.mjs` and `updater-manifest.mjs`, for signed updates.        |
-| `docs/adr/`                           | The architecture decision records.                                                                  |
+| Path                                  | What it holds                                                                                                               |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `Cargo.toml`                          | The Cargo workspace: `crates/*` and `src-tauri`.                                                                            |
+| `crates/core/src/`                    | The engine, `reclaim-core`.                                                                                                 |
+| `crates/core/catalog/caches.toml`     | Tool caches: where they are, how to locate and clean them.                                                                  |
+| `crates/core/catalog/projects.toml`   | Project markers, build junk, skipped folders, worktree settings.                                                            |
+| `crates/core/catalog/docker.toml`     | Docker engines: the socket hint, the VM disk and the start command.                                                         |
+| `crates/core/examples/`               | `scan`, `plan` and `discover`: run the engine from the terminal. They change nothing.                                       |
+| `src-tauri/src/lib.rs`                | The Tauri commands and app setup.                                                                                           |
+| `src-tauri/src/updates/`              | The updater: the state machine in `state.rs`, error messages in `errors.rs`, the shell in `mod.rs`.                         |
+| `src-tauri/tauri.conf.json`           | The window, the CSP, the bundle settings, and the updater's feed and public key.                                            |
+| `src-tauri/capabilities/default.json` | What the page may call in Tauri: only `core:default`.                                                                       |
+| `src/`                                | The React UI. `src/bindings.ts` is generated.                                                                               |
+| `.github/workflows/`                  | `ci.yml`, `release-please.yml` and `release.yml`.                                                                           |
+| `scripts/`                            | `create-updater-key.sh`, `release-notes.mjs`, `updater-manifest.mjs` and `verify-update-signature.mjs`, for signed updates. |
+| `docs/adr/`                           | The architecture decision records.                                                                                          |
 
 ### Modules of `crates/core/src`
 

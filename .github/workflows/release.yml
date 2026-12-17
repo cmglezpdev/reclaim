@@ -108,6 +108,15 @@ jobs:
             echo "::error::tauri build wrote no update signature at $sig."
             exit 1
           fi
+          # Tauri only warns when the signing key does not match the app's public
+          # key, and installed copies would refuse the update. A tag checks the
+          # signature with the key in tauri.conf.json, other runs with the throwaway key.
+          if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
+            pubkey=$(jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json)
+          else
+            pubkey=$(cat "$RUNNER_TEMP/reclaim-signing/updater.key.pub")
+          fi
+          node scripts/verify-update-signature.mjs "$pubkey" "$bundle/macos/Reclaim.app.tar.gz" "$sig"
           if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
             node scripts/release-notes.mjs "$VERSION" > "$RUNNER_TEMP/release-notes.md"
           else
