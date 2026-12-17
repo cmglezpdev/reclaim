@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #6 (CMG-127).
+Accepted. Landed in PR #6 (CMG-127).
 
 Updated by [ADR 0029](0029-worktree-backups-as-commits.md) in PR #13. A line has a `backup` key when its step made a backup.
 

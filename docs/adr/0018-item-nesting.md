@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #8 (CMG-129). PR #9 applies the rule to plans.
+Accepted. Landed in PR #8 (CMG-129). PR #9 applies the rule to plans.
 
 Updated by [ADR 0031](0031-docker-items-path-and-size.md) in PR #15. A Docker object's `parent` is its VM disk, set by Docker's listing and not by path. The plan's rule for nested items ignores Docker steps.
 

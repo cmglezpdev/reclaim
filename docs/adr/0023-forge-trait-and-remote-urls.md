@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #11 (CMG-132).
+Accepted. Landed in PR #11 (CMG-132).
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #8 (CMG-129). PR #9 extends the confirm step to the parent folder.
+Accepted. Landed in PR #8 (CMG-129). PR #9 extends the confirm step to the parent folder.
 
 Updated by [ADR 0026](0026-remove-worktrees-with-git.md) in PR #13. `confirm` accepts a prunable worktree while git still lists it. Updated by [ADR 0032](0032-list-docker-once-per-search.md) in PR #15. Docker items are kept from the last search too, and `find` returns them without asking Docker.
 

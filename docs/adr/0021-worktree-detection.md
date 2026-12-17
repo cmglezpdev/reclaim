@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #10 (CMG-131).
+Accepted. Landed in PR #10 (CMG-131).
 
 Updated by [ADR 0026](0026-remove-worktrees-with-git.md) in PR #13. Linked and prunable worktrees offer `RemoveWorktree`, and orphans offer `Delete`. `Discovery::confirm` accepts a prunable record while git lists it. An orphan whose repo moved gets a `Repair` fact with the `git worktree repair` command, which Reclaim still never runs.
 

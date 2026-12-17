@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #8 (CMG-129). PR #9 adds `BuildJunk`, and PR #10 adds worktrees to `GitRepos`.
+Accepted. Landed in PR #8 (CMG-129). PR #9 adds `BuildJunk`, and PR #10 adds worktrees to `GitRepos`.
 
 ## Context
 

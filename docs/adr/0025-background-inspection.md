@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #11 (CMG-132).
+Accepted. Landed in PR #11 (CMG-132).
 
 Updated by [ADR 0027](0027-removal-policy-by-verdict.md) in PR #13. `Registry::removals` makes the verdict again for the planned worktrees only, right before a cleanup.
 

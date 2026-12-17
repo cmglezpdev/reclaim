@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #8 (CMG-129). PRs #9 and #10 extend the search.
+Accepted. Landed in PR #8 (CMG-129). PRs #9 and #10 extend the search.
 
 ## Context
 

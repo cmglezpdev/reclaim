@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #13 (CMG-133). PR #15 gives Docker objects an identity too (see [ADR 0034](0034-remove-docker-objects-one-by-one.md)).
+Accepted. Landed in PR #13 (CMG-133). PR #15 gives Docker objects an identity too (see [ADR 0034](0034-remove-docker-objects-one-by-one.md)).
 
 ## Context
 

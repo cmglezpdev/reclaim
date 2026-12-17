@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #7 (CMG-128). PRs #8, #9 and #10 add `catalog/projects.toml` and its tables.
+Accepted. Landed in PR #7 (CMG-128). PRs #8, #9 and #10 add `catalog/projects.toml` and its tables.
 
 PR #15 adds `catalog/docker.toml` (see [ADR 0033](0033-docker-engine-and-listing.md)).
 

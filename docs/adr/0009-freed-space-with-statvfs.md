@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #6 (CMG-127).
+Accepted. Landed in PR #6 (CMG-127).
 
 Updated by [ADR 0026](0026-remove-worktrees-with-git.md) and [ADR 0034](0034-remove-docker-objects-one-by-one.md). A prunable record reads free space on its repo's volume, and a Docker step on the home folder's volume.
 

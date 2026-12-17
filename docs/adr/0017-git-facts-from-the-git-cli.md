@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #8 (CMG-129). PRs #10 and #11 add questions.
+Accepted. Landed in PR #8 (CMG-129). PRs #10 and #11 add questions.
 
 Superseded in part by [ADR 0026](0026-remove-worktrees-with-git.md) in PR #13. `Git::run` now changes repos, to remove worktrees and make backups. `Git::ask` stays read-only.
 

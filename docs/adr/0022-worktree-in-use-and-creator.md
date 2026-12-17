@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — PR #10 (CMG-131). PR #11 gives "in use" a type.
+Accepted. Landed in PR #10 (CMG-131). PR #11 gives "in use" a type.
 
 Updated by [ADR 0027](0027-removal-policy-by-verdict.md) in PR #13. A worktree in use is left out of every removal plan.
 
