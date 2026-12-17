@@ -67,8 +67,10 @@ jobs:
         env:
           # In CI, Tauri skips the Finder step that lays out the disk image window.
           TAURI_BUNDLER_DMG_IGNORE_CI: "true"
-          RELEASE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          RELEASE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # Only a tag gets the release key. Any other build runs code from a pull
+          # request, and its build scripts must not be able to read the key.
+          RELEASE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          RELEASE_KEY_PASSWORD: ${{ startsWith(github.ref, 'refs/tags/') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: |
           if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
             if [ -z "$RELEASE_KEY" ] || [ -z "$RELEASE_KEY_PASSWORD" ]; then

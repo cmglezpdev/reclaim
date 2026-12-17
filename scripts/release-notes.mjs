@@ -33,6 +33,8 @@ const notes = lines
     line
       // ([#9](…)) and ([eb6c976](…)) after each item.
       .replace(/\s*\(\[[^\]]*\]\([^)]*\)\)/g, "")
+      // `, closes [#12](…)` after an item whose commit closed an issue.
+      .replace(/,\s*closes\b.*$/i, "")
       // **core:** scope prefixes.
       .replace(/^\* \*\*[^*]+:\*\* /, "* ")
       // Any other link keeps its text.
