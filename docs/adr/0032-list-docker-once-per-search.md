@@ -19,15 +19,16 @@ The verbose call costs about 2 s because Docker adds up every volume. As a provi
 
 ## Decision
 
-`Docker` in `crates/core/src/docker.rs` is wired into the `Registry` like `Discovery`. `Registry::discover` lists Docker on a second thread while it searches the home folder, and keeps the result. Plans ask Docker again.
+`Docker` in `crates/core/src/docker.rs` is wired into the `Registry` like `Discovery`. `Registry::discover` lists Docker on a second thread while it searches the home folder, and keeps the result. A plan asks Docker again, and so does each Docker step right before it runs.
 
 ## How it works
 
 - `Registry` holds `docker: Docker` and `in_docker: RwLock<Vec<Item>>`. `Registry::new` sets `Docker::none()`, which lists nothing and never runs `docker`. `Registry::with_docker(docker)` takes the registry by value and returns it with an engine list. `Registry::with_defaults` uses `Docker::builtin()`.
-- `Registry::discover` runs `Docker::list` and `Discovery::discover` at the same time inside `thread::scope`, then stores both results.
+- `Registry::discover` runs `Docker::list` and `Discovery::discover` at the same time inside `thread::scope`, then stores both results. `thread::scope` lets the second thread borrow the registry, because Rust knows the thread ends before `discover` returns. A search that starts while another runs waits for it on the `searching` lock and keeps its result.
+- `Docker::list` runs `docker system df --verbose --format json` and then `docker image ls --no-trunc --format json`, both on the current engine (see [ADR 0033](0033-docker-engine-and-listing.md)).
 - `Registry::items` appends what Docker held at the last search, after `link_parents`. Docker objects already carry their `parent` (see [ADR 0031](0031-docker-items-path-and-size.md)).
 - `Registry::find` returns a Docker item when the last search listed it. It does not ask Docker.
-- `Registry::removals` asks Docker again through `Docker::cleanings`, so a plan never trusts the stored list (see [ADR 0034](0034-remove-docker-objects-one-by-one.md)).
+- `Registry::removals` asks Docker again through `Docker::cleanings`, so a plan never trusts the stored list. `docker_changed` in `crates/core/src/action.rs` calls it once more right before each Docker step (see [ADR 0034](0034-remove-docker-objects-one-by-one.md)).
 
 ## Alternatives considered
 
@@ -37,6 +38,7 @@ The verbose call costs about 2 s because Docker adds up every volume. As a provi
 
 ## Consequences
 
-- `Registry::discover` took 2.55 s on the test Mac, with the home search and Docker running side by side.
+- `Registry::discover` took 2.55 s on the test Mac, with the home search and Docker running side by side. In the last review round of PR #15, `docker system df --verbose` took 0.5 to 0.9 s and the whole `discover` 3.2 s. The home search is the slow part.
+- `list_items` returns only when Docker has answered too. A hung engine holds up every section, not only Docker, for up to the 60 s limit of `system df` plus the 10 s limits of the quick questions. The Copilot review of PR #15 asked to show the folder items first. That changes the scan flow in the UI, so it was left for a later PR, which would list Docker through a command of its own, as `inspect_items` does (see [ADR 0025](0025-background-inspection.md)).
 - `plan` of 2 images, which asks Docker again, took 0.67 s.
 - Docker's list is as old as the last **Rescan**. A container started since then still shows as stopped until the plan asks again.
