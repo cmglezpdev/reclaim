@@ -16,10 +16,12 @@ A separate command, `inspect_items`, computes verdicts after `list_items` return
 
 ## How it works
 
-- `Registry::inspect` calls `Discovery::inspect`, which lists working folders again, builds the worktree facts, and calls `verdict::inspect` on the items of the last search. It returns only the worktrees, each with its verdict.
-- `verdict::inspect` asks git about every worktree in parallel (`par_iter`). Each linked worktree gets one question to its forge: the pull request of its `(forge, repo, branch)`. The questions are sorted and deduplicated, so the same branch is asked once.
-- `answer` checks each forge's availability once, then asks the questions on a rayon pool of its own with 8 threads (`ASKS_AT_ONCE`), built with `rayon::ThreadPoolBuilder`. Network waits never block the global pool, which jwalk uses to measure sizes.
-- In `src/hooks/use-scan.ts`, `rescan` awaits `commands.listItems()`, starts `commands.inspectItems()` without awaiting it, then starts `commands.measureItems(channel)`. When the verdicts arrive, the reducer replaces items by id. A counter in a ref drops the result when a newer scan has started.
+- `Registry::inspect` calls `Discovery::inspect`, which returns at once when the last search found no worktree. Otherwise it lists working folders again, builds the worktree facts, and calls `verdict::inspect` on the items of the last search. It returns only the worktrees, each with its verdict.
+- `verdict::inspect` builds a rayon pool of its own with 8 threads (`ASKS_AT_ONCE`) through `rayon::ThreadPoolBuilder`, and runs the whole inspection there with `install`, git work included. Waits on git and the network never block the global pool, which jwalk uses to measure sizes.
+- On that pool it asks git about every worktree in parallel (`par_iter`). Each linked worktree gets one question to its forge: the pull request of its `(forge, repo, branch)`. The questions are sorted and deduplicated, so the same branch is asked once.
+- `answer` checks the availability of each forge in use once, then asks the questions.
+- `inspect_items` in `src-tauri/src/lib.rs` is an async Tauri command, so it runs off the main thread.
+- In `src/hooks/use-scan.ts`, `rescan` awaits `commands.listItems()`, starts `commands.inspectItems()` without awaiting it, then starts `commands.measureItems(channel)`. When the verdicts arrive, the reducer replaces items by id. A counter in a ref (`latestScan`) drops the result when a newer scan has started. A failed `inspectItems` leaves the items without verdicts.
 - Verdicts are not stored in the `Registry`. Each **Rescan** asks again.
 
 ## Alternatives considered
@@ -30,6 +32,7 @@ A separate command, `inspect_items`, computes verdicts after `list_items` return
 
 ## Consequences
 
-- The **Verdict** column fills in a few seconds after the list shows. On the test Mac in PR #11, `inspect` took 2.4 to 3.3 s. Local git work took 0.15 s, and the rest waited on `gh` and `az`.
-- `inspect` runs `git status` again for each worktree. The same fresh check can serve CMG-133 right before a delete.
+- The **Verdict** column fills in a few seconds after the list shows. On the test Mac, the first version of PR #11 inspected 12 worktrees in 2.4 to 3.3 s. Local git work took 0.15 s, and the rest waited on `gh` and `az`. The final PR #11 inspected 23 worktrees in 4.6 s, network included.
+- `inspect` runs `git status` again for each worktree. `Discovery::removals` reuses `verdict::inspect` for the planned worktrees right before a cleanup (see [ADR 0027](0027-removal-policy-by-verdict.md)).
+- A rescan drops the older inspection's result, but does not stop it. It runs to the end in the background.
 - Each scan repeats every forge call. A cache with an expiry time could cut that later.
