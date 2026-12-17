@@ -33,6 +33,12 @@ export const commands = {
 	/** Shows the item in Finder. */
 	revealItem: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_item", { id }, options),
 	/**
+	 * Starts the Docker engine of the item and waits until Docker answers.
+	 * 
+	 * Runs only when the user clicks Start: listing never starts an engine.
+	 */
+	startEngine: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_engine", { id }, options),
+	/**
 	 * Plans cleaning the items: what would go, how much it could free, at what risk.
 	 * 
 	 * Touches nothing. Runs off the main thread because it measures each item.
@@ -96,7 +102,17 @@ locate: Locate } |
 /**  It cannot be cleaned now, for this reason. A plan leaves it out with it. */
 { type: "unavailable"; reason: string } | 
 /**  Remove a git worktree with git, so its repo forgets it too. */
-{ type: "removeWorktree" };
+{ type: "removeWorktree" } | 
+/**
+ *  Remove it with the `docker` command, which refuses while a container
+ *  uses it.
+ */
+{ type: "docker" } | 
+/**
+ *  Start the engine the item belongs to, so Reclaim can list what it
+ *  holds. Only ever runs when the user asks.
+ */
+{ type: "start"; command: ToolCommand };
 
 /**
  *  A step of a plan the user approved: its item, and what the plan said
@@ -141,13 +157,23 @@ export type Fact = {
 
 export type FactValue = ({ text: string }) & { bytes?: never } | ({ bytes: Bytes }) & { text?: never };
 
-/**  Something the app shows: a folder, a cache, a repo, an app. */
+/**  Something the app shows: a folder, a cache, a repo, a Docker image. */
 export type Item = {
 	id: ItemId,
 	/**  What the item is, such as `user-caches`. */
 	kind: string,
 	name: string,
+	/**
+	 *  Where the item's bytes are on disk: its folder, or for something
+	 *  inside Docker, the disk file of Docker's VM.
+	 */
 	path: string,
+	/**
+	 *  What the item takes on disk, when its source knows better than a walk
+	 *  of `path`: Docker for its images, containers and volumes, the blocks
+	 *  a sparse VM disk really uses. The scan walks `path` only without it.
+	 */
+	size?: Bytes | null,
 	/**  Where the UI lists the item. */
 	section: Section,
 	risk: Risk,
@@ -180,7 +206,7 @@ export type Item = {
 };
 
 /**
- *  Stable identity of an item, made from its kind and path.
+ *  Stable identity of an item, made from its kind and its path or name.
  * 
  *  The UI sends ids back to name items; it never sends paths.
  */
@@ -289,7 +315,14 @@ locate: Locate } |
  *  `git worktree remove`, which drops only this record where
  *  `git worktree prune` would drop every stale one.
  */
-{ type: "pruneWorktree"; repo: string };
+{ type: "pruneWorktree"; repo: string } | 
+/**
+ *  Run a `docker` command that removes something inside Docker's VM.
+ *  Docker refuses to remove what a container still uses.
+ */
+{ type: "docker"; command: ToolCommand; 
+/**  Where the plan found `docker`. */
+executable: string };
 
 export type StepOutcome = {
 	id: ItemId,

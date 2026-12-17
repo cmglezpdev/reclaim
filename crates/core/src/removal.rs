@@ -77,6 +77,7 @@ pub(crate) fn plan(
                                 risk: Risk::Low,
                                 identity: None,
                                 notes: Vec::new(),
+                                size: None,
                             }),
                             None => Err("Reclaim does not know its repo.".to_owned()),
                         },
@@ -156,6 +157,7 @@ fn linked(
         risk: if backup { Risk::High } else { Risk::Medium },
         identity: Some(identity),
         notes,
+        size: None,
     })
 }
 
@@ -191,6 +193,7 @@ fn orphan(facts: &Facts, item: &Item) -> Result<Cleaning, String> {
         risk: Risk::High,
         identity: None,
         notes,
+        size: None,
     })
 }
 

@@ -30,14 +30,14 @@ const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
     text: "Reclaim found no git worktrees in your home folder or in the repos there.",
   },
   docker: {
-    title: "Coming soon",
-    text: "Reclaim will show Docker images, containers and volumes.",
+    title: "No Docker engine found",
+    text: "Reclaim found neither OrbStack nor Docker Desktop on this Mac.",
   },
 };
 
 const searching = {
   title: "Searching…",
-  text: "Reclaim is looking for repos, worktrees and projects in your home folder.",
+  text: "Reclaim is looking for repos, worktrees and projects in your home folder, and asking Docker what it holds.",
 };
 
 export default function App() {
@@ -112,7 +112,8 @@ export default function App() {
     const sectionItems = items.filter((item) => item.section === view);
     if (sectionItems.length === 0) {
       const empty =
-        listing && (view === "projects" || view === "worktrees")
+        listing &&
+        (view === "projects" || view === "worktrees" || view === "docker")
           ? searching
           : emptyViews[view];
       return (
@@ -197,6 +198,17 @@ export default function App() {
           onClean={(item) => {
             setDetails((current) => current && { ...current, open: false });
             startReview([item.id]);
+          }}
+          onStarted={(id) => {
+            // Starting takes a while; the user may have opened another item.
+            setDetails(
+              (current) =>
+                current && {
+                  ...current,
+                  open: current.id !== id && current.open,
+                },
+            );
+            void rescan();
           }}
         />
         {review && (

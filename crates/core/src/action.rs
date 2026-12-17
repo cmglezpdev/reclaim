@@ -82,6 +82,13 @@ pub enum StepAction {
     /// `git worktree remove`, which drops only this record where
     /// `git worktree prune` would drop every stale one.
     PruneWorktree { repo: PathBuf },
+    /// Run a `docker` command that removes something inside Docker's VM.
+    /// Docker refuses to remove what a container still uses.
+    Docker {
+        command: ToolCommand,
+        /// Where the plan found `docker`.
+        executable: PathBuf,
+    },
 }
 
 /// How the plan cleans one item, before it measures it.
@@ -90,6 +97,9 @@ pub(crate) struct Cleaning {
     pub risk: Risk,
     pub identity: Option<String>,
     pub notes: Vec<String>,
+    /// What the item holds now, when its source says so. Otherwise the plan
+    /// measures its folder.
+    pub size: Option<Bytes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -173,8 +183,9 @@ pub enum StepResult {
 /// the user's files or one other apps share, such as the home folder or
 /// `~/Downloads`, or one that holds such a folder. So are items inside the
 /// folder of another item the plan deletes, so no folder counts twice.
-/// Worktrees get a verdict again. Fails when the plan would clean a high-risk
-/// item together with any other item.
+/// Worktrees get a verdict again, and Docker is asked again about what it
+/// holds. Fails when the plan would clean a high-risk item together with any
+/// other item.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids);
     let high_risk: Vec<String> = items
@@ -203,7 +214,7 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
                 reason,
             }),
             None => {
-                let measurement = measure_whole(&item.path);
+                let measurement = measure_for(&cleaning, &item.path);
                 match holds_repo(&item.kind, &cleaning.action, &measurement) {
                     Some(reason) => left_out.push(LeftOut {
                         id: item.id,
@@ -218,9 +229,11 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
         steps
             .iter()
             .filter(|step| {
-                !steps
-                    .iter()
-                    .any(|outer| outer.id != step.id && step.path.starts_with(&outer.path))
+                !steps.iter().any(|outer| {
+                    outer.id != step.id
+                        && !matches!(outer.action, StepAction::Docker { .. })
+                        && step.path.starts_with(&outer.path)
+                })
             })
             .map(|step| step.size.0)
             .sum(),
@@ -285,8 +298,8 @@ fn risky_in_bulk(count: usize) -> impl Fn(&Cleanable) -> bool {
     move |(_, cleaning)| count > 1 && cleaning.risk == Risk::High
 }
 
-/// How the item would be cleaned, or why it cannot be. Worktrees are
-/// planned apart, by [`Registry::removals`].
+/// How the item would be cleaned, or why it cannot be. Worktrees and Docker
+/// are planned apart, by [`Registry::removals`].
 ///
 /// A clean command whose tool is gone since the item was listed is never
 /// replaced by a delete.
@@ -295,7 +308,10 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
         .actions
         .iter()
         .find_map(|action| match action {
-            ActionKind::Reveal | ActionKind::RemoveWorktree => None,
+            ActionKind::Reveal
+            | ActionKind::RemoveWorktree
+            | ActionKind::Docker
+            | ActionKind::Start { .. } => None,
             ActionKind::Delete => Some(Ok(StepAction::Delete)),
             ActionKind::RunTool { command, locate } => Some(match command.find(platform) {
                 Some(executable) => Ok(StepAction::RunTool {
@@ -316,7 +332,20 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
         risk: item.risk,
         identity: None,
         notes: Vec::new(),
+        size: None,
     })
+}
+
+/// What cleaning the item would free: what its source says it holds, or
+/// else what its folder holds now.
+fn measure_for(cleaning: &Cleaning, path: &Path) -> Measurement {
+    match cleaning.size {
+        Some(size) => Measurement {
+            size,
+            ..Measurement::default()
+        },
+        None => measure_whole(path),
+    }
 }
 
 fn step(item: Item, cleaning: Cleaning, size: Bytes) -> PlanStep {
@@ -397,7 +426,7 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
             ),
             Ok(file) => {
                 let measurement = match off_limits_for(&cleaning.action, &item.path, platform) {
-                    None => measure_whole(&item.path),
+                    None => measure_for(&cleaning, &item.path),
                     Some(_) => Measurement::default(),
                 };
                 let step = step(item, cleaning, measurement.size);
@@ -449,6 +478,7 @@ fn run(
     }
     let volume = match &step.action {
         StepAction::PruneWorktree { repo } => repo.as_path(),
+        StepAction::Docker { .. } => platform.home_dir(),
         _ => step.path.parent().unwrap_or(&step.path),
     };
     let Ok(before) = platform.free_space(volume) else {
@@ -465,6 +495,10 @@ fn run(
             command,
             executable,
             ..
+        }
+        | StepAction::Docker {
+            command,
+            executable,
         } => command
             .run(executable, platform, CLEAN_TIME_LIMIT)
             .map(|_| ()),
@@ -503,7 +537,8 @@ fn run(
 }
 
 /// Why the step must not run now, if it must not: its item is no longer what
-/// the user approved, its folder may not be cleaned, or it is in use.
+/// the user approved, its folder may not be cleaned, or it is in use. Docker
+/// checks for itself whether a container uses what it removes.
 ///
 /// Fails when it cannot tell what is open.
 fn recheck(
@@ -525,6 +560,9 @@ fn recheck(
              files git ignores in it. Review it again."
                 .to_owned(),
         ));
+    }
+    if let StepAction::Docker { .. } = step.action {
+        return Ok(docker_changed(registry, step));
     }
     if let Some(reason) = off_limits_for(&step.action, &step.path, platform) {
         return Ok(Some(reason));
@@ -580,6 +618,29 @@ fn recheck(
         }
     }
     Ok(None)
+}
+
+/// Why a Docker step must not run, from what Docker says right now: an
+/// earlier step, such as a long prune, may have given a container time to
+/// run again or a volume time to be made again.
+fn docker_changed(registry: &Registry, step: &PlanStep) -> Option<String> {
+    let now = registry.find(&step.id).and_then(|item| {
+        registry
+            .removals(std::slice::from_ref(&item))
+            .remove(&item.id)
+    });
+    match now {
+        None => Some("Docker no longer has it.".to_owned()),
+        Some(Err(reason)) => Some(reason),
+        Some(Ok(cleaning)) if cleaning.identity != step.identity => Some(changed_since(
+            step.identity.as_deref(),
+            cleaning.identity.as_deref(),
+        )),
+        Some(Ok(cleaning)) if cleaning.notes != step.notes || cleaning.action != step.action => {
+            Some("What Docker says about it changed since the plan. Review it again.".to_owned())
+        }
+        Some(Ok(_)) => None,
+    }
 }
 
 fn changed_since(seen: Option<&str>, now: Option<&str>) -> String {
@@ -674,6 +735,8 @@ fn holds_repo(kind: &str, action: &StepAction, measurement: &Measurement) -> Opt
 fn off_limits_for(action: &StepAction, path: &Path, platform: &dyn Platform) -> Option<String> {
     match action {
         StepAction::PruneWorktree { .. } => removal::folder_left(path),
+        // It removes something inside Docker's VM, never a folder.
+        StepAction::Docker { .. } => None,
         _ => off_limits(path, platform).map(str::to_owned),
     }
 }
@@ -1141,6 +1204,7 @@ mod tests {
             last_change: None,
             group: None,
             verdict: None,
+            size: None,
         }
     }
 
@@ -1288,6 +1352,7 @@ mod tests {
                 last_change: None,
                 group: None,
                 verdict: None,
+                size: None,
             };
             let registry = Registry::new(
                 Box::new(platform),

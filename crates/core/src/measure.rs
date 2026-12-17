@@ -51,7 +51,8 @@ pub enum ScanEvent {
     Finished,
 }
 
-/// Measures each item in turn and ends with [`ScanEvent::Finished`].
+/// Measures each item in turn and ends with [`ScanEvent::Finished`]. Items
+/// whose source knows their size come first, with that size, not walked.
 ///
 /// Items run one at a time because [`measure`] already reads folders in parallel.
 /// Items inside another run first, and the outer one adds their sizes instead
@@ -59,7 +60,17 @@ pub enum ScanEvent {
 /// When `on_event` returns [`ControlFlow::Break`], the scan stops at once and
 /// sends nothing more, not even `Finished`.
 pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
-    let mut order: Vec<&Item> = items.iter().collect();
+    for item in items {
+        if let Some(size) = item.size {
+            on_event(ScanEvent::Measured {
+                id: item.id.clone(),
+                size,
+                files: 0,
+                unreadable: 0,
+            })?;
+        }
+    }
+    let mut order: Vec<&Item> = items.iter().filter(|item| item.size.is_none()).collect();
     order.sort_by_key(|item| Reverse(item.path.components().count()));
     // The measured folders that no other measured folder holds.
     let mut outermost: Vec<(PathBuf, Measurement)> = Vec::new();
@@ -95,11 +106,12 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> 
 /// Adds up the files under `root`, reading folders in parallel.
 ///
 /// Never follows symlinks and never enters another volume. A file with several
-/// hard links counts once. A missing `root` holds nothing. Entries it cannot
-/// read count as unreadable and the walk goes on. Calls `on_progress` with the running size and file count at
-/// most every [`PROGRESS_INTERVAL`], whatever the walk is reading; when it
-/// returns [`ControlFlow::Break`], the walk stops and `measure` returns that
-/// `Break`.
+/// hard links counts once. A missing `root` holds nothing, unless it is
+/// [`hidden`], then it is unreadable. Entries it cannot read count as
+/// unreadable and the walk goes on. Calls `on_progress` with the running size
+/// and file count at most every [`PROGRESS_INTERVAL`], whatever the walk is
+/// reading; when it returns [`ControlFlow::Break`], the walk stops and
+/// `measure` returns that `Break`.
 pub fn measure(
     root: &Path,
     on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
@@ -136,7 +148,7 @@ fn measure_every(
     let skip: HashSet<PathBuf> = inner.iter().map(|(path, _)| path.clone()).collect();
     let root_metadata = match fs::metadata(root) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !hidden(root) => {
             return ControlFlow::Continue((total, false));
         }
         Err(_) => {
@@ -213,6 +225,15 @@ fn measure_every(
     ControlFlow::Continue((total, !seen_links.is_empty()))
 }
 
+/// Whether `path` may exist where Reclaim cannot see it. macOS says "not
+/// found" for a file in another app's protected folder, such as a group
+/// container, but refuses to list the folder that holds it.
+pub(crate) fn hidden(path: &Path) -> bool {
+    path.parent().is_some_and(|parent| {
+        fs::read_dir(parent).is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -248,6 +269,7 @@ mod tests {
             last_change: None,
             group: None,
             verdict: None,
+            size: None,
         }
     }
 

@@ -25,6 +25,10 @@ fn main() {
                     command,
                     executable,
                     ..
+                }
+                | StepAction::Docker {
+                    command,
+                    executable,
                 } => format!(
                     "run {} ({}) up to {} B",
                     command,
