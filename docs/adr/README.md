@@ -84,3 +84,4 @@ Limits, known gaps, and what later work must keep in mind.
 | [0037](0037-only-the-newest-scan-runs.md)             | Only the newest scan runs, and a scan stops when its callback returns `Break`                                                     | Accepted | #18              |
 | [0038](0038-strict-csp-and-no-opener-access.md)       | The webview gets no plugin permissions, and release builds load it under a strict CSP                                             | Accepted | #19              |
 | [0039](0039-update-in-place-from-github-releases.md)  | Reclaim updates itself from a signed feed on the newest GitHub release, driven only from Rust                                     | Proposed | —                |
+| [0040](0040-install-with-a-curl-script.md)            | Install with a `curl \| sh` script, so the app opens without a Gatekeeper warning                                                 | Proposed | #22              |
