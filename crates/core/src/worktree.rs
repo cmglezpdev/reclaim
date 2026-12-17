@@ -93,13 +93,19 @@ fn on_missing_disk(path: &Path) -> bool {
 /// files, or `None` if it is gone. Git calls a worktree prunable when it
 /// cannot reach its `.git` file, which does not always mean the folder is gone.
 pub(crate) fn prunable_folder(path: &Path) -> Option<&'static str> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Some("Still there, but without the .git file that links it to the repo"),
-        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+    let Err(error) = fs::symlink_metadata(path) else {
+        return Some("Still there, but without the .git file that links it to the repo");
+    };
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory if on_missing_disk(path) => {
+            Some("On a disk that is not connected")
+        }
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => None,
+        io::ErrorKind::PermissionDenied => {
             Some("Blocked by its permissions or by macOS privacy settings")
         }
-        Err(_) if on_missing_disk(path) => Some("On a disk that is not connected"),
-        Err(_) => None,
+        // Such as a disk that fails to read or a share that does not answer.
+        _ => Some("Cannot be reached"),
     }
 }
 

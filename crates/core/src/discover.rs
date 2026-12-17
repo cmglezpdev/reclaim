@@ -821,6 +821,11 @@ mod tests {
         add_worktree(&app, &under_file, "under-file");
         fs::remove_dir_all(&replaced).unwrap();
         fs::write(&replaced, "").unwrap();
+        let looped = platform.root.join("code/looped");
+        let in_loop = looped.join("wt");
+        add_worktree(&app, &in_loop, "in-loop");
+        fs::remove_dir_all(&looped).unwrap();
+        symlink(&looped, &looped).unwrap();
         fs::set_permissions(&sealed, fs::Permissions::from_mode(0o000)).unwrap();
 
         let items = discover(&platform, &[]);
@@ -860,6 +865,10 @@ mod tests {
             )
         );
         assert_eq!(prunable(&under_file), prunable(&gone));
+        assert_eq!(
+            prunable(&in_loop),
+            (crate::Risk::High, "Cannot be reached".to_owned())
+        );
     }
 
     #[test]
