@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed.
+Accepted. Landed in PR #27.
 
 ## Context
 
