@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #19.
 
+Updated by [ADR 0041](0041-project-icons.md), which adds `icon: http://icon.localhost` to `img-src` for project icons.
+
 ## Context
 
 The page may name items only by id, and Rust checks each id before it acts (see [ADR 0002](0002-ui-shows-rust-decides.md)). `src-tauri/capabilities/default.json` also granted `opener:default`. With it, any script in the page could call `plugin:opener|open_url` and `plugin:opener|reveal_item_in_dir` with a raw URL or path, and skip that check. The app had no Content Security Policy (CSP), the browser rule that says where a page may load scripts, styles and images from, so nothing limited a script injected into the page.
