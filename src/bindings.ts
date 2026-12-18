@@ -33,6 +33,16 @@ export const commands = {
 	/** Shows the item in Finder. */
 	revealItem: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_item", { id }, options),
 	/**
+	 * The images inside the item's folder that the user can pick as its icon,
+	 * as paths relative to that folder, likely icons first.
+	 */
+	iconCandidates: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("icon_candidates", { id }, options),
+	/**
+	 * Makes `file`, an image inside the item's folder, the item's icon, or
+	 * goes back to the icon Reclaim finds with `null`. Returns the new icon.
+	 */
+	setIcon: (id: ItemId, file: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("set_icon", { id, file }, options),
+	/**
 	 * Starts the Docker engine of the item and waits until Docker answers.
 	 * 
 	 * Runs only when the user clicks Start: listing never starts an engine.
@@ -229,6 +239,12 @@ export type Item = {
 	 *  items of this kind.
 	 */
 	verdict?: Verdict | null,
+	/**
+	 *  The item's icon: an image inside its folder, as a path relative to
+	 *  it, that the user picked or that Reclaim found. Only folders of
+	 *  projects, repos and worktrees have one.
+	 */
+	icon?: string | null,
 };
 
 /**
