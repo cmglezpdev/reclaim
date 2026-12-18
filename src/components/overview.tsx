@@ -12,6 +12,7 @@ import {
   CardAction,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -139,20 +140,20 @@ export function Overview({
                 ? "Nothing is ready yet. Open a section to review its items."
                 : `In ${formatCount(readyItems.length)} ${readyItems.length === 1 ? "item" : "items"} that are low risk, or that Reclaim checked as safe.`}
             </p>
-            <div className="mt-auto pt-3">
-              <Button
-                disabled={readyIds.every((id) => selected.has(id))}
-                onClick={() => onSelect(readyIds, true)}
-              >
-                Select all ready items
-              </Button>
-            </div>
           </CardContent>
+          <CardFooter>
+            <Button
+              disabled={readyIds.every((id) => selected.has(id))}
+              onClick={() => onSelect(readyIds, true)}
+            >
+              Select all ready items
+            </Button>
+          </CardFooter>
         </Card>
         <Card>
           <CardHeader>
             <CardTitle>Where your space goes</CardTitle>
-            <CardDescription className="tabular-nums">
+            <CardDescription>
               {formatBytes(total)} {scanning ? "measured so far" : "measured"}{" "}
               in {formatCount(items.length)} items and {formatCount(files)}{" "}
               files
@@ -291,10 +292,10 @@ export function Overview({
                       }
                     />
                   </TableCell>
-                  <TableCell className="max-w-80 font-medium">
+                  <TableCell className="max-w-80">
                     <div className="flex items-center gap-2">
                       <ItemIcon item={item} />
-                      <span className="truncate" title={item.path}>
+                      <span className="truncate font-medium" title={item.path}>
                         {item.name}
                       </span>
                     </div>
@@ -318,20 +319,21 @@ export function Overview({
                       {item.verdict && <VerdictBadge verdict={item.verdict} />}
                     </TableCell>
                   )}
-                  <TableCell
-                    className="text-muted-foreground"
-                    title={
-                      item.lastChange != null
-                        ? formatDate(item.lastChange)
-                        : undefined
-                    }
-                  >
-                    {item.lastChange != null && formatAge(item.lastChange)}
+                  <TableCell>
+                    {item.lastChange != null && (
+                      <span
+                        className="text-muted-foreground"
+                        title={formatDate(item.lastChange)}
+                      >
+                        {formatAge(item.lastChange)}
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-col gap-1.5">
                       <SizeCell measurement={measurements[item.id]} />
                       <Progress
+                        aria-label={`${item.name} next to the biggest item`}
                         value={(knownSize(measurements[item.id]) / top) * 100}
                       />
                     </div>
