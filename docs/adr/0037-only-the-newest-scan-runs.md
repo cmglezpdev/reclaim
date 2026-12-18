@@ -4,7 +4,7 @@
 
 Accepted. Landed in PR #18.
 
-Updated by [ADR 0044](0044-show-the-last-scan-on-launch.md). The page no longer scans each time it loads: it shows the last complete scan and scans again only when that scan is more than a day old. A scan runs through `Registry::scan`, which keeps a scan that finishes and nothing from one that stops.
+Updated by [ADR 0044](0044-show-the-last-scan-on-launch.md). The page no longer scans each time it loads: it shows the last complete scan and scans again only when that scan is from an earlier calendar day. A scan runs through `Registry::scan`, which keeps a scan that finishes and nothing from one that stops.
 
 ## Context
 
