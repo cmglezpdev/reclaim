@@ -8,6 +8,7 @@ import { Overview } from "@/components/overview";
 import { PlanDialog } from "@/components/plan-dialog";
 import { SectionView } from "@/components/section-view";
 import { SelectionTray } from "@/components/selection-tray";
+import { ThemeMenu } from "@/components/theme-menu";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -196,6 +197,7 @@ export default function App() {
           <ViewTabs sectionSizes={sectionSizes} />
           <div className="flex items-center justify-end gap-2">
             <UpdateButton />
+            <ThemeMenu />
             <Button
               variant="outline"
               disabled={scanning}
