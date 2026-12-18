@@ -1,14 +1,16 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, TryLockError};
 use std::thread;
 
 use crate::action::Cleaning;
 use crate::{
-    ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Item, ItemId, Platform, PlatformError,
-    Provider, SystemFolders,
+    ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Item, ItemId, LastScan, Measured,
+    Platform, PlatformError, Provider, ScanEvent, Section, Snapshot, SystemFolders,
 };
-use crate::{docker, platform};
+use crate::{docker, platform, snapshot};
 
 /// Everything the engine knows how to find, wired once at startup.
 pub struct Registry {
@@ -24,6 +26,8 @@ pub struct Registry {
     /// What Docker held at the last search. [`Registry::removals`] asks
     /// Docker again.
     in_docker: RwLock<Vec<Item>>,
+    /// The last scan that measured every item, kept in the data folder too.
+    last_scan: RwLock<Option<Snapshot>>,
 }
 
 impl Registry {
@@ -40,6 +44,7 @@ impl Registry {
             searching: Mutex::new(()),
             docker: Docker::none(),
             in_docker: RwLock::new(Vec::new()),
+            last_scan: RwLock::new(None),
         }
     }
 
@@ -105,6 +110,97 @@ impl Registry {
             .in_docker
             .write()
             .expect("no one panics holding the lock") = in_docker;
+    }
+
+    /// Takes back the last scan that this version of Reclaim kept in the
+    /// data folder, if any, so its items are listed and found before the
+    /// next search. Like a search's, they only say where to look:
+    /// [`Registry::find`] checks the folder again.
+    ///
+    /// Caches are left out, because providers list them on each call.
+    pub fn restore(&self) {
+        let Some(snapshot) = snapshot::read(self.platform.data_dir()) else {
+            return;
+        };
+        let mut discovered = Vec::new();
+        let mut in_docker = Vec::new();
+        for item in &snapshot.items {
+            match item.section {
+                Section::Projects | Section::Worktrees => discovered.push(item.clone()),
+                Section::Docker => in_docker.push(item.clone()),
+                Section::Caches => {}
+            }
+        }
+        *self
+            .discovered
+            .write()
+            .expect("no one panics holding the lock") = discovered;
+        *self
+            .in_docker
+            .write()
+            .expect("no one panics holding the lock") = in_docker;
+        *self
+            .last_scan
+            .write()
+            .expect("no one panics holding the lock") = Some(snapshot);
+    }
+
+    /// The last scan that measured every item, and whether it is too old to
+    /// show without scanning again.
+    pub fn last_scan(&self) -> Option<LastScan> {
+        let snapshot = self
+            .last_scan
+            .read()
+            .expect("no one panics holding the lock")
+            .clone()?;
+        Some(LastScan {
+            stale: snapshot.is_stale(snapshot::now()),
+            snapshot,
+        })
+    }
+
+    /// Measures [`Registry::items`] with [`crate::scan`]. A scan that runs to
+    /// the end becomes the last scan, in memory and in the data folder,
+    /// before `on_event` hears `Finished`. One that stops early keeps
+    /// nothing.
+    pub fn scan(&self, on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
+        let items = self.items();
+        let sizes = RefCell::new(Vec::new());
+        crate::scan(&items, |event| {
+            match event {
+                ScanEvent::Measured {
+                    ref id,
+                    size,
+                    files,
+                    unreadable,
+                } => sizes.borrow_mut().push(Measured {
+                    id: id.clone(),
+                    size,
+                    files,
+                    unreadable,
+                }),
+                ScanEvent::Finished => return ControlFlow::Continue(()),
+                ScanEvent::Progress { .. } => {}
+            }
+            on_event(event)
+        })?;
+        self.keep(Snapshot {
+            taken_at: snapshot::now(),
+            items,
+            sizes: sizes.into_inner(),
+        });
+        on_event(ScanEvent::Finished)
+    }
+
+    /// Makes `snapshot` the last scan. Writing the file fails only when the
+    /// data folder cannot be written, and then the next launch scans again.
+    fn keep(&self, snapshot: Snapshot) {
+        let mut last_scan = self
+            .last_scan
+            .write()
+            .expect("no one panics holding the lock");
+        let _ = snapshot::write(self.platform.data_dir(), &snapshot);
+        *last_scan = Some(snapshot);
     }
 
     /// The worktrees of the last search, each with its verdict: whether
@@ -241,6 +337,7 @@ mod tests {
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
     use std::thread;
     use std::time::Duration;
 
@@ -543,5 +640,80 @@ mod tests {
         assert!(parents.iter().all(|(path, parent)| {
             !path.starts_with(registry.platform().cache_dir()) || parent.is_none()
         }));
+    }
+
+    /// A platform on the same folders as `platform`, as when Reclaim
+    /// launches again.
+    fn relaunched(platform: &FakePlatform) -> FakePlatform {
+        let mut again = FakePlatform::new();
+        again.root = platform.root.clone();
+        again.cache = platform.cache.clone();
+        again.temp = platform.temp.clone();
+        again.data = platform.data.clone();
+        again.env = platform.env.clone();
+        again
+    }
+
+    #[test]
+    fn the_next_launch_lists_and_finds_what_a_finished_scan_measured() {
+        let platform = FakePlatform::new();
+        let repo = platform.root.join("code/app");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        fs::write(repo.join("main.rs"), "fn main() {}").unwrap();
+        fs::create_dir(platform.cache.join("com.example.a")).unwrap();
+        let next_launch = relaunched(&platform);
+        let registry = discovering(platform);
+        registry.discover();
+        let measured = Mutex::new(Vec::new());
+
+        let flow = registry.scan(|event| {
+            match event {
+                ScanEvent::Measured {
+                    id,
+                    size,
+                    files,
+                    unreadable,
+                } => measured.lock().unwrap().push(Measured {
+                    id,
+                    size,
+                    files,
+                    unreadable,
+                }),
+                ScanEvent::Finished => assert!(registry.last_scan().is_some()),
+                ScanEvent::Progress { .. } => {}
+            }
+            ControlFlow::Continue(())
+        });
+        let again = discovering(next_launch);
+        again.restore();
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        let last = again.last_scan().unwrap();
+        assert!(!last.stale);
+        assert_eq!(last.snapshot.items, registry.items());
+        assert_eq!(last.snapshot.sizes, measured.into_inner().unwrap());
+        assert_eq!(again.items(), registry.items());
+        assert_eq!(
+            again
+                .find(&ItemId::new("git-repo", &repo))
+                .map(|item| item.path),
+            Some(repo)
+        );
+    }
+
+    #[test]
+    fn a_scan_stopped_early_keeps_nothing() {
+        let platform = FakePlatform::new();
+        fs::create_dir(platform.cache.join("com.example.a")).unwrap();
+        let next_launch = relaunched(&platform);
+        let stopped = registry(platform);
+
+        let flow = stopped.scan(|_| ControlFlow::Break(()));
+        let again = registry(next_launch);
+        again.restore();
+
+        assert_eq!(flow, ControlFlow::Break(()));
+        assert_eq!(stopped.last_scan().map(|last| last.snapshot), None);
+        assert_eq!(again.last_scan().map(|last| last.snapshot), None);
     }
 }
