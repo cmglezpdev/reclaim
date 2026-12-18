@@ -201,14 +201,19 @@ export function useScan() {
   useEffect(() => {
     if (state.scanning) return;
     let waiting = true;
+    let asking = false;
     const check = () => {
-      if (document.visibilityState !== "visible") return;
+      if (asking || document.visibilityState !== "visible") return;
+      asking = true;
       commands
         .lastScan()
         .then((last) => {
           if (waiting && last.stale) void rescan();
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => {
+          asking = false;
+        });
     };
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);

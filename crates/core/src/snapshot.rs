@@ -36,7 +36,7 @@ pub struct Snapshot {
 /// Whether Reclaim should scan at `now`, given when it last scanned or
 /// started a search: when that was on an earlier calendar day in `zone`, or
 /// never. A `last` after `now`, because the clock moved back, counts as never.
-pub fn is_stale(last: Option<Timestamp>, now: Timestamp, zone: &TimeZone) -> bool {
+pub(crate) fn is_stale(last: Option<Timestamp>, now: Timestamp, zone: &TimeZone) -> bool {
     let Some(last) = last else {
         return true;
     };

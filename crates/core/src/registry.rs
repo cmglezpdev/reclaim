@@ -189,9 +189,10 @@ impl Registry {
             .searched_at
             .lock()
             .expect("no one panics holding the lock");
-        let last = snapshot.as_ref().map(|kept| kept.taken_at).max(searched_at);
+        let (now, zone) = (snapshot::now(), TimeZone::system());
+        let stale = |at| snapshot::is_stale(at, now, &zone);
         LastScan {
-            stale: snapshot::is_stale(last, snapshot::now(), &TimeZone::system()),
+            stale: stale(snapshot.as_ref().map(|kept| kept.taken_at)) && stale(searched_at),
             snapshot,
         }
     }
@@ -248,11 +249,14 @@ impl Registry {
             .discovered
             .read()
             .expect("no one panics holding the lock");
+        let icons: HashMap<&ItemId, &Option<IconSource>> =
+            discovered.iter().map(|now| (&now.id, &now.icon)).collect();
         for item in snapshot.items.iter_mut() {
-            if let Some(now) = discovered.iter().find(|now| now.id == item.id) {
-                item.icon = now.icon.clone();
+            if let Some(&icon) = icons.get(&item.id) {
+                item.icon = icon.clone();
             }
         }
+        drop(icons);
         drop(discovered);
         let _ = snapshot::write(self.platform.data_dir(), &snapshot);
         *last_scan = Some(snapshot);

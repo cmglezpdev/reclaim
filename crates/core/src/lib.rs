@@ -43,5 +43,5 @@ pub use platform::{OpenFile, Platform, PlatformError};
 pub use provider::{AppCaches, Provider, SystemFolders};
 pub use registry::Registry;
 pub use removal::Backup;
-pub use snapshot::{LastScan, Measured, Snapshot, is_stale};
+pub use snapshot::{LastScan, Measured, Snapshot};
 pub use tool::ToolCommand;
