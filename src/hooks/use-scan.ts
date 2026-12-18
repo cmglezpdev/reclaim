@@ -1,6 +1,12 @@
 import { Channel } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import { commands, type Item, type ItemId, type ScanEvent } from "@/bindings";
+import {
+  commands,
+  type IconSource,
+  type Item,
+  type ItemId,
+  type ScanEvent,
+} from "@/bindings";
 
 export type Measurement =
   | { status: "pending" }
@@ -24,7 +30,7 @@ type ScanAction =
   | { type: "listed"; items: Item[] }
   | { type: "failed"; error: string }
   | { type: "inspected"; items: Item[] }
-  | { type: "iconChanged"; id: ItemId; icon: string | null }
+  | { type: "iconChanged"; id: ItemId; icon: IconSource | null }
   | ScanEvent;
 
 function reduce(state: ScanState, action: ScanAction): ScanState {
@@ -145,7 +151,7 @@ export function useScan() {
   }, [rescan]);
 
   /** Shows the icon the user picked for an item, as `commands.setIcon` returned it. */
-  const changeIcon = useCallback((id: ItemId, icon: string | null) => {
+  const changeIcon = useCallback((id: ItemId, icon: IconSource | null) => {
     dispatch({ type: "iconChanged", id, icon });
   }, []);
 

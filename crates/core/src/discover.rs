@@ -19,7 +19,8 @@ use crate::detect::{
 };
 use crate::forge::{self, Forge};
 use crate::git::{self, Git};
-use crate::{Fact, FactValue, Item, ItemId, Platform, Timestamp};
+use crate::stack::Stack;
+use crate::{Item, ItemId, Platform, Timestamp};
 use crate::{icon, removal, verdict, worktree};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
@@ -34,16 +35,6 @@ struct CatalogFile {
     skip: Skip,
     #[serde(default)]
     worktrees: worktree::Catalog,
-    #[serde(default)]
-    icons: CommonIcons,
-}
-
-/// The `[icons]` table of `catalog/projects.toml`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CommonIcons {
-    /// Files that may be the icon of any project, relative to it.
-    paths: Vec<String>,
 }
 
 /// The `[skip]` table of `catalog/projects.toml`.
@@ -71,6 +62,11 @@ pub struct Discovery {
     /// What tools make again, such as `node_modules`, which the warning
     /// about the ignored files of a worktree leaves out.
     regenerated: Vec<Regenerated>,
+    /// The languages and frameworks of each project, repo and worktree.
+    stack: Stack,
+    /// The folders a walk for its languages never enters: those the search
+    /// skips and build junk.
+    walk_skip: Vec<NamePattern>,
     icons: icon::Catalog,
 }
 
@@ -81,12 +77,6 @@ struct Found {
     /// When the newest file below it last changed, repos inside it included,
     /// leaving out the junk found in it and the folders the search skips.
     newest: Option<Timestamp>,
-}
-
-/// A project kind, such as `Node`, and the folder whose marker gave it away.
-struct Kind {
-    name: String,
-    folder: PathBuf,
 }
 
 /// A folder in which a detector recognized something, while the search runs.
@@ -126,16 +116,15 @@ impl Discovery {
             .filter_map(JunkEntry::regenerated)
             .chain([Regenerated::anywhere(&file.worktrees.ignore_changes)])
             .collect();
-        let icons = icon::Catalog::new(
-            &file.marker,
-            file.icons.paths,
-            file.skip
-                .names
-                .iter()
-                .chain(file.junk.iter().flat_map(JunkEntry::names))
-                .cloned()
-                .collect(),
-        );
+        let walk_skip: Vec<NamePattern> = file
+            .skip
+            .names
+            .iter()
+            .chain(file.junk.iter().flat_map(JunkEntry::names))
+            .cloned()
+            .collect();
+        let stack = Stack::builtin();
+        let icons = icon::Catalog::new(&stack, walk_skip.clone());
         Ok(Self {
             detectors: vec![
                 Box::new(GitRepos),
@@ -146,6 +135,8 @@ impl Discovery {
             worktrees: file.worktrees,
             forges: forge::builtin(),
             regenerated,
+            stack,
+            walk_skip,
             icons,
         })
     }
@@ -217,14 +208,12 @@ impl Discovery {
 
             let git = Git::find(platform);
             let worktrees = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
-            let mut items: Vec<Item> = resolve(found)
-                .into_par_iter()
-                .map(|(mut item, kinds)| {
-                    add_kinds(git.as_ref(), &mut item, &kinds);
-                    item
-                })
-                .collect();
+            let mut items = resolve(found);
             items.par_iter_mut().for_each(|item| {
+                if icon::has_icon(&item.kind) {
+                    let mut facts = self.stack.facts(git.as_ref(), &item.path, &self.walk_skip);
+                    item.facts.append(&mut facts);
+                }
                 if worktree::State::of(&item.kind).is_some() {
                     worktrees.describe_found(item);
                 } else if item.kind == "git-repo" {
@@ -316,11 +305,7 @@ impl Discovery {
                         newest: None,
                     })
                 })
-                .any(|found| {
-                    resolve(vec![found])
-                        .iter()
-                        .any(|(again, _)| again.id == item.id)
-                })
+                .any(|found| resolve(vec![found]).iter().any(|again| again.id == item.id))
     }
 }
 
@@ -452,17 +437,16 @@ fn detect(detectors: &[Box<dyn Detector>], dir: &DirView) -> Vec<Detection> {
         .collect()
 }
 
-/// Turns what the search found into items, each with the project kinds
-/// found in its folder and below, for [`add_kinds`].
+/// Turns what the search found into items.
 ///
-/// An item owns the folders below its own and the project kinds found
-/// there. Project kinds that no item owns make a project item at
-/// the outermost folder that has them. Items found inside a folder, such as
-/// its `node_modules`, take their last change, section and group from the
-/// nearest owner, so a worktree's `node_modules` is listed with it.
-fn resolve(mut found: Vec<Found>) -> Vec<(Item, Vec<Kind>)> {
+/// An item owns the folders below its own. Project kinds that no item owns
+/// make a project item at the outermost folder that has them. Items found
+/// inside a folder, such as its `node_modules`, take their last change,
+/// section and group from the nearest owner, so a worktree's `node_modules`
+/// is listed with it.
+fn resolve(mut found: Vec<Found>) -> Vec<Item> {
     found.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut items: Vec<(Item, Vec<Kind>)> = Vec::new();
+    let mut items: Vec<Item> = Vec::new();
     // The folders that own what is found below them, outermost first, each
     // with the index of its item and its newest change.
     let mut owners: Vec<(PathBuf, usize, Option<Timestamp>)> = Vec::new();
@@ -473,35 +457,27 @@ fn resolve(mut found: Vec<Found>) -> Vec<(Item, Vec<Kind>)> {
         {
             owners.pop();
         }
-        let mut kinds = Vec::new();
+        let mut is_project = false;
         let mut inside = Vec::new();
         for detection in folder.detections {
             match detection {
                 Detection::Item(mut item) if item.path == folder.path => {
                     item.last_change = folder.newest;
                     owners.push((folder.path.clone(), items.len(), folder.newest));
-                    items.push((*item, Vec::new()));
+                    items.push(*item);
                 }
                 Detection::Item(item) => inside.push(*item),
-                Detection::ProjectKind(name) => kinds.push(Kind {
-                    name,
-                    folder: folder.path.clone(),
-                }),
+                Detection::ProjectKind(_) => is_project = true,
             }
         }
-        if !kinds.is_empty() {
-            match owners.last() {
-                Some((_, owner, _)) => items[*owner].1.append(&mut kinds),
-                None => {
-                    let mut project = folder_item("project", &folder.path, Vec::new());
-                    project.last_change = folder.newest;
-                    owners.push((folder.path.clone(), items.len(), folder.newest));
-                    items.push((project, kinds));
-                }
-            }
+        if is_project && owners.is_empty() {
+            let mut project = folder_item("project", &folder.path, Vec::new());
+            project.last_change = folder.newest;
+            owners.push((folder.path.clone(), items.len(), folder.newest));
+            items.push(project);
         }
         let owner = owners.last().map(|(_, owner, newest)| {
-            let owner = &items[*owner].0;
+            let owner = &items[*owner];
             (owner.section, owner.group.clone(), *newest)
         });
         for mut item in inside {
@@ -511,45 +487,10 @@ fn resolve(mut found: Vec<Found>) -> Vec<(Item, Vec<Kind>)> {
                 item.section = *section;
                 item.group = group.clone();
             }
-            items.push((item, Vec::new()));
+            items.push(item);
         }
     }
     items
-}
-
-/// Adds the project kinds found in an item's folder and below it as its
-/// "Project types" fact, but only those from folders its checkout keeps:
-/// an Expo app's `ios` folder that prebuild makes and `.gitignore` leaves
-/// out holds an Xcode project, yet the app is not written in Swift.
-fn add_kinds(git: Option<&Git>, item: &mut Item, kinds: &[Kind]) {
-    let mut inside: Vec<&str> = kinds
-        .iter()
-        .filter_map(|kind| kind.folder.strip_prefix(&item.path).ok()?.to_str())
-        .filter(|folder| !folder.is_empty())
-        .collect();
-    inside.sort_unstable();
-    inside.dedup();
-    // Outside a checkout git answers nothing, and every kind counts.
-    let ignored = git::ignores(git, &item.path, &inside);
-    let mut names: Vec<&str> = kinds
-        .iter()
-        .filter(|kind| {
-            kind.folder
-                .strip_prefix(&item.path)
-                .ok()
-                .and_then(Path::to_str)
-                .is_none_or(|folder| !ignored.contains(folder))
-        })
-        .map(|kind| kind.name.as_str())
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    if !names.is_empty() {
-        item.facts.push(Fact {
-            label: icon::PROJECT_TYPES.to_owned(),
-            value: FactValue::Text(names.join(", ")),
-        });
-    }
 }
 
 fn seconds_since_1970(time: Option<SystemTime>) -> u64 {
@@ -635,6 +576,7 @@ mod tests {
     }
 
     fn fact<'a>(item: &'a Item, label: &str) -> Option<&'a str> {
+        use crate::FactValue;
         item.facts
             .iter()
             .find(|fact| fact.label == label)
@@ -770,7 +712,7 @@ mod tests {
     }
 
     #[test]
-    fn project_kinds_inside_a_repo_are_facts_of_the_repo() {
+    fn the_frameworks_of_folders_inside_a_repo_are_facts_of_the_repo() {
         let platform = FakePlatform::new();
         mkdir(&platform, "app/.git");
         touch(&platform, "app/package.json");
@@ -780,26 +722,28 @@ mod tests {
         let items = discover(&platform, &[]);
 
         assert_eq!(items.len(), 1);
-        assert_eq!(fact(&items[0], "Project types"), Some(".NET, Node"));
+        assert_eq!(fact(&items[0], "Frameworks"), Some("Node, .NET"));
     }
 
     #[test]
-    fn project_kinds_in_folders_a_repo_ignores_are_left_out() {
+    fn frameworks_come_from_the_files_a_repo_commits() {
         let platform = FakePlatform::with_git();
         let app = repo(&platform, "app");
-        fs::write(app.join(".gitignore"), "/generated\n").unwrap();
+        fs::write(app.join(".gitignore"), "/ios\n").unwrap();
         touch(&platform, "app/package.json");
-        touch(&platform, "app/generated/Api.csproj");
-        touch(&platform, "app/generated/deep/Web.csproj");
-        let shop = repo(&platform, "shop");
-        fs::write(shop.join(".gitignore"), "/generated\n").unwrap();
-        touch(&platform, "shop/generated/Api.csproj");
-        touch(&platform, "shop/server/Api.csproj");
+        touch(&platform, "app/ios/Api.csproj");
+        git(&app, &["add", "--all"]);
+        git(&app, &["commit", "--quiet", "-m", "app"]);
+        touch(&platform, "app/scratch/Draft.csproj");
+        let fresh = repo(&platform, "fresh");
+        touch(&platform, "fresh/server/Api.csproj");
 
         let items = discover(&platform, &[]);
 
-        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
-        assert_eq!(fact(&items[1], "Project types"), Some(".NET"));
+        assert_eq!(fact(&items[0], "Frameworks"), Some("Node"));
+        // Before its first commit with files, a repo is walked.
+        assert_eq!(fact(&items[1], "Frameworks"), Some(".NET"));
+        assert_eq!(fresh, items[1].path);
     }
 
     #[test]
@@ -815,7 +759,7 @@ mod tests {
         let items = discover(&platform, &[]);
 
         assert_eq!(kinds_and_paths(&items), [("project", outer.as_path())]);
-        assert_eq!(fact(&items[0], "Project types"), Some(".NET, Node"));
+        assert_eq!(fact(&items[0], "Frameworks"), Some("Node, .NET"));
     }
 
     #[test]
@@ -834,8 +778,8 @@ mod tests {
             kinds_and_paths(&items),
             [("git-repo", outer.as_path()), ("git-repo", inner.as_path())]
         );
-        assert_eq!(fact(&items[0], "Project types"), None);
-        assert_eq!(fact(&items[1], "Project types"), Some("Node"));
+        assert_eq!(fact(&items[0], "Frameworks"), None);
+        assert_eq!(fact(&items[1], "Frameworks"), Some("Node"));
     }
 
     /// A repo at `path` with one commit.
@@ -913,7 +857,7 @@ mod tests {
         assert_eq!(worktrees, expected);
         for worktree in [&nested, &t3] {
             let item = items.iter().find(|item| item.path == *worktree).unwrap();
-            assert_eq!(fact(item, "Project types"), Some("Node"));
+            assert_eq!(fact(item, "Frameworks"), Some("Node"));
         }
         let discovery = Discovery::parse(CATALOG).unwrap();
         let junk = items
@@ -1064,7 +1008,8 @@ mod tests {
                 ("orphan-worktree", orphan.as_path())
             ]
         );
-        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
+        // A submodule's files are another repo's, as git ls-files says too.
+        assert_eq!(fact(&items[0], "Frameworks"), None);
         assert_eq!(items[1].risk, crate::Risk::High);
         assert_eq!(
             fact(&items[1], "Repo"),
@@ -1093,7 +1038,7 @@ mod tests {
 
         assert_eq!(kinds_and_paths(&items), [("git-repo", app.as_path())]);
         assert_eq!(fact(&items[0], "Branch"), Some("main"));
-        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
+        assert_eq!(fact(&items[0], "Frameworks"), Some("Node"));
     }
 
     #[test]
@@ -1110,10 +1055,10 @@ mod tests {
         };
         assert_eq!(
             labels(&items[0]),
-            ["Last commit", "Remote", "Branch", "Project types"]
+            ["Last commit", "Remote", "Branch", "Frameworks"]
         );
         assert_eq!(fact(&items[0], "Remote"), Some("Unknown"));
-        assert_eq!(labels(&items[1]), ["Project types"]);
+        assert_eq!(labels(&items[1]), ["Frameworks"]);
     }
 
     #[test]
@@ -1141,7 +1086,7 @@ mod tests {
             kinds_and_paths(&items),
             [("git-repo", platform.root.join("app").as_path())]
         );
-        assert_eq!(fact(&items[0], "Project types"), None);
+        assert_eq!(fact(&items[0], "Frameworks"), None);
     }
 
     #[test]

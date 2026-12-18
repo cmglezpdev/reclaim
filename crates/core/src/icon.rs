@@ -3,11 +3,55 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
-use crate::detect::{Marker, NamePattern};
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::detect::NamePattern;
+use crate::stack::{FRAMEWORKS, LANGUAGES, Stack};
 use crate::{FactValue, Item};
 
-/// The label of the fact that lists an item's project kinds, such as `Node, Rust`.
-pub(crate) const PROJECT_TYPES: &str = "Project types";
+/// What stands for a project, repo or worktree in the app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum IconSource {
+    /// An image inside its folder, as a path relative to it.
+    Image { file: String },
+    /// The logo of one of its frameworks or languages, by the name its
+    /// facts give, such as `Next.js` or `Terraform`.
+    Brand { name: String },
+}
+
+/// A choice as `icons.json` keeps it. Before brands, a choice was the
+/// image's path alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Choice {
+    Image(String),
+    Source(IconSource),
+}
+
+impl Choice {
+    pub(crate) fn source(&self) -> IconSource {
+        match self {
+            Self::Image(file) => IconSource::Image { file: file.clone() },
+            Self::Source(source) => source.clone(),
+        }
+    }
+}
+
+/// The frameworks of an item, main one first, then its languages, most
+/// files first: the brands that can stand for it.
+pub(crate) fn brands(item: &Item) -> Vec<&str> {
+    [FRAMEWORKS, LANGUAGES]
+        .iter()
+        .filter_map(|label| item.facts.iter().find(|fact| fact.label == *label))
+        .filter_map(|fact| match &fact.value {
+            FactValue::Text(names) => Some(names.split(", ")),
+            FactValue::Bytes(_) => None,
+        })
+        .flatten()
+        .collect()
+}
 
 /// The file in the platform's data folder that keeps the icon the user
 /// picked for each folder.
@@ -31,29 +75,29 @@ pub(crate) fn has_icon(kind: &str) -> bool {
     )
 }
 
-/// Where Reclaim looks for icons, from `catalog/projects.toml`.
+/// Where Reclaim looks for icons, from `catalog/stack.toml`.
 #[derive(Debug, Default)]
 pub(crate) struct Catalog {
-    /// Files to try for each project kind, such as `Node`.
+    /// Files to try for each framework and language, such as `Next.js`.
     by_kind: HashMap<String, Vec<String>>,
-    /// Files to try after those of the item's project kinds.
+    /// Files to try after those of the item's frameworks and languages.
     common: Vec<String>,
     /// Folders the user's own images are never in, such as `node_modules`.
     skip: Vec<NamePattern>,
 }
 
 impl Catalog {
-    pub(crate) fn new(markers: &[Marker], common: Vec<String>, skip: Vec<NamePattern>) -> Self {
+    pub(crate) fn new(stack: &Stack, skip: Vec<NamePattern>) -> Self {
         let mut by_kind: HashMap<String, Vec<String>> = HashMap::new();
-        for marker in markers {
+        for (name, icons) in stack.icons() {
             by_kind
-                .entry(marker.kind.clone())
+                .entry(name.to_owned())
                 .or_default()
-                .extend(marker.icons.iter().cloned());
+                .extend(icons.iter().cloned());
         }
         Self {
             by_kind,
-            common,
+            common: stack.common_icons().to_vec(),
             skip,
         }
     }
@@ -64,19 +108,11 @@ impl Catalog {
         self.by_kind.values().flatten().chain(&self.common)
     }
 
-    /// The first file the catalog names for the item's project kinds, then
-    /// for any project, that is an image Reclaim may show.
+    /// The first file the catalog names for the item's frameworks, then its
+    /// languages, then any project, that is an image Reclaim may show.
     pub(crate) fn detect(&self, item: &Item) -> Option<String> {
-        let kinds = item
-            .facts
-            .iter()
-            .filter(|fact| fact.label == PROJECT_TYPES)
-            .filter_map(|fact| match &fact.value {
-                FactValue::Text(kinds) => Some(kinds.split(", ")),
-                FactValue::Bytes(_) => None,
-            })
-            .flatten();
-        kinds
+        brands(item)
+            .into_iter()
             .filter_map(|kind| self.by_kind.get(kind))
             .flatten()
             .chain(&self.common)
@@ -285,20 +321,20 @@ impl Format {
 
 /// The icon the user picked for each folder, kept in `data`. Empty when
 /// there is none, or when the file cannot be read.
-pub(crate) fn choices(data: &Path) -> BTreeMap<PathBuf, String> {
+pub(crate) fn choices(data: &Path) -> BTreeMap<PathBuf, Choice> {
     fs::read(data.join(CHOICES_FILE))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default()
 }
 
-/// Keeps `file` as the icon the user picked for `folder`, or forgets the
+/// Keeps `choice` as the icon the user picked for `folder`, or forgets the
 /// choice with `None`. Replaces the file in one step, so a reader never sees
 /// half of it.
-pub(crate) fn choose(data: &Path, folder: &Path, file: Option<&str>) -> io::Result<()> {
+pub(crate) fn choose(data: &Path, folder: &Path, choice: Option<&IconSource>) -> io::Result<()> {
     let mut choices = choices(data);
-    match file {
-        Some(file) => choices.insert(folder.to_owned(), file.to_owned()),
+    match choice {
+        Some(choice) => choices.insert(folder.to_owned(), Choice::Source(choice.clone())),
         None => choices.remove(folder),
     };
     fs::create_dir_all(data)?;
@@ -500,15 +536,58 @@ mod tests {
     fn remembers_a_choice_per_folder_until_it_is_forgotten() {
         let data = TempDir::new().unwrap();
         let data = data.path().join("data");
-        let (app, web) = (Path::new("/code/app"), Path::new("/code/web"));
+        let (app, web, api) = (
+            Path::new("/code/app"),
+            Path::new("/code/web"),
+            Path::new("/code/api"),
+        );
+        let image = |file: &str| IconSource::Image {
+            file: file.to_owned(),
+        };
+        let brand = IconSource::Brand {
+            name: "Terraform".to_owned(),
+        };
 
-        choose(&data, app, Some("logo.svg")).unwrap();
-        choose(&data, web, Some("public/icon.png")).unwrap();
+        choose(&data, app, Some(&image("logo.svg"))).unwrap();
+        choose(&data, web, Some(&image("public/icon.png"))).unwrap();
+        choose(&data, api, Some(&brand)).unwrap();
         choose(&data, app, None).unwrap();
 
+        let sources: BTreeMap<PathBuf, IconSource> = choices(&data)
+            .into_iter()
+            .map(|(folder, choice)| (folder, choice.source()))
+            .collect();
         assert_eq!(
-            choices(&data),
-            BTreeMap::from([(web.to_owned(), "public/icon.png".to_owned())])
+            sources,
+            BTreeMap::from([
+                (web.to_owned(), image("public/icon.png")),
+                (api.to_owned(), brand)
+            ])
+        );
+    }
+
+    #[test]
+    fn reads_a_choice_kept_as_a_bare_path_before_brands() {
+        let data = TempDir::new().unwrap();
+        fs::write(
+            data.path().join(CHOICES_FILE),
+            r#"{ "/code/app": "logo.svg", "/code/api": { "type": "brand", "name": "Go" } }"#,
+        )
+        .unwrap();
+
+        let choices = choices(data.path());
+
+        assert_eq!(
+            choices[Path::new("/code/app")].source(),
+            IconSource::Image {
+                file: "logo.svg".to_owned()
+            }
+        );
+        assert_eq!(
+            choices[Path::new("/code/api")].source(),
+            IconSource::Brand {
+                name: "Go".to_owned()
+            }
         );
     }
 }

@@ -6,7 +6,7 @@ import {
   SparklesIcon,
 } from "lucide-react";
 import { useState } from "react";
-import { commands, type Item, type ItemId } from "@/bindings";
+import { commands, type IconSource, type Item, type ItemId } from "@/bindings";
 import { FactLabel, FactValue } from "@/components/fact";
 import { IconPicker } from "@/components/icon-picker";
 import { GlyphIcon, ItemIcon } from "@/components/item-icon";
@@ -59,7 +59,7 @@ export function ItemDetails({
   onClose: () => void;
   onClean: (item: Item) => void;
   onStarted: (id: ItemId) => void;
-  onIconChanged: (id: ItemId, icon: string | null) => void;
+  onIconChanged: (id: ItemId, icon: IconSource | null) => void;
 }) {
   // One sheet shows every item, so the error remembers which item it belongs to.
   const [error, setError] = useState<{

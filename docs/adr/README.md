@@ -87,4 +87,4 @@ Limits, known gaps, and what later work must keep in mind.
 | [0040](0040-install-with-a-curl-script.md)            | Install with a `curl \| sh` script, so the app opens without a Gatekeeper warning                                                 | Proposed | #22              |
 | [0041](0041-project-icons.md)                         | Show an icon for each project, repo and worktree, from an image inside its folder, served through an `icon:` protocol             | Proposed | —                |
 | [0042](0042-zoom-with-tauri-hotkeys.md)               | Text is bigger by default, and Cmd + / Cmd − / Cmd 0 zoom with Tauri's own hotkeys                                                | Proposed | —                |
-| [0043](0043-project-types-skip-ignored.md)            | A project type counts only from a folder its repo keeps, and a Gemfile alone is not Ruby                                          | Proposed | —                |
+| [0043](0043-languages-and-frameworks.md)              | Show a project's languages and frameworks, from the files it commits                                                              | Proposed | —                |

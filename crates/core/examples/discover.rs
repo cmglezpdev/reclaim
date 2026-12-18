@@ -46,7 +46,7 @@ fn main() {
         let icon = item
             .icon
             .as_ref()
-            .map_or(String::new(), |icon| format!(" · icon {icon}"));
+            .map_or(String::new(), |icon| format!(" · icon {icon:?}"));
         println!(
             "{:<9} {}{nested}{group}\n          {:?}{icon} · {}",
             item.kind,

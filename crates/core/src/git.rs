@@ -225,29 +225,6 @@ pub(crate) fn ignored(git: Option<&Git>, path: &Path) -> HashSet<String> {
     }
 }
 
-/// Which of `paths`, relative to the checkout at `path`, its `.gitignore`
-/// files leave out, directly or through a folder that holds them. None
-/// without git.
-pub(crate) fn ignores<'p>(git: Option<&Git>, path: &Path, paths: &[&'p str]) -> HashSet<&'p str> {
-    let Some(git) = git.filter(|_| !paths.is_empty()) else {
-        return HashSet::new();
-    };
-    // Without `core.quotePath` git quotes names with bytes outside ASCII.
-    let mut args = vec!["-c", "core.quotePath=false", "check-ignore", "--"];
-    args.extend(paths);
-    match git.ask(path, &args) {
-        Some(Answer::Yes(list)) => {
-            let ignored: HashSet<&str> = list.lines().collect();
-            paths
-                .iter()
-                .copied()
-                .filter(|path| ignored.contains(path))
-                .collect()
-        }
-        _ => HashSet::new(),
-    }
-}
-
 pub(crate) const UNKNOWN: &str = "Unknown";
 
 fn has_developer_tools() -> bool {

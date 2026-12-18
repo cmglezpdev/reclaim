@@ -1,20 +1,9 @@
 # What Reclaim looks for while it searches the home folder for repos and projects.
 #
 # A [[marker]] names a kind of project and the entries that give it away: a folder
-# that holds one of them is a project of that kind. A name that starts with `*`
-# matches any entry that ends with the rest, so "*.csproj" matches "App.csproj",
-# and one that ends with `*` matches any entry that starts with the rest.
-# A marker inside a folder the repo's .gitignore leaves out, such as the `ios`
-# folder that an Expo prebuild makes, does not count.
-# icons  Optional. Files that may be the project's icon, relative to its folder,
-#        such as "public/favicon.svg", in the places the tools of that kind put
-#        them. A `*` part stands for any folder there, such as each app of a
-#        monorepo, but those [skip] names. Reclaim shows the first one that
-#        exists, trying the lists of each kind the project has, then [icons] paths.
-#
-# [icons] paths lists files that may be the icon of any project, tried after
-# the lists of its kinds. Each file must be an svg, png, ico, jpg, jpeg, webp or
-# gif image of at most 1 MB inside the folder. An icon the user picks wins.
+# that holds one of them is a project, unless a repo holds it. A `*` in a name
+# matches any run of characters, so "*.csproj" matches "App.csproj". What a
+# project is written in and the frameworks it uses come from stack.toml.
 #
 # A [[junk]] names folders that a build or an install makes and can make again.
 # Each one becomes an item in Projects that Reclaim can delete. The search lists
@@ -53,110 +42,46 @@
 [[marker]]
 kind = "Node"
 names = ["package.json", "deno.json"]
-icons = [
-  # Next.js app router, then the public folder of Vite, Astro, Nuxt, Remix and
-  # Create React App, SvelteKit's static folder and Angular's src.
-  "app/icon.svg", "app/icon.png", "app/favicon.ico", "src/app/icon.svg",
-  "src/app/icon.png", "src/app/favicon.ico", "public/favicon.svg", "public/icon.svg",
-  "public/favicon.png", "public/favicon.ico", "public/logo.svg", "public/logo192.png",
-  "public/apple-touch-icon.png", "static/favicon.svg", "static/favicon.png",
-  "src/favicon.ico",
-  # Desktop apps: electron-builder's build folder, electron-vite's resources,
-  # Tauri's icons. Then Expo and React Native, and browser extensions.
-  "build/icon.png", "build/icon.svg", "resources/icon.png", "resources/icon.svg",
-  "src-tauri/icons/icon.png", "src-tauri/icons/128x128.png", "assets/images/icon.png",
-  "assets/icon.png", "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
-  "public/icon/128.png", "public/icon-128.png", "icons/icon-128.png",
-  "src/assets/logo.svg",
-  # Monorepos, where the main app is often apps/web, and a site next to the app.
-  "apps/web/app/icon.svg", "apps/web/app/favicon.ico", "apps/web/public/favicon.svg",
-  "apps/web/public/favicon.ico", "apps/*/app/icon.svg", "apps/*/app/icon.png", "apps/*/app/favicon.ico",
-  "apps/*/public/favicon.svg", "apps/*/public/favicon.ico", "apps/*/src-tauri/icons/icon.png",
-  "apps/*/assets/images/icon.png", "apps/*/assets/icon.png", "*/public/favicon.svg",
-  "*/public/icon.svg", "*/public/favicon.ico",
-]
 
 [[marker]]
 kind = ".NET"
 names = ["*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"]
-icons = [
-  # ASP.NET Core serves wwwroot. Its React and Angular templates keep the page
-  # in ClientApp. A solution keeps each project in a folder, often under src.
-  "wwwroot/favicon.svg", "wwwroot/favicon.ico", "wwwroot/favicon.png",
-  "ClientApp/public/favicon.ico", "ClientApp/src/favicon.ico", "*/wwwroot/favicon.ico",
-  "*/ClientApp/public/favicon.ico", "src/*/wwwroot/favicon.ico",
-  "src/*/ClientApp/public/favicon.ico",
-]
 
 [[marker]]
 kind = "Rust"
 names = ["Cargo.toml"]
-icons = [
-  # Tauri keeps its app's icons next to tauri.conf.json, in src-tauri or in a
-  # crate of a workspace.
-  "src-tauri/icons/icon.png", "src-tauri/icons/128x128.png", "icons/icon.png",
-  "*/icons/icon.png", "*/*/icons/icon.png", "assets/icon.png", "assets/logo.svg",
-  "assets/logo.png",
-]
 
 [[marker]]
 kind = "Go"
 names = ["go.mod"]
-icons = [
-  "static/favicon.ico", "web/static/favicon.ico", "assets/logo.svg", "assets/logo.png",
-  "docs/logo.svg",
-]
 
 [[marker]]
 kind = "Python"
 names = ["pyproject.toml", "setup.py", "requirements.txt"]
-icons = [
-  "static/favicon.ico", "static/favicon.png", "docs/logo.svg", "docs/_static/logo.svg",
-  "docs/_static/logo.png",
-]
 
 [[marker]]
 kind = "Java"
 names = ["pom.xml", "build.gradle", "build.gradle.kts"]
-icons = [
-  # Spring Boot, a web app, then an Android app.
-  "src/main/resources/static/favicon.ico", "src/main/resources/static/favicon.png",
-  "src/main/webapp/favicon.ico", "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
-]
 
 [[marker]]
 kind = "Swift"
 names = ["Package.swift", "*.xcodeproj", "*.xcworkspace"]
-icons = [
-  "Resources/AppIcon.png", "Resources/icon.png", "docs/logo.svg",
-]
 
 [[marker]]
 kind = "Dart"
 names = ["pubspec.yaml"]
-icons = [
-  # Flutter: the web build, the app's own assets, then the iOS app's icon.
-  "web/favicon.png", "web/icons/Icon-192.png", "assets/icon.png",
-  "assets/icon/icon.png", "assets/logo.png",
-  "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
-]
 
 [[marker]]
 kind = "Ruby"
-# Not the Gemfile alone: React Native apps and iOS apps keep one to install
-# CocoaPods or fastlane.
-names = ["*.gemspec", "config.ru", "Rakefile"]
-icons = [
-  "public/icon.svg", "public/icon.png", "public/favicon.ico",
-  "app/assets/images/logo.svg",
-]
+names = ["Gemfile"]
 
 [[marker]]
 kind = "PHP"
 names = ["composer.json"]
-icons = [
-  "public/favicon.svg", "public/favicon.ico", "public/favicon.png", "public/logo.svg",
-]
+
+[[marker]]
+kind = "Terraform"
+names = ["*.tf"]
 
 [[junk]]
 kind = "node-modules"
@@ -269,13 +194,6 @@ names = [
 ]
 paths.macos = ["~/Library", "~/.Trash"]
 
-[icons]
-paths = [
-  "favicon.svg", "favicon.ico", "icon.svg", "icon.png", "logo.svg", "logo.png",
-  ".github/logo.svg", ".github/logo.png", "docs/logo.svg", "docs/public/logo.svg",
-  "static/img/logo.svg", "website/static/img/logo.svg", "assets/logo.svg",
-  "assets/logo.png", "assets/icon.png",
-]
 
 [worktrees]
 ignore_changes = [".watchman-cookie-*", ".pnpm-store", ".DS_Store"]

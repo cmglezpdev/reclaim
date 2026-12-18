@@ -116,9 +116,6 @@ pub struct ProjectMarkers {
 pub(crate) struct Marker {
     pub(crate) kind: String,
     names: Vec<NamePattern>,
-    /// Files that may be the icon of a project of this kind, relative to it.
-    #[serde(default)]
-    pub(crate) icons: Vec<String>,
 }
 
 impl ProjectMarkers {
@@ -304,8 +301,9 @@ impl Regenerated {
     }
 }
 
-/// A folder or file name from the catalog. A leading `*` matches any start,
-/// so `*.csproj` matches `App.csproj`, and a trailing `*` any end.
+/// A folder or file name from the catalog. Each `*` matches any run of
+/// characters, so `*.csproj` matches `App.csproj` and `*.test.*` matches
+/// `app.test.ts`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct NamePattern(String);
@@ -317,15 +315,30 @@ impl NamePattern {
     }
 
     pub(crate) fn matches(&self, name: &OsStr) -> bool {
-        let name = name.as_bytes();
-        if let Some(end) = self.0.strip_prefix('*') {
-            name.ends_with(end.as_bytes())
-        } else if let Some(start) = self.0.strip_suffix('*') {
-            name.starts_with(start.as_bytes())
-        } else {
-            name == self.0.as_bytes()
+        glob(self.0.as_bytes(), name.as_bytes())
+    }
+}
+
+/// Whether `name` matches `pattern`, where each `*` stands for any run of
+/// bytes, so `*.test.*` matches `app.test.ts`.
+fn glob(pattern: &[u8], name: &[u8]) -> bool {
+    let mut parts = pattern.split(|&byte| byte == b'*');
+    let first = parts.next().unwrap_or_default();
+    let Some(mut rest) = name.strip_prefix(first) else {
+        return false;
+    };
+    let middle: Vec<&[u8]> = parts.collect();
+    let Some((last, middle)) = middle.split_last() else {
+        // No `*`: the whole name.
+        return rest.is_empty();
+    };
+    for part in middle.iter().filter(|part| !part.is_empty()) {
+        match rest.windows(part.len()).position(|window| window == *part) {
+            Some(at) => rest = &rest[at + part.len()..],
+            None => return false,
         }
     }
+    rest.ends_with(last)
 }
 
 /// A folder of the user's work, listed in Projects. Reclaim only shows it.
@@ -392,7 +405,6 @@ mod tests {
         let marker = |kind: &str, names: &[&str]| Marker {
             kind: kind.to_owned(),
             names: names.iter().map(|n| NamePattern(n.to_string())).collect(),
-            icons: Vec::new(),
         };
         ProjectMarkers::new(vec![
             marker("Node", &["package.json"]),
@@ -534,6 +546,24 @@ mod tests {
 
         assert!(pattern.matches(OsStr::new(".watchman-cookie-mac-123")));
         assert!(!pattern.matches(OsStr::new("watchman-cookie-mac")));
+    }
+
+    #[test]
+    fn a_star_anywhere_in_a_pattern_matches_any_run_of_characters() {
+        let matches =
+            |pattern: &str, name: &str| NamePattern::new(pattern).matches(OsStr::new(name));
+
+        assert!(matches("*.csproj", "App.csproj"));
+        assert!(!matches("*.csproj", "App.csproj.user"));
+        assert!(matches("*.test.*", "app.test.ts"));
+        assert!(!matches("*.test.*", "app.ts"));
+        assert!(matches("test_*.py", "test_app.py"));
+        assert!(!matches("test_*.py", "app_test.py"));
+        assert!(matches("a*b*a", "aba"));
+        assert!(!matches("a*a", "a"));
+        assert!(matches("**", ""));
+        assert!(matches("package.json", "package.json"));
+        assert!(!matches("package.json", "package.json5"));
     }
 
     #[test]

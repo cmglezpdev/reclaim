@@ -7,11 +7,12 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import {
+  brandIcon,
   type Glyph,
+  itemBrands,
   itemIcon,
   kindIcon,
   projectKinds,
-  projectTypeIcon,
 } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
@@ -26,8 +27,8 @@ const sizes = {
 };
 
 /**
- * What stands for an item: the image of a project, repo or worktree, else
- * the icon of its tool, image or kind.
+ * What stands for an item: the image or brand Rust chose for a project,
+ * repo or worktree, else the icon of its tool, image or kind.
  */
 export function ItemIcon({
   item,
@@ -49,6 +50,13 @@ export function ItemIcon({
       </span>
     );
   }
+  const { icon } = item;
+  // A brand the app has no logo for, or an image that fails to load, gives
+  // way to the first brand of the item that has one, then to its kind's icon.
+  const fallback =
+    [icon?.type === "brand" ? icon.name : undefined, ...itemBrands(item)]
+      .map((name) => (name === undefined ? undefined : brandIcon(name)))
+      .find((glyph) => glyph !== undefined) ?? kindIcon(item.kind);
   return (
     <Avatar
       className={cn(
@@ -57,10 +65,10 @@ export function ItemIcon({
         size === "sm" && "after:hidden",
       )}
     >
-      {item.icon && (
+      {icon?.type === "image" && (
         <AvatarImage
           className="rounded-md object-contain"
-          src={iconUrl(item.id, item.icon)}
+          src={iconUrl(item.id, icon.file)}
           alt=""
         />
       )}
@@ -70,10 +78,7 @@ export function ItemIcon({
           size === "sm" && "bg-transparent",
         )}
       >
-        <GlyphIcon
-          icon={projectTypeIcon(item) ?? kindIcon(item.kind)}
-          className={sizes[size].glyph}
-        />
+        <GlyphIcon icon={fallback} className={sizes[size].glyph} />
       </AvatarFallback>
     </Avatar>
   );

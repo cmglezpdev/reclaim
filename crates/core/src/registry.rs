@@ -5,10 +5,10 @@ use std::thread;
 
 use crate::action::Cleaning;
 use crate::git::{self, Git};
-use crate::icon::{self, Image};
+use crate::icon::{self, Choice, Image};
 use crate::{
-    ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Icon, Item, ItemId, Platform,
-    PlatformError, Provider, SystemFolders,
+    ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Icon, IconSource, Item, ItemId,
+    Platform, PlatformError, Provider, SystemFolders,
 };
 use crate::{docker, platform};
 
@@ -207,23 +207,32 @@ impl Registry {
         Ok(self.discovery.icons().candidates(&item.path, &ignored))
     }
 
-    /// Makes `file`, an image inside the folder of the project, repo or
-    /// worktree with this id, its icon, and keeps that choice in the data
-    /// folder for later searches. With `None`, forgets the choice. Returns
-    /// the item's icon now: the one picked, or else the one Reclaim finds.
-    pub fn set_icon(&self, id: &ItemId, file: Option<&str>) -> Result<Option<String>, String> {
+    /// Makes `choice` the icon of the project, repo or worktree with this
+    /// id: an image inside its folder, or the logo of one of its frameworks
+    /// or languages. Keeps that choice in the data folder for later
+    /// searches. With `None`, forgets the choice. Returns the item's icon
+    /// now: the one picked, or else the one Reclaim finds.
+    pub fn set_icon(
+        &self,
+        id: &ItemId,
+        choice: Option<&IconSource>,
+    ) -> Result<Option<IconSource>, String> {
         let item = self.with_icon(id).ok_or(GONE)?;
-        if let Some(file) = file
-            && Image::inside(&item.path, file).is_none()
-        {
-            return Err(format!("{file} is not an image in {}.", item.name));
+        match choice {
+            Some(IconSource::Image { file }) if Image::inside(&item.path, file).is_none() => {
+                return Err(format!("{file} is not an image in {}.", item.name));
+            }
+            Some(IconSource::Brand { name }) if !icon::brands(&item).contains(&name.as_str()) => {
+                return Err(format!("{} does not use {name}.", item.name));
+            }
+            _ => {}
         }
         let _choosing = self
             .choosing
             .lock()
             .expect("no one panics holding the lock");
         let data = self.platform.data_dir();
-        icon::choose(data, &item.path, file)
+        icon::choose(data, &item.path, choice)
             .map_err(|error| format!("Reclaim could not keep the icon: {error}"))?;
         let icon = self.icon(&item, &icon::choices(data));
         for listed in self
@@ -246,14 +255,28 @@ impl Registry {
         Image::inside(&item.path, file)?.read()
     }
 
-    /// The icon of a project, repo or worktree: the one the user picked, if
-    /// it is still an image Reclaim may show, or else the one it finds.
-    fn icon(&self, item: &Item, choices: &BTreeMap<PathBuf, String>) -> Option<String> {
-        choices
+    /// The icon of a project, repo or worktree: the one the user picked,
+    /// while it is still an image Reclaim may show or one of the item's
+    /// brands, or else an image Reclaim finds, or else the logo of its main
+    /// framework, or else of its main language.
+    fn icon(&self, item: &Item, choices: &BTreeMap<PathBuf, Choice>) -> Option<IconSource> {
+        let brands = icon::brands(item);
+        let picked = choices
             .get(&item.path)
-            .filter(|file| Image::inside(&item.path, file).is_some())
-            .cloned()
-            .or_else(|| self.discovery.icons().detect(item))
+            .map(Choice::source)
+            .filter(|source| match source {
+                IconSource::Image { file } => Image::inside(&item.path, file).is_some(),
+                IconSource::Brand { name } => brands.contains(&name.as_str()),
+            });
+        picked
+            .or_else(|| {
+                let file = self.discovery.icons().detect(item)?;
+                Some(IconSource::Image { file })
+            })
+            .or_else(|| {
+                let name = (*brands.first()?).to_owned();
+                Some(IconSource::Brand { name })
+            })
     }
 
     /// The project, repo or worktree with this id from the last search, if
@@ -602,7 +625,8 @@ mod tests {
             registry.discover();
         });
 
-        assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), 3);
+        // One search: the repo's three facts and the list of its files.
+        assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), 4);
         assert_eq!(registry.items().len(), 1);
     }
 
@@ -649,14 +673,26 @@ mod tests {
         (repo, id)
     }
 
-    fn listed_icon(registry: &Registry, id: &ItemId) -> Option<String> {
+    fn listed_icon(registry: &Registry, id: &ItemId) -> Option<IconSource> {
         let items = registry.items();
         let item = items.iter().find(|item| &item.id == id).unwrap();
         item.icon.clone()
     }
 
+    fn image(file: &str) -> Option<IconSource> {
+        Some(IconSource::Image {
+            file: file.to_owned(),
+        })
+    }
+
+    fn brand(name: &str) -> Option<IconSource> {
+        Some(IconSource::Brand {
+            name: name.to_owned(),
+        })
+    }
+
     #[test]
-    fn the_icon_of_a_project_comes_from_its_kind_before_the_common_files() {
+    fn the_icon_of_a_project_is_an_image_in_a_known_place_else_its_main_framework_or_language() {
         let platform = FakePlatform::new();
         let (_, node) = repo_with(
             &platform,
@@ -665,47 +701,54 @@ mod tests {
         let plain = platform.root.join("code/plain");
         fs::create_dir_all(plain.join(".git")).unwrap();
         fs::write(plain.join("logo.png"), "image").unwrap();
+        let web = platform.root.join("code/web");
+        fs::create_dir_all(web.join(".git")).unwrap();
+        fs::write(
+            web.join("package.json"),
+            r#"{ "dependencies": { "react": "19" } }"#,
+        )
+        .unwrap();
+        fs::write(web.join("main.tsx"), "").unwrap();
+        let infra = platform.root.join("code/infra");
+        fs::create_dir_all(infra.join(".git")).unwrap();
+        fs::write(infra.join("main.tf"), "").unwrap();
         let bare = platform.root.join("code/bare");
         fs::create_dir_all(bare.join(".git")).unwrap();
         let registry = discovering(platform);
 
         registry.discover();
 
-        assert_eq!(
-            listed_icon(&registry, &node).as_deref(),
-            Some("public/favicon.svg")
-        );
-        let plain = ItemId::new("git-repo", &plain);
-        assert_eq!(listed_icon(&registry, &plain).as_deref(), Some("logo.png"));
-        assert_eq!(
-            listed_icon(&registry, &ItemId::new("git-repo", &bare)),
-            None
-        );
+        assert_eq!(listed_icon(&registry, &node), image("public/favicon.svg"));
+        let id = |path: &Path| ItemId::new("git-repo", path);
+        assert_eq!(listed_icon(&registry, &id(&plain)), image("logo.png"));
+        assert_eq!(listed_icon(&registry, &id(&web)), brand("React"));
+        assert_eq!(listed_icon(&registry, &id(&infra)), brand("Terraform"));
+        assert_eq!(listed_icon(&registry, &id(&bare)), None);
     }
 
     #[test]
     fn a_picked_icon_wins_and_stays_after_a_new_search() {
         let platform = FakePlatform::new();
-        let (_, id) = repo_with(&platform, &["logo.svg", "docs/shot.png"]);
+        let (_, id) = repo_with(&platform, &["logo.svg", "docs/shot.png", "deploy.tf"]);
         let registry = discovering(platform);
         registry.discover();
 
-        let picked = registry.set_icon(&id, Some("docs/shot.png"));
+        let picked = registry.set_icon(&id, image("docs/shot.png").as_ref());
         let listed = listed_icon(&registry, &id);
         registry.discover();
 
-        assert_eq!(picked, Ok(Some("docs/shot.png".to_owned())));
-        assert_eq!(listed.as_deref(), Some("docs/shot.png"));
+        assert_eq!(picked, Ok(image("docs/shot.png")));
+        assert_eq!(listed, image("docs/shot.png"));
+        assert_eq!(listed_icon(&registry, &id), image("docs/shot.png"));
         assert_eq!(
-            listed_icon(&registry, &id).as_deref(),
-            Some("docs/shot.png")
-        );
-        assert_eq!(
-            registry.set_icon(&id, None),
-            Ok(Some("logo.svg".to_owned()))
+            registry.set_icon(&id, brand("Terraform").as_ref()),
+            Ok(brand("Terraform"))
         );
         registry.discover();
-        assert_eq!(listed_icon(&registry, &id).as_deref(), Some("logo.svg"));
+        assert_eq!(listed_icon(&registry, &id), brand("Terraform"));
+        assert_eq!(registry.set_icon(&id, None), Ok(image("logo.svg")));
+        registry.discover();
+        assert_eq!(listed_icon(&registry, &id), image("logo.svg"));
     }
 
     #[test]
@@ -714,30 +757,38 @@ mod tests {
         let (repo, id) = repo_with(&platform, &["logo.svg", "docs/shot.png"]);
         let registry = discovering(platform);
         registry.discover();
-        registry.set_icon(&id, Some("docs/shot.png")).unwrap();
+        registry
+            .set_icon(&id, image("docs/shot.png").as_ref())
+            .unwrap();
 
         fs::remove_file(repo.join("docs/shot.png")).unwrap();
         registry.discover();
 
-        assert_eq!(listed_icon(&registry, &id).as_deref(), Some("logo.svg"));
+        assert_eq!(listed_icon(&registry, &id), image("logo.svg"));
     }
 
     #[test]
-    fn refuses_to_pick_a_file_that_is_not_an_image_in_the_folder() {
+    fn refuses_to_pick_a_file_that_is_not_an_image_in_the_folder_or_a_brand_it_does_not_use() {
         let platform = FakePlatform::new();
-        let (repo, id) = repo_with(&platform, &["logo.svg", "notes.txt"]);
+        let (repo, id) = repo_with(&platform, &["logo.svg", "notes.txt", "main.go"]);
         fs::write(repo.parent().unwrap().join("outside.png"), "image").unwrap();
         let registry = discovering(platform);
         registry.discover();
 
-        assert!(registry.set_icon(&id, Some("../outside.png")).is_err());
-        assert!(registry.set_icon(&id, Some("notes.txt")).is_err());
+        assert!(
+            registry
+                .set_icon(&id, image("../outside.png").as_ref())
+                .is_err()
+        );
+        assert!(registry.set_icon(&id, image("notes.txt").as_ref()).is_err());
+        assert!(registry.set_icon(&id, brand("Rust").as_ref()).is_err());
+        assert!(registry.set_icon(&id, brand("Go").as_ref()).is_ok());
         assert!(
             registry
                 .set_icon(&ItemId::new("git-repo", Path::new("/nope")), None)
                 .is_err()
         );
-        assert_eq!(listed_icon(&registry, &id).as_deref(), Some("logo.svg"));
+        assert_eq!(listed_icon(&registry, &id), brand("Go"));
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::{Locate, ToolCommand};
+use crate::{IconSource, Locate, ToolCommand};
 
 /// Something the app shows: a folder, a cache, a repo, a Docker image.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
@@ -41,10 +41,10 @@ pub struct Item {
     /// Reclaim has checked. `None` until it has, or if it never checks
     /// items of this kind.
     pub verdict: Option<Verdict>,
-    /// The item's icon: an image inside its folder, as a path relative to
-    /// it, that the user picked or that Reclaim found. Only folders of
-    /// projects, repos and worktrees have one.
-    pub icon: Option<String>,
+    /// What stands for the item: an image inside its folder or the logo of
+    /// one of its frameworks or languages, that the user picked or that
+    /// Reclaim found. Only folders of projects, repos and worktrees have one.
+    pub icon: Option<IconSource>,
 }
 
 /// Stable identity of an item, made from its kind and its path or name.

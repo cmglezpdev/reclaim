@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use percent_encoding::percent_decode_str;
 use reclaim_core::{
-    ActionKind, Approved, Icon, Item, ItemId, Outcome, Plan, PlanError, Registry, ScanEvent,
-    execute, plan, scan,
+    ActionKind, Approved, Icon, IconSource, Item, ItemId, Outcome, Plan, PlanError, Registry,
+    ScanEvent, execute, plan, scan,
 };
 use tauri::http::{Response, StatusCode, Uri, header};
 use tauri::ipc::Channel;
@@ -90,15 +90,16 @@ fn icon_candidates(registry: State<'_, Registry>, id: ItemId) -> Result<Vec<Stri
     registry.icon_candidates(&id)
 }
 
-/// Makes `file`, an image inside the item's folder, the item's icon, or
-/// goes back to the icon Reclaim finds with `null`. Returns the new icon.
+/// Makes `choice`, an image inside the item's folder or the logo of one of
+/// its frameworks or languages, the item's icon, or goes back to the icon
+/// Reclaim finds with `null`. Returns the new icon.
 #[tauri::command(async)]
 fn set_icon(
     registry: State<'_, Registry>,
     id: ItemId,
-    file: Option<String>,
-) -> Result<Option<String>, String> {
-    registry.set_icon(&id, file.as_deref())
+    choice: Option<IconSource>,
+) -> Result<Option<IconSource>, String> {
+    registry.set_icon(&id, choice.as_ref())
 }
 
 /// The item id and the file in the address of an icon,

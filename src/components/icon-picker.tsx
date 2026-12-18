@@ -1,7 +1,7 @@
 import { CheckIcon, ImageOffIcon, RotateCcwIcon } from "lucide-react";
 import { useEffect, useState } from "react";
-import { commands, type Item } from "@/bindings";
-import { iconUrl } from "@/components/item-icon";
+import { commands, type IconSource, type Item } from "@/bindings";
+import { GlyphIcon, iconUrl } from "@/components/item-icon";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,6 +25,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { brandIcon, itemBrands } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
 type Candidates =
@@ -45,7 +46,7 @@ export function IconPicker({
   item: Item;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onChanged: (icon: string | null) => void;
+  onChanged: (icon: IconSource | null) => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -78,7 +79,7 @@ function Choices({
   onChanged,
 }: {
   item: Item;
-  onChanged: (icon: string | null) => void;
+  onChanged: (icon: IconSource | null) => void;
 }) {
   const [candidates, setCandidates] = useState<Candidates>({
     status: "loading",
@@ -103,17 +104,18 @@ function Choices({
     };
   }, [item.id]);
 
-  async function choose(file: string | null) {
+  async function choose(choice: IconSource | null) {
     setSaving(true);
     setError(null);
     try {
-      onChanged(await commands.setIcon(item.id, file));
+      onChanged(await commands.setIcon(item.id, choice));
     } catch (caught) {
       setError(String(caught));
       setSaving(false);
     }
   }
 
+  const brands = itemBrands(item);
   const needle = query.trim().toLowerCase();
   const files =
     candidates.status === "loaded"
@@ -125,9 +127,36 @@ function Choices({
       <DialogHeader>
         <DialogTitle>Choose an icon</DialogTitle>
         <DialogDescription>
-          Pick an image inside {item.name} to stand for it in Reclaim.
+          Pick the logo of what {item.name} is made with, or an image inside it,
+          to stand for it in Reclaim.
         </DialogDescription>
       </DialogHeader>
+      {brands.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {brands.map((name) => {
+            const chosen =
+              item.icon?.type === "brand" && item.icon.name === name;
+            const glyph = brandIcon(name);
+            return (
+              <Button
+                key={name}
+                variant="outline"
+                size="sm"
+                className={cn(
+                  chosen && "border-primary ring-2 ring-primary/30",
+                )}
+                aria-pressed={chosen}
+                disabled={saving}
+                onClick={() => void choose({ type: "brand", name })}
+              >
+                {glyph && <GlyphIcon icon={glyph} />}
+                {name}
+                {chosen && <CheckIcon />}
+              </Button>
+            );
+          })}
+        </div>
+      )}
       {candidates.status === "loading" && (
         <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
           <Spinner />
@@ -145,7 +174,8 @@ function Choices({
             </EmptyMedia>
             <EmptyTitle>No images here</EmptyTitle>
             <EmptyDescription>
-              Reclaim found no images inside this folder.
+              Reclaim found no images inside this folder that its .gitignore
+              keeps.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -166,7 +196,8 @@ function Choices({
           ) : (
             <div className="grid max-h-80 grid-cols-4 gap-2 overflow-y-auto p-0.5">
               {files.map((file) => {
-                const chosen = file === item.icon;
+                const chosen =
+                  item.icon?.type === "image" && item.icon.file === file;
                 return (
                   <Tooltip key={file}>
                     <TooltipTrigger
@@ -180,7 +211,7 @@ function Choices({
                           aria-label={file}
                           aria-pressed={chosen}
                           disabled={saving}
-                          onClick={() => void choose(file)}
+                          onClick={() => void choose({ type: "image", file })}
                         />
                       }
                     >
