@@ -1,7 +1,8 @@
 //! Thin layer: each command calls into `reclaim_core` or the updater in
-//! `updates`, and returns the result.
+//! `updates`, and returns the result. `zoom` owns the View menu's zoom items.
 
 mod updates;
+mod zoom;
 
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -195,12 +196,15 @@ pub fn run() {
         .manage(Cleanups::default())
         .manage(Updates::new())
         .invoke_handler(builder.invoke_handler())
+        .menu(zoom::menu)
+        .on_menu_event(|app, event| zoom::on_menu_event(app, &event))
         .setup(move |app| {
             #[cfg(all(debug_assertions, target_os = "macos"))]
             if background {
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             builder.mount_events(app)?;
+            zoom::setup(app.handle())?;
             updates::check(app.handle());
             Ok(())
         })

@@ -77,6 +77,7 @@ The core never runs a shell to run a program, except once to read the user's env
 | `crates/core/examples/`               | `scan`, `plan` and `discover`: run the engine from the terminal. They change nothing.                                            |
 | `src-tauri/src/lib.rs`                | The Tauri commands and app setup.                                                                                                |
 | `src-tauri/src/updates/`              | The updater: the state machine in `state.rs`, error messages in `errors.rs`, the shell in `mod.rs`.                              |
+| `src-tauri/src/zoom.rs`               | The View menu's zoom items, the zoom level, and `zoom.json`, where the level is kept.                                            |
 | `src-tauri/tauri.conf.json`           | The window, the CSP, the bundle settings, and the updater's feed and public key.                                                 |
 | `src-tauri/capabilities/default.json` | What the page may call in Tauri: only `core:default`.                                                                            |
 | `src/`                                | The React UI. `src/bindings.ts` is generated.                                                                                    |
@@ -298,6 +299,10 @@ All ten commands live in `src-tauri/src/lib.rs`. `rg -n '#\[tauri::command' src-
 | `install_update`          | `updates::install`, which downloads, waits for `Cleanups`, installs and restarts                                                                      | async, returns at once          |
 
 One typed event goes from Rust to the page: `UpdateChanged`, with the new `UpdateState`, through `tauri-specta`'s `collect_events!`. The app checks for an update when it starts and when its window gains focus ten minutes after the last check.
+
+### Zoom
+
+The page never zooms itself. `src-tauri/src/zoom.rs` adds Actual Size (Cmd 0), Zoom In (Cmd =) and Zoom Out (Cmd −) to the top of Tauri's default View menu, and `on_menu_event` calls `WebviewWindow::set_zoom` on the `main` window. The level runs from 50% to 200% in 10% steps, starts at 120%, and is kept in `zoom.json` in the app's config folder, so the next launch opens at the same size ([ADR 0042](adr/0042-zoom.md)). Tauri state holds it as `ZoomState`.
 
 ### React side
 
