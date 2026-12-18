@@ -1,9 +1,9 @@
 # What Reclaim looks for while it searches the home folder for repos and projects.
 #
 # A [[marker]] names a kind of project and the entries that give it away: a folder
-# that holds one of them is a project of that kind. A name that starts with `*`
-# matches any entry that ends with the rest, so "*.csproj" matches "App.csproj",
-# and one that ends with `*` matches any entry that starts with the rest.
+# that holds one of them is a project, unless a repo holds it. A `*` in a name
+# matches any run of characters, so "*.csproj" matches "App.csproj". What a
+# project is written in and the frameworks it uses come from stack.toml.
 #
 # A [[junk]] names folders that a build or an install makes and can make again.
 # Each one becomes an item in Projects that Reclaim can delete. The search lists
@@ -78,6 +78,10 @@ names = ["Gemfile"]
 [[marker]]
 kind = "PHP"
 names = ["composer.json"]
+
+[[marker]]
+kind = "Terraform"
+names = ["*.tf"]
 
 [[junk]]
 kind = "node-modules"
@@ -189,6 +193,7 @@ names = [
   "*.musiclibrary", "*.tvlibrary",
 ]
 paths.macos = ["~/Library", "~/.Trash"]
+
 
 [worktrees]
 ignore_changes = [".watchman-cookie-*", ".pnpm-store", ".DS_Store"]

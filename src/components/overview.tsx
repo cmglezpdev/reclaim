@@ -1,4 +1,5 @@
 import type { Item, ItemId } from "@/bindings";
+import { ItemIcon } from "@/components/item-icon";
 import { SizeCell } from "@/components/size-cell";
 import {
   Card,
@@ -81,7 +82,10 @@ export function Overview({
                   onClick={() => onOpen(item.id)}
                 >
                   <span className="flex items-center justify-between gap-4">
-                    <span className="truncate font-medium">{item.name}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ItemIcon item={item} />
+                      <span className="truncate font-medium">{item.name}</span>
+                    </span>
                     <SizeCell measurement={measurements[item.id]} />
                   </span>
                   <Progress

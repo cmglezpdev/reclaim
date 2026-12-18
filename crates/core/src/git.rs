@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -193,6 +194,34 @@ pub(crate) fn branch(git: Option<&Git>, path: &Path) -> String {
         Some(Head::Branch(branch)) => branch,
         Some(Head::Detached) => "None, a commit is checked out".to_owned(),
         None => UNKNOWN.to_owned(),
+    }
+}
+
+/// The files and folders on disk inside the checkout at `path` that its
+/// `.gitignore` files leave out, such as a build's `dist`, as paths relative
+/// to it. A folder ends in `/` and stands for all it holds. Empty without git
+/// or outside a checkout.
+pub(crate) fn ignored(git: Option<&Git>, path: &Path) -> HashSet<String> {
+    let list = git.and_then(|git| {
+        git.ask(
+            path,
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+        )
+    });
+    match list {
+        Some(Answer::Yes(list)) => list
+            .split('\0')
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => HashSet::new(),
     }
 }
 

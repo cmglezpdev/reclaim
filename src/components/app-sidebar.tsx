@@ -1,10 +1,8 @@
 import {
-  BoxIcon,
   DatabaseIcon,
   FolderGit2Icon,
   GitBranchIcon,
   LayoutDashboardIcon,
-  type LucideIcon,
 } from "lucide-react";
 import logo from "@/assets/logo.svg";
 import type { Section } from "@/bindings";
@@ -22,6 +20,7 @@ import {
 } from "@/components/ui/sidebar";
 import { UpdateButton } from "@/components/update-button";
 import { formatBytes } from "@/lib/format";
+import { DockerMonochrome, type Glyph } from "@/lib/icons";
 
 export type View = "overview" | Section;
 
@@ -33,12 +32,12 @@ export const viewTitles: Record<View, string> = {
   docker: "Docker",
 };
 
-const viewIcons: Record<View, LucideIcon> = {
+const viewIcons: Record<View, Glyph> = {
   overview: LayoutDashboardIcon,
   caches: DatabaseIcon,
   projects: FolderGit2Icon,
   worktrees: GitBranchIcon,
-  docker: BoxIcon,
+  docker: DockerMonochrome,
 };
 
 const views: View[] = ["overview", "caches", "projects", "worktrees", "docker"];

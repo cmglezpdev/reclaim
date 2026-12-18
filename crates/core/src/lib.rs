@@ -11,6 +11,7 @@ mod docker;
 mod forge;
 mod git;
 mod history;
+mod icon;
 mod item;
 mod measure;
 mod platform;
@@ -18,6 +19,7 @@ mod process;
 mod provider;
 mod registry;
 mod removal;
+mod stack;
 mod tool;
 mod verdict;
 mod worktree;
@@ -30,6 +32,7 @@ pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
 pub use discover::Discovery;
 pub use docker::Docker;
+pub use icon::{Icon, IconSource};
 pub use item::{
     ActionKind, Bytes, Check, Fact, FactValue, Item, ItemId, Risk, Safety, Section, Timestamp,
     Verdict,

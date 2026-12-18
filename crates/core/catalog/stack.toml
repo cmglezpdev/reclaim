@@ -1,0 +1,621 @@
+# What a project, repo or worktree is made of: the languages its files are
+# written in and the frameworks it uses. Each becomes a fact, Languages and
+# Frameworks, and gives the item its icon when no image does.
+#
+# Reclaim reads the files a repo has committed with `git ls-files`, so what
+# its .gitignore leaves out never counts. A folder outside git, or a repo with
+# no commits, is walked instead, leaving out what projects.toml skips, its junk
+# and repos inside it.
+#
+# [skip] says which files are not the project's own code, so they count for
+# nothing: tests, code a tool wrote, other people's code, examples and docs.
+# folders  A file inside a folder with one of these names. Same patterns as
+#          projects.toml: a leading `*` matches any start, a trailing `*` any
+#          end, and both any middle.
+# names    Files with these names.
+#
+# A [[language]] counts the files that end in one of its extensions. The
+# Languages fact lists the languages with at least 1% of the counted files,
+# most files first.
+# name        What the app shows, such as "TypeScript".
+# extensions  Without the dot, in lowercase.
+# icons       Optional. Files that may be the icon of a project in it,
+#             relative to its folder. A `*` part stands for any one folder
+#             there but those projects.toml skips.
+#
+# A [[framework]] is found from the packages a project depends on, read from
+# package.json, composer.json, Cargo.toml, pyproject.toml, requirements*.txt,
+# go.mod, Gemfile, *.csproj, *.fsproj, pom.xml, build.gradle(.kts) and
+# pubspec.yaml, or from a file only it has, such as next.config.ts. The
+# Frameworks fact lists them in the order of this file, so the first found
+# is the main one.
+# name      What the app shows, such as "Next.js".
+# packages  Optional. Package names, in lowercase. Same patterns as folders.
+# files     Optional. File names anywhere in the project.
+# runtime   Optional. The [[runtime]] it runs on.
+# icons     Optional. As for a language, tried before them.
+#
+# A [[runtime]] shows in Frameworks when one of its files is in the project
+# and none of its frameworks is, so a plain Node server shows Node.
+# name   What the app shows.
+# files  File names anywhere in the project.
+#
+# [icons] paths lists files that may be the icon of any project, tried after
+# those of its frameworks and languages. Each icon must be an svg, png, ico,
+# jpg, jpeg, webp or gif image of at most 1 MB inside the folder. An icon the
+# user picks wins.
+
+[skip]
+folders = [
+  "test", "tests", "__tests__", "spec", "specs", "e2e", "fixtures", "__fixtures__",
+  "__mocks__", "testdata", "examples", "example", "samples", "bench", "benches",
+  "benchmarks", "vendor", "third_party", "third-party", "docs", "documentation",
+  "node_modules", "Pods", "dist", "build", "out", "target", "generated",
+  "__generated__", ".*",
+]
+names = [
+  "*.test.*", "*.spec.*", "*_test.go", "*_test.py", "test_*.py", "*Tests.cs",
+  "*Test.java", "*Test.kt", "*Tests.swift", "*.d.ts", "*.min.js", "*.generated.*",
+  "*.g.cs", "*.Designer.cs", "*.pb.go",
+]
+
+# Languages
+
+[[language]]
+name = "TypeScript"
+extensions = ["ts", "tsx", "mts", "cts"]
+
+[[language]]
+name = "JavaScript"
+extensions = ["js", "jsx", "mjs", "cjs"]
+
+[[language]]
+name = "C#"
+extensions = ["cs"]
+# ASP.NET Core serves wwwroot. Its React and Angular templates keep the page
+# in ClientApp. A solution keeps each project in a folder, often under src.
+icons = [
+  "wwwroot/favicon.svg", "wwwroot/favicon.ico", "wwwroot/favicon.png",
+  "ClientApp/public/favicon.ico", "ClientApp/src/favicon.ico", "*/wwwroot/favicon.ico",
+  "*/ClientApp/public/favicon.ico", "src/*/wwwroot/favicon.ico",
+  "src/*/ClientApp/public/favicon.ico",
+]
+
+[[language]]
+name = "F#"
+extensions = ["fs", "fsx"]
+icons = ["wwwroot/favicon.ico", "*/wwwroot/favicon.ico", "src/*/wwwroot/favicon.ico"]
+
+[[language]]
+name = "Rust"
+extensions = ["rs"]
+icons = ["assets/icon.png", "assets/logo.svg", "assets/logo.png"]
+
+[[language]]
+name = "Go"
+extensions = ["go"]
+icons = [
+  "static/favicon.ico", "web/static/favicon.ico", "assets/logo.svg", "assets/logo.png",
+]
+
+[[language]]
+name = "Python"
+extensions = ["py", "pyi"]
+icons = [
+  "static/favicon.ico", "static/favicon.png", "docs/_static/logo.svg",
+  "docs/_static/logo.png",
+]
+
+[[language]]
+name = "Jupyter Notebook"
+extensions = ["ipynb"]
+
+[[language]]
+name = "Java"
+extensions = ["java"]
+# Spring Boot, a web app, then an Android app.
+icons = [
+  "src/main/resources/static/favicon.ico", "src/main/resources/static/favicon.png",
+  "src/main/webapp/favicon.ico", "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+]
+
+[[language]]
+name = "Kotlin"
+extensions = ["kt", "kts"]
+icons = [
+  "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
+  "src/main/resources/static/favicon.ico",
+]
+
+[[language]]
+name = "Scala"
+extensions = ["scala", "sc"]
+
+[[language]]
+name = "Swift"
+extensions = ["swift"]
+icons = ["Resources/AppIcon.png", "Resources/icon.png"]
+
+[[language]]
+name = "Objective-C"
+extensions = ["m", "mm"]
+
+[[language]]
+name = "C"
+extensions = ["c", "h"]
+
+[[language]]
+name = "C++"
+extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]
+
+[[language]]
+name = "Dart"
+extensions = ["dart"]
+# Flutter: the web build, the app's own assets, then the iOS app's icon.
+icons = [
+  "web/favicon.png", "web/icons/Icon-192.png", "assets/icon.png",
+  "assets/icon/icon.png", "assets/logo.png",
+  "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+]
+
+[[language]]
+name = "Ruby"
+extensions = ["rb", "rake"]
+icons = ["public/icon.svg", "public/icon.png", "app/assets/images/logo.svg"]
+
+[[language]]
+name = "PHP"
+extensions = ["php"]
+
+[[language]]
+name = "Elixir"
+extensions = ["ex", "exs"]
+
+[[language]]
+name = "Erlang"
+extensions = ["erl", "hrl"]
+
+[[language]]
+name = "Haskell"
+extensions = ["hs"]
+
+[[language]]
+name = "OCaml"
+extensions = ["ml", "mli"]
+
+[[language]]
+name = "Clojure"
+extensions = ["clj", "cljs", "cljc"]
+
+[[language]]
+name = "Lua"
+extensions = ["lua"]
+
+[[language]]
+name = "Zig"
+extensions = ["zig"]
+
+[[language]]
+name = "Gleam"
+extensions = ["gleam"]
+
+[[language]]
+name = "Elm"
+extensions = ["elm"]
+
+[[language]]
+name = "Julia"
+extensions = ["jl"]
+
+[[language]]
+name = "R"
+extensions = ["r"]
+
+[[language]]
+name = "Solidity"
+extensions = ["sol"]
+
+[[language]]
+name = "Terraform"
+extensions = ["tf", "tfvars"]
+
+[[language]]
+name = "Nix"
+extensions = ["nix"]
+
+[[language]]
+name = "Shell"
+extensions = ["sh", "bash", "zsh"]
+
+[[language]]
+name = "PowerShell"
+extensions = ["ps1", "psm1"]
+
+[[language]]
+name = "Vue"
+extensions = ["vue"]
+
+[[language]]
+name = "Svelte"
+extensions = ["svelte"]
+
+[[language]]
+name = "Astro"
+extensions = ["astro"]
+
+# Frameworks, in the order that says most about a project: an app before
+# the site next to it, a site before what it is built with. The first found
+# is the main one.
+
+# Node: apps, desktop first, then mobile
+
+# electron-builder's build folder, electron-vite's resources.
+[[framework]]
+name = "Electron"
+runtime = "Node"
+packages = ["electron"]
+icons = ["build/icon.png", "build/icon.svg", "resources/icon.png", "resources/icon.svg"]
+
+# Tauri keeps its app's icons next to tauri.conf.json, in src-tauri or in a
+# crate of a workspace. Its page can use any Node framework, so it names no
+# runtime.
+[[framework]]
+name = "Tauri"
+packages = ["tauri", "@tauri-apps/api", "@tauri-apps/cli"]
+files = ["tauri.conf.json"]
+icons = [
+  "src-tauri/icons/icon.png", "src-tauri/icons/128x128.png",
+  "apps/*/src-tauri/icons/icon.png", "icons/icon.png", "*/icons/icon.png",
+  "*/*/icons/icon.png",
+]
+
+[[framework]]
+name = "Expo"
+runtime = "Node"
+packages = ["expo"]
+icons = [
+  "assets/images/icon.png", "assets/icon.png", "apps/*/assets/images/icon.png",
+  "apps/*/assets/icon.png", "*/assets/images/icon.png", "*/assets/icon.png",
+]
+
+[[framework]]
+name = "React Native"
+runtime = "Node"
+packages = ["react-native"]
+icons = [
+  "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png", "assets/images/icon.png",
+  "assets/icon.png",
+]
+
+[[framework]]
+name = "Capacitor"
+runtime = "Node"
+packages = ["@capacitor/core"]
+
+# Node: sites and meta-frameworks
+
+[[framework]]
+name = "Next.js"
+runtime = "Node"
+packages = ["next"]
+files = ["next.config.js", "next.config.mjs", "next.config.ts"]
+icons = [
+  "app/icon.svg", "app/icon.png", "app/favicon.ico", "src/app/icon.svg",
+  "src/app/icon.png", "src/app/favicon.ico", "apps/web/app/icon.svg",
+  "apps/web/app/favicon.ico", "apps/*/app/icon.svg", "apps/*/app/icon.png",
+  "apps/*/app/favicon.ico",
+]
+
+[[framework]]
+name = "Nuxt"
+runtime = "Node"
+packages = ["nuxt"]
+files = ["nuxt.config.ts", "nuxt.config.js", "nuxt.config.mjs"]
+
+[[framework]]
+name = "Remix"
+runtime = "Node"
+packages = ["@remix-run/*"]
+
+[[framework]]
+name = "SvelteKit"
+runtime = "Node"
+packages = ["@sveltejs/kit"]
+icons = ["static/favicon.svg", "static/favicon.png"]
+
+[[framework]]
+name = "Gatsby"
+runtime = "Node"
+packages = ["gatsby"]
+
+[[framework]]
+name = "Astro"
+runtime = "Node"
+packages = ["astro"]
+files = ["astro.config.mjs", "astro.config.ts", "astro.config.js"]
+
+[[framework]]
+name = "Docusaurus"
+runtime = "Node"
+packages = ["@docusaurus/core"]
+icons = ["static/img/logo.svg", "static/img/favicon.ico"]
+
+[[framework]]
+name = "VitePress"
+runtime = "Node"
+packages = ["vitepress"]
+
+# Node: servers and backends
+
+[[framework]]
+name = "NestJS"
+runtime = "Node"
+packages = ["@nestjs/core"]
+files = ["nest-cli.json"]
+
+[[framework]]
+name = "Convex"
+runtime = "Node"
+packages = ["convex"]
+
+[[framework]]
+name = "Express"
+runtime = "Node"
+packages = ["express"]
+
+[[framework]]
+name = "Fastify"
+runtime = "Node"
+packages = ["fastify"]
+
+[[framework]]
+name = "Hono"
+runtime = "Node"
+packages = ["hono"]
+
+[[framework]]
+name = "Koa"
+runtime = "Node"
+packages = ["koa"]
+
+# Node: videos and browser extensions
+
+[[framework]]
+name = "Remotion"
+runtime = "Node"
+packages = ["remotion"]
+
+[[framework]]
+name = "WXT"
+runtime = "Node"
+packages = ["wxt"]
+files = ["wxt.config.ts"]
+icons = ["public/icon/128.png", "public/icon-128.png", "public/icon.png"]
+
+[[framework]]
+name = "Plasmo"
+runtime = "Node"
+packages = ["plasmo"]
+icons = ["assets/icon.png"]
+
+# Node: what pages are built with
+
+[[framework]]
+name = "Angular"
+runtime = "Node"
+packages = ["@angular/core"]
+files = ["angular.json"]
+icons = ["src/favicon.ico"]
+
+[[framework]]
+name = "React"
+runtime = "Node"
+packages = ["react"]
+
+[[framework]]
+name = "Vue"
+runtime = "Node"
+packages = ["vue"]
+
+[[framework]]
+name = "Svelte"
+runtime = "Node"
+packages = ["svelte"]
+
+[[framework]]
+name = "Solid"
+runtime = "Node"
+packages = ["solid-js"]
+
+[[framework]]
+name = "Qwik"
+runtime = "Node"
+packages = ["@builder.io/qwik"]
+
+[[framework]]
+name = "Preact"
+runtime = "Node"
+packages = ["preact"]
+
+[[framework]]
+name = "Vite"
+runtime = "Node"
+packages = ["vite"]
+files = ["vite.config.ts", "vite.config.js", "vite.config.mjs"]
+
+# Rust
+
+[[framework]]
+name = "Leptos"
+packages = ["leptos"]
+
+[[framework]]
+name = "Dioxus"
+packages = ["dioxus"]
+
+[[framework]]
+name = "Bevy"
+packages = ["bevy"]
+
+[[framework]]
+name = "Axum"
+packages = ["axum"]
+
+[[framework]]
+name = "Actix Web"
+packages = ["actix-web"]
+
+[[framework]]
+name = "Rocket"
+packages = ["rocket"]
+
+# Go
+
+[[framework]]
+name = "Wails"
+packages = ["github.com/wailsapp/wails*"]
+
+[[framework]]
+name = "Hugo"
+files = ["hugo.toml", "hugo.yaml", "hugo.json"]
+
+[[framework]]
+name = "Gin"
+packages = ["github.com/gin-gonic/gin"]
+
+[[framework]]
+name = "Echo"
+packages = ["github.com/labstack/echo*"]
+
+[[framework]]
+name = "Fiber"
+packages = ["github.com/gofiber/fiber*"]
+
+[[framework]]
+name = "Bubble Tea"
+packages = ["github.com/charmbracelet/bubbletea*"]
+
+[[framework]]
+name = "Cobra"
+packages = ["github.com/spf13/cobra"]
+
+# Python
+
+[[framework]]
+name = "Django"
+packages = ["django"]
+files = ["manage.py"]
+
+[[framework]]
+name = "FastAPI"
+packages = ["fastapi"]
+
+[[framework]]
+name = "Flask"
+packages = ["flask"]
+
+[[framework]]
+name = "Streamlit"
+packages = ["streamlit"]
+
+# .NET
+
+[[framework]]
+name = ".NET MAUI"
+runtime = ".NET"
+packages = ["microsoft.maui*"]
+
+[[framework]]
+name = "Blazor"
+runtime = ".NET"
+packages = [
+  "microsoft.net.sdk.blazorwebassembly", "microsoft.aspnetcore.components.webassembly*",
+]
+
+[[framework]]
+name = "ASP.NET Core"
+runtime = ".NET"
+packages = ["microsoft.net.sdk.web", "microsoft.aspnetcore.*"]
+
+# Java and Kotlin
+
+[[framework]]
+name = "Android"
+packages = ["com.android.application", "com.android.library", "com.android.tools.build"]
+icons = ["app/src/main/res/mipmap-xxxhdpi/ic_launcher.png"]
+
+[[framework]]
+name = "Spring Boot"
+packages = ["spring-boot*", "org.springframework.boot"]
+icons = ["src/main/resources/static/favicon.ico", "src/main/resources/static/favicon.png"]
+
+[[framework]]
+name = "Quarkus"
+packages = ["io.quarkus*", "quarkus-*"]
+
+[[framework]]
+name = "Ktor"
+packages = ["io.ktor*", "ktor-*"]
+
+# Ruby
+
+[[framework]]
+name = "Ruby on Rails"
+packages = ["rails"]
+icons = ["public/icon.svg", "public/icon.png", "public/favicon.ico"]
+
+[[framework]]
+name = "Jekyll"
+packages = ["jekyll"]
+
+[[framework]]
+name = "Sinatra"
+packages = ["sinatra"]
+
+# PHP
+
+[[framework]]
+name = "Laravel"
+packages = ["laravel/framework"]
+icons = ["public/favicon.svg", "public/favicon.ico", "public/favicon.png"]
+
+[[framework]]
+name = "Symfony"
+packages = ["symfony/framework-bundle"]
+
+# Dart
+
+[[framework]]
+name = "Flutter"
+packages = ["flutter"]
+
+[[runtime]]
+name = "Node"
+files = ["package.json"]
+
+[[runtime]]
+name = "Deno"
+files = ["deno.json", "deno.jsonc"]
+
+[[runtime]]
+name = ".NET"
+files = ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"]
+
+[icons]
+paths = [
+  # The public folder of Vite, Astro, Nuxt, Remix and Create React App.
+  "public/favicon.svg", "public/icon.svg", "public/favicon.png", "public/favicon.ico",
+  "public/logo.svg", "public/logo192.png", "public/apple-touch-icon.png",
+  "src/assets/logo.svg",
+  # Files that name the project anywhere.
+  "favicon.svg", "favicon.ico", "icon.svg", "icon.png", "logo.svg", "logo.png",
+  ".github/logo.svg", ".github/logo.png", "assets/logo.svg", "assets/logo.png",
+  "assets/icon.png",
+  # Monorepos, where the main app is often apps/web, and a site next to the app.
+  "apps/web/public/favicon.svg", "apps/web/public/favicon.ico", "apps/*/public/favicon.svg",
+  "apps/*/public/favicon.ico", "*/public/favicon.svg", "*/public/icon.svg",
+  "*/public/favicon.ico",
+  # Documentation sites.
+  "docs/logo.svg", "docs/public/logo.svg", "static/img/logo.svg",
+  "website/static/img/logo.svg",
+]

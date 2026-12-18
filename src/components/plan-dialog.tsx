@@ -9,6 +9,7 @@ import {
   type PlanError,
   type StepAction,
 } from "@/bindings";
+import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBytes, formatCount, formatFact } from "@/lib/format";
+import { kindIcon } from "@/lib/icons";
 
 type Stage =
   | { step: "planning" }
@@ -284,8 +286,14 @@ function PlannedView({
             <TableBody>
               {plan.steps.map((step) => (
                 <TableRow key={step.id}>
-                  <TableCell className="max-w-48 truncate" title={step.path}>
-                    {step.name}
+                  <TableCell className="max-w-48" title={step.path}>
+                    <span className="flex min-w-0 items-center gap-2">
+                      <StepIcon
+                        item={items.find((item) => item.id === step.id)}
+                        kind={step.kind}
+                      />
+                      <span className="truncate">{step.name}</span>
+                    </span>
                   </TableCell>
                   <ActionCell action={step.action} />
                   <TableCell className="text-right tabular-nums">
@@ -450,4 +458,10 @@ function DoneView({
       </DialogFooter>
     </>
   );
+}
+
+/** The step's item icon, or its kind's when the item is no longer listed. */
+function StepIcon({ item, kind }: { item: Item | undefined; kind: string }) {
+  if (item) return <ItemIcon item={item} />;
+  return <GlyphIcon icon={kindIcon(kind)} className="size-4 shrink-0" />;
 }

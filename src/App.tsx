@@ -41,7 +41,8 @@ const searching = {
 };
 
 export default function App() {
-  const { items, measurements, scanning, listing, error, rescan } = useScan();
+  const { items, measurements, scanning, listing, error, rescan, changeIcon } =
+    useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
@@ -210,6 +211,7 @@ export default function App() {
             );
             void rescan();
           }}
+          onIconChanged={changeIcon}
         />
         {review && (
           <PlanDialog

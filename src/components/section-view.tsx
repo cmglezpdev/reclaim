@@ -1,5 +1,7 @@
+import { FolderGit2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Item, ItemId } from "@/bindings";
+import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { ItemsTable, SelectBox } from "@/components/items-table";
 import {
   Card,
@@ -17,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatBytes, formatCount } from "@/lib/format";
+import { kindIcon, projectKinds } from "@/lib/icons";
 import { cleanable, groups, outermost, parentsOf } from "@/lib/items";
 
 const ages = [
@@ -108,8 +111,11 @@ export function SectionView({
           {totals.map(({ kind, list, size }) => (
             <Card key={kind} size="sm" className="min-w-0">
               <CardHeader>
-                <CardDescription className="truncate">
-                  {kind} · {formatCount(list.length)}
+                <CardDescription className="flex min-w-0 items-center gap-1.5">
+                  <GlyphIcon icon={kindIcon(kind)} />
+                  <span className="truncate">
+                    {kind} · {formatCount(list.length)}
+                  </span>
                 </CardDescription>
                 <CardTitle className="tabular-nums">
                   {formatBytes(size)}
@@ -127,29 +133,43 @@ export function SectionView({
           ))}
         </div>
       )}
-      {groups(shown).map(([group, list]) => (
-        <section key={group ?? ""} className="flex flex-col gap-2">
-          {group !== null && (
-            <h2 className="flex items-baseline gap-2 text-sm">
-              <span className="truncate font-mono font-medium" title={group}>
-                {group}
-              </span>
-              <span className="shrink-0 text-muted-foreground tabular-nums">
-                {formatCount(outermost(list, parents).length)} ·{" "}
-                {formatBytes(sizeOf(list))}
-              </span>
-            </h2>
-          )}
-          <ItemsTable
-            items={list}
-            all={all}
-            measurements={measurements}
-            selected={selected}
-            onSelect={onSelect}
-            onOpen={onOpen}
-          />
-        </section>
-      ))}
+      {groups(shown).map(([group, list]) => {
+        // A group is the folder of a repo, or a kind of thing inside Docker.
+        // A repo's group shows the repo's icon when it is listed.
+        const repo = all.find(
+          (item) => item.path === group && projectKinds.has(item.kind),
+        );
+        return (
+          <section key={group ?? ""} className="flex flex-col gap-2">
+            {group !== null && (
+              <h2 className="flex items-center gap-2 text-sm">
+                {repo ? (
+                  <ItemIcon item={repo} />
+                ) : group.startsWith("/") ? (
+                  <FolderGit2Icon className="size-4 shrink-0" />
+                ) : (
+                  <GlyphIcon icon={kindIcon(list[0].kind)} />
+                )}
+                <span className="truncate font-mono font-medium" title={group}>
+                  {group}
+                </span>
+                <span className="shrink-0 text-muted-foreground tabular-nums">
+                  {formatCount(outermost(list, parents).length)} ·{" "}
+                  {formatBytes(sizeOf(list))}
+                </span>
+              </h2>
+            )}
+            <ItemsTable
+              items={list}
+              all={all}
+              measurements={measurements}
+              selected={selected}
+              onSelect={onSelect}
+              onOpen={onOpen}
+            />
+          </section>
+        );
+      })}
     </div>
   );
 }

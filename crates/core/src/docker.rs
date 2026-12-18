@@ -456,6 +456,7 @@ fn vm_disk(engine: &Engine, disk: &Path, size: Option<Bytes>, status: &Status) -
         last_change: None,
         group: None,
         verdict: None,
+        icon: None,
     }
 }
 
@@ -650,6 +651,7 @@ impl Object {
                 last_change: None,
                 group: Some(group.to_owned()),
                 verdict: None,
+                icon: None,
             },
             args: args.iter().map(|arg| arg.to_string()).collect(),
             volume: None,

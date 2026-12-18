@@ -1,6 +1,15 @@
-import { FolderOpenIcon, InfoIcon, PlayIcon, SparklesIcon } from "lucide-react";
+import {
+  FolderOpenIcon,
+  ImageIcon,
+  InfoIcon,
+  PlayIcon,
+  SparklesIcon,
+} from "lucide-react";
 import { useState } from "react";
-import { commands, type Item, type ItemId } from "@/bindings";
+import { commands, type IconSource, type Item, type ItemId } from "@/bindings";
+import { FactLabel, FactValue } from "@/components/fact";
+import { IconPicker } from "@/components/icon-picker";
+import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
 import { SizeCell } from "@/components/size-cell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,13 +26,14 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { VerdictBadge, VerdictChecks } from "@/components/verdict";
 import type { Measurement } from "@/hooks/use-scan";
-import { formatAge, formatCount, formatDate, formatFact } from "@/lib/format";
+import { formatAge, formatCount, formatDate } from "@/lib/format";
+import { kindIcon, projectKinds } from "@/lib/icons";
 
 function Row({
   label,
   children,
 }: {
-  label: string;
+  label: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -41,6 +51,7 @@ export function ItemDetails({
   onClose,
   onClean,
   onStarted,
+  onIconChanged,
 }: {
   item: Item | undefined;
   measurement: Measurement | undefined;
@@ -48,6 +59,7 @@ export function ItemDetails({
   onClose: () => void;
   onClean: (item: Item) => void;
   onStarted: (id: ItemId) => void;
+  onIconChanged: (id: ItemId, icon: IconSource | null) => void;
 }) {
   // One sheet shows every item, so the error remembers which item it belongs to.
   const [error, setError] = useState<{
@@ -55,6 +67,7 @@ export function ItemDetails({
     message: string;
   } | null>(null);
   const [starting, setStarting] = useState<ItemId | null>(null);
+  const [picking, setPicking] = useState(false);
 
   const unavailable = item?.actions.find(
     (action) => action.type === "unavailable",
@@ -89,6 +102,7 @@ export function ItemDetails({
       onOpenChange={(next) => {
         if (next) return;
         setError(null);
+        setPicking(false);
         onClose();
       }}
     >
@@ -96,7 +110,10 @@ export function ItemDetails({
         {item && (
           <>
             <SheetHeader>
-              <SheetTitle className="break-all">{item.name}</SheetTitle>
+              <SheetTitle className="flex items-center gap-3 break-all">
+                <ItemIcon item={item} size="lg" />
+                {item.name}
+              </SheetTitle>
               <SheetDescription className="font-mono text-xs break-all">
                 {item.path}
               </SheetDescription>
@@ -129,7 +146,9 @@ export function ItemDetails({
                   </dd>
                 </div>
               )}
-              <Row label="Kind">{item.kind}</Row>
+              <Row label="Kind">
+                <KindLabel kind={item.kind} />
+              </Row>
               {item.lastChange != null && (
                 <Row label="Last change">
                   {formatDate(item.lastChange)} ({formatAge(item.lastChange)})
@@ -137,8 +156,8 @@ export function ItemDetails({
               )}
               <Separator />
               {item.facts.map((fact) => (
-                <Row key={fact.label} label={fact.label}>
-                  {formatFact(fact)}
+                <Row key={fact.label} label={<FactLabel fact={fact} />}>
+                  <FactValue fact={fact} />
                 </Row>
               ))}
             </dl>
@@ -190,6 +209,12 @@ export function ItemDetails({
                   <AlertDescription>{unavailable.reason}</AlertDescription>
                 </Alert>
               )}
+              {projectKinds.has(item.kind) && (
+                <Button variant="outline" onClick={() => setPicking(true)}>
+                  <ImageIcon />
+                  Change icon
+                </Button>
+              )}
               {item.actions.some((action) => action.type === "reveal") && (
                 <Button variant="outline" onClick={() => reveal(item)}>
                   <FolderOpenIcon />
@@ -200,9 +225,26 @@ export function ItemDetails({
                 <p className="text-xs text-destructive">{error.message}</p>
               )}
             </SheetFooter>
+            {projectKinds.has(item.kind) && (
+              <IconPicker
+                item={item}
+                open={picking}
+                onOpenChange={setPicking}
+                onChanged={(icon) => onIconChanged(item.id, icon)}
+              />
+            )}
           </>
         )}
       </SheetContent>
     </Sheet>
+  );
+}
+
+function KindLabel({ kind }: { kind: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <GlyphIcon icon={kindIcon(kind)} />
+      {kind}
+    </span>
   );
 }

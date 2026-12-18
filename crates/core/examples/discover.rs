@@ -43,8 +43,12 @@ fn main() {
             .group
             .as_ref()
             .map_or(String::new(), |group| format!(" in {group}"));
+        let icon = item
+            .icon
+            .as_ref()
+            .map_or(String::new(), |icon| format!(" · icon {icon:?}"));
         println!(
-            "{:<9} {}{nested}{group}\n          {:?} · {}",
+            "{:<9} {}{nested}{group}\n          {:?}{icon} · {}",
             item.kind,
             item.path.display(),
             item.risk,

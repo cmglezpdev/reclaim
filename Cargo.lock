@@ -2668,6 +2668,7 @@ dependencies = [
 name = "reclaim"
 version = "0.1.0"
 dependencies = [
+ "percent-encoding",
  "reclaim-core",
  "reqwest",
  "rustix",
