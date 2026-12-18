@@ -127,7 +127,10 @@ export default function App() {
           items={items}
           measurements={measurements}
           scanning={scanning}
+          selected={selected}
+          onSelect={select}
           onOpen={open}
+          onView={setView}
         />
       );
     }

@@ -30,6 +30,16 @@ export function cleanable(item: Item) {
 }
 
 /**
+ * Whether the user can clean the item without checking it first: a worktree
+ * whose verdict is safe, or a low-risk item with no verdict, such as a cache
+ * that its tool fills again.
+ */
+export function ready(item: Item) {
+  if (!cleanable(item)) return false;
+  return item.verdict ? item.verdict.safety === "safe" : item.risk === "low";
+}
+
+/**
  * One row of a tree of items: an item, the row it hangs under, how deep it
  * sits, and the item with everything that hangs under it.
  */

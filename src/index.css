@@ -8,6 +8,8 @@
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
+  --color-safe: var(--safe);
+  --color-warning: var(--warning);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -64,6 +66,10 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+  /* The dataviz skill's status colors, for what can go and what needs a
+     look. They pair with a label everywhere, never color alone. */
+  --safe: #0aac23;
+  --warning: #fbb315;
   --radius: 0.625rem;
 }
 

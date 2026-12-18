@@ -11,7 +11,7 @@ import { DockerMonochrome, type Glyph } from "@/lib/icons";
 
 export type View = "overview" | Section;
 
-const viewTitles: Record<View, string> = {
+export const viewTitles: Record<View, string> = {
   overview: "Overview",
   caches: "Caches",
   projects: "Projects",
