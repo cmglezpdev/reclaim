@@ -8,6 +8,11 @@
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
+  --color-section-caches: var(--section-caches);
+  --color-section-projects: var(--section-projects);
+  --color-section-worktrees: var(--section-worktrees);
+  --color-section-docker: var(--section-docker);
+  --color-safe: var(--safe);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -64,6 +69,13 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+  /* One color per section, for the Overview's chart. The order passed the
+     dataviz skill's palette check for colorblind readers, in both themes. */
+  --section-caches: #257de0;
+  --section-projects: #f47230;
+  --section-worktrees: #00b894;
+  --section-docker: #f2a600;
+  --safe: #0aac23;
   --radius: 0.625rem;
 }
 
@@ -91,6 +103,10 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+  --section-caches: #338ced;
+  --section-projects: #e76624;
+  --section-worktrees: #00a888;
+  --section-docker: #d28e05;
 }
 
 @layer base {
