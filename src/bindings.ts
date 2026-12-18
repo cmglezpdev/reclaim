@@ -21,6 +21,7 @@ export const commands = {
 	 * was when the user reviewed the plan, to skip items that changed since.
 	 */
 	executePlan: (steps: Approved[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { steps }, options),
+	history: (options?: InvokeOptions) => __TAURI_INVOKE<HistoryEntry[]>("history", undefined, options),
 	getUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateSnapshot>("get_update", undefined, options),
 	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("check_for_update", undefined, options),
 	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("install_update", undefined, options),
@@ -109,6 +110,12 @@ export type Fact = {
 };
 
 export type FactValue = ({ text: string }) & { bytes?: never } | ({ bytes: Bytes }) & { text?: never };
+
+export type HistoryEntry = {
+	at: Timestamp,
+	result: StepResult,
+	backup?: Backup | null,
+} & PlanStep;
 
 export type IconSource = { type: "image"; file: string } | { type: "brand"; name: string };
 

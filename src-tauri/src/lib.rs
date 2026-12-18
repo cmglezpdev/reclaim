@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use percent_encoding::percent_decode_str;
 use reclaim_core::{
-    ActionKind, Approved, Icon, IconSource, Item, ItemId, LastScan, Outcome, Plan, PlanError,
-    Registry, ScanEvent, execute, plan,
+    ActionKind, Approved, HistoryEntry, Icon, IconSource, Item, ItemId, LastScan, Outcome, Plan,
+    PlanError, Registry, ScanEvent, execute, plan,
 };
 use tauri::http::{Response, StatusCode, Uri, header};
 use tauri::ipc::Channel;
@@ -140,6 +140,11 @@ fn execute_plan(
 }
 
 #[tauri::command(async)]
+fn history(registry: State<'_, Registry>) -> Result<Vec<HistoryEntry>, String> {
+    reclaim_core::history(&registry)
+}
+
+#[tauri::command(async)]
 fn get_update(app: AppHandle) -> UpdateSnapshot {
     updates::snapshot(&app)
 }
@@ -168,6 +173,7 @@ fn bindings() -> Builder<tauri::Wry> {
             start_engine,
             plan_actions,
             execute_plan,
+            history,
             get_update,
             check_for_update,
             install_update

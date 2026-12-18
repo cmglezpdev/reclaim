@@ -2,6 +2,7 @@ import {
   DatabaseIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  HistoryIcon,
   LayoutDashboardIcon,
 } from "lucide-react";
 import type { Section } from "@/bindings";
@@ -9,7 +10,7 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatBytes } from "@/lib/format";
 import { DockerMonochrome, type Glyph } from "@/lib/icons";
 
-export type View = "overview" | Section;
+export type View = "overview" | Section | "history";
 
 export const viewTitles: Record<View, string> = {
   overview: "Overview",
@@ -17,6 +18,7 @@ export const viewTitles: Record<View, string> = {
   projects: "Projects",
   worktrees: "Worktrees",
   docker: "Docker",
+  history: "History",
 };
 
 const viewIcons: Record<View, Glyph> = {
@@ -25,9 +27,17 @@ const viewIcons: Record<View, Glyph> = {
   projects: FolderGit2Icon,
   worktrees: GitBranchIcon,
   docker: DockerMonochrome,
+  history: HistoryIcon,
 };
 
-const views: View[] = ["overview", "caches", "projects", "worktrees", "docker"];
+const views: View[] = [
+  "overview",
+  "caches",
+  "projects",
+  "worktrees",
+  "docker",
+  "history",
+];
 
 export function ViewTabs({
   sectionSizes,
@@ -38,7 +48,10 @@ export function ViewTabs({
     <TabsList className="group-data-horizontal/tabs:h-9">
       {views.map((each) => {
         const Icon = viewIcons[each];
-        const size = each === "overview" ? undefined : sectionSizes[each];
+        const size =
+          each === "overview" || each === "history"
+            ? undefined
+            : sectionSizes[each];
         return (
           <TabsTrigger key={each} value={each} className="px-3">
             <Icon />
