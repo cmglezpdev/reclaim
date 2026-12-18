@@ -188,27 +188,35 @@ export function useScan() {
     launched.current = true;
     void (async () => {
       const last = await commands.lastScan().catch(() => null);
-      if (!last) return rescan();
-      dispatch({ type: "restored", snapshot: last.snapshot });
-      if (last.stale) return rescan();
+      if (last?.snapshot)
+        dispatch({ type: "restored", snapshot: last.snapshot });
+      if (!last?.snapshot || last.stale) return rescan();
       inspect(dispatch, nextScan(latestScan));
     })();
   }, [rescan]);
 
   // Reclaim left open overnight scans again when the user comes back to it
-  // on a new day, as a launch would.
+  // on a new day, as a launch would. A check still waiting when a scan
+  // starts is dropped, so it never replaces that scan.
   useEffect(() => {
     if (state.scanning) return;
-    const onFocus = () => {
+    let waiting = true;
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
       commands
         .lastScan()
         .then((last) => {
-          if (last?.stale) void rescan();
+          if (waiting && last.stale) void rescan();
         })
         .catch(() => {});
     };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      waiting = false;
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [state.scanning, rescan]);
 
   /** Shows the icon the user picked for an item, as `commands.setIcon` returned it. */

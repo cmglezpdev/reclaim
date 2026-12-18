@@ -929,11 +929,11 @@ mod tests {
         let data = platform.data.clone();
         let registry = registry(platform);
         let _ = registry.scan(|_| ControlFlow::Continue(()));
-        assert!(registry.last_scan().is_some());
+        assert!(registry.last_scan().snapshot.is_some());
 
         execute(&registry, &[id.into()]);
 
-        assert!(registry.last_scan().is_none());
+        assert!(registry.last_scan().snapshot.is_none());
         assert!(!data.join("last-scan.json").exists());
     }
 
@@ -947,7 +947,7 @@ mod tests {
         let outcome = execute(&registry, &[id.into()]);
 
         assert!(outcome.steps.iter().all(|step| is_skipped(&step.result)));
-        assert!(registry.last_scan().is_some());
+        assert!(registry.last_scan().snapshot.is_some());
     }
 
     fn set_mode(path: &Path, mode: u32) {

@@ -33,15 +33,16 @@ pub struct Snapshot {
     pub sizes: Vec<Measured>,
 }
 
-impl Snapshot {
-    /// Whether the snapshot is too old to show at `now` without scanning
-    /// again: whether it was taken on an earlier calendar day in `zone`.
-    /// One taken after `now`, because the clock moved back, is too old.
-    pub fn is_stale(&self, now: Timestamp, zone: &TimeZone) -> bool {
-        match (day(self.taken_at, zone), day(now, zone)) {
-            (Some(taken), Some(today)) => self.taken_at > now || taken != today,
-            _ => true,
-        }
+/// Whether Reclaim should scan at `now`, given when it last scanned or
+/// started a search: when that was on an earlier calendar day in `zone`, or
+/// never. A `last` after `now`, because the clock moved back, counts as never.
+pub fn is_stale(last: Option<Timestamp>, now: Timestamp, zone: &TimeZone) -> bool {
+    let Some(last) = last else {
+        return true;
+    };
+    match (day(last, zone), day(now, zone)) {
+        (Some(then), Some(today)) => last > now || then != today,
+        _ => true,
     }
 }
 
@@ -52,11 +53,12 @@ fn day(at: Timestamp, zone: &TimeZone) -> Option<Date> {
     Some(zone.to_datetime(instant).date())
 }
 
-/// The last scan, and whether it is too old to show without scanning again.
+/// The last scan, if Reclaim kept one, and whether to scan again: whether
+/// neither it nor a search happened today.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LastScan {
-    pub snapshot: Snapshot,
+    pub snapshot: Option<Snapshot>,
     pub stale: bool,
 }
 
@@ -125,25 +127,38 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_is_stale_from_the_next_calendar_day_or_when_taken_in_the_future() {
+    fn is_stale_from_the_next_calendar_day_when_never_or_in_the_future() {
         let zone = zone();
-        let evening = taken_at(at(15, 17, 0, &zone).0);
+        let evening = Some(at(15, 17, 0, &zone));
 
-        assert!(!evening.is_stale(at(15, 23, 59, &zone), &zone));
-        assert!(evening.is_stale(at(16, 9, 0, &zone), &zone));
-        assert!(taken_at(at(15, 23, 59, &zone).0).is_stale(at(16, 0, 1, &zone), &zone));
-        assert!(!taken_at(at(16, 0, 1, &zone).0).is_stale(at(16, 23, 0, &zone), &zone));
-        assert!(evening.is_stale(at(15, 16, 0, &zone), &zone));
+        assert!(!is_stale(evening, at(15, 23, 59, &zone), &zone));
+        assert!(is_stale(evening, at(16, 9, 0, &zone), &zone));
+        assert!(is_stale(
+            Some(at(15, 23, 59, &zone)),
+            at(16, 0, 1, &zone),
+            &zone
+        ));
+        assert!(!is_stale(
+            Some(at(16, 0, 1, &zone)),
+            at(16, 23, 0, &zone),
+            &zone
+        ));
+        assert!(is_stale(evening, at(15, 16, 0, &zone), &zone));
+        assert!(is_stale(None, at(15, 16, 0, &zone), &zone));
     }
 
     #[test]
     fn the_calendar_day_is_the_one_in_the_users_time_zone() {
         let zone = zone();
-        let before_utc_midnight = taken_at(at(15, 18, 0, &zone).0);
+        let before_utc_midnight = Some(at(15, 18, 0, &zone));
         let after_utc_midnight = at(15, 20, 0, &zone);
 
-        assert!(!before_utc_midnight.is_stale(after_utc_midnight, &zone));
-        assert!(before_utc_midnight.is_stale(after_utc_midnight, &TimeZone::UTC));
+        assert!(!is_stale(before_utc_midnight, after_utc_midnight, &zone));
+        assert!(is_stale(
+            before_utc_midnight,
+            after_utc_midnight,
+            &TimeZone::UTC
+        ));
     }
 
     #[test]

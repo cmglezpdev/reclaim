@@ -16,9 +16,10 @@ export const commands = {
 	listItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("list_items", undefined, options),
 	/**
 	 * The last scan that measured every item, kept from an earlier launch or
-	 * from a scan since, and whether it is old enough to scan again.
+	 * from a scan since, if any, and whether to scan again: whether neither it
+	 * nor a search happened today.
 	 */
-	lastScan: (options?: InvokeOptions) => __TAURI_INVOKE<LastScan | null>("last_scan", undefined, options),
+	lastScan: (options?: InvokeOptions) => __TAURI_INVOKE<LastScan>("last_scan", undefined, options),
 	/**
 	 * Checks whether each worktree of the last search is safe to delete, and
 	 * returns those worktrees with their verdicts.
@@ -271,9 +272,12 @@ export type Item = {
  */
 export type ItemId = string;
 
-/**  The last scan, and whether it is too old to show without scanning again. */
+/**
+ *  The last scan, if Reclaim kept one, and whether to scan again: whether
+ *  neither it nor a search happened today.
+ */
 export type LastScan = {
-	snapshot: Snapshot,
+	snapshot?: Snapshot | null,
 	stale: boolean,
 };
 

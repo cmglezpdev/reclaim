@@ -29,9 +29,10 @@ fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
 }
 
 /// The last scan that measured every item, kept from an earlier launch or
-/// from a scan since, and whether it is old enough to scan again.
+/// from a scan since, if any, and whether to scan again: whether neither it
+/// nor a search happened today.
 #[tauri::command(async)]
-fn last_scan(registry: State<'_, Registry>) -> Option<LastScan> {
+fn last_scan(registry: State<'_, Registry>) -> LastScan {
     registry.last_scan()
 }
 
