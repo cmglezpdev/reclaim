@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.0](https://github.com/cmglezpdev/reclaim/compare/v0.1.0...v0.2.0) (2026-12-18)
+
+
+### Features
+
+* **app:** bigger text, and zoom with Cmd + / Cmd − / Cmd 0 (small version) ([#26](https://github.com/cmglezpdev/reclaim/issues/26)) ([015d9ab](https://github.com/cmglezpdev/reclaim/commit/015d9ab7683b484681caf22c5d4070f836411d2f))
+* **app:** show the last scan on launch, and scan again on the first launch of each day ([#27](https://github.com/cmglezpdev/reclaim/issues/27)) ([ad462f0](https://github.com/cmglezpdev/reclaim/commit/ad462f0eaaf9d5fb7e24b5f392fefc02e389a0f8))
+* **install:** install and upgrade Reclaim with a curl | sh script ([#22](https://github.com/cmglezpdev/reclaim/issues/22)) ([59745c2](https://github.com/cmglezpdev/reclaim/commit/59745c26700a92107e5a32289362d4a428849fdc))
+* **projects:** delete whole projects, and review the plan grouped by project ([#28](https://github.com/cmglezpdev/reclaim/issues/28)) ([8fe7d8f](https://github.com/cmglezpdev/reclaim/commit/8fe7d8ff8dde59d0129e4b270bba82d535a40f3a))
+* **ui:** a History tab that lists everything Reclaim removed ([#33](https://github.com/cmglezpdev/reclaim/issues/33)) ([18bb79c](https://github.com/cmglezpdev/reclaim/commit/18bb79c445db5538ec03f0fc700833637c48edc2))
+* **ui:** choose a light, dark or system theme ([#31](https://github.com/cmglezpdev/reclaim/issues/31)) ([ed67246](https://github.com/cmglezpdev/reclaim/commit/ed672468b27df0948c9547882c488bfc75273517))
+* **ui:** icons for tools, languages, Docker images and projects, with a project icon picker ([#25](https://github.com/cmglezpdev/reclaim/issues/25)) ([f88ea60](https://github.com/cmglezpdev/reclaim/commit/f88ea605febb6d0e9c4dc7ab5af55000007afa50))
+* **ui:** put the views in tabs centered in a top bar, not a sidebar ([#29](https://github.com/cmglezpdev/reclaim/issues/29)) ([8316baa](https://github.com/cmglezpdev/reclaim/commit/8316baa029f5b83d05ab92902c307fb431a4ec03))
+* **ui:** search, filter and sort every section tab ([#34](https://github.com/cmglezpdev/reclaim/issues/34)) ([14dc3b6](https://github.com/cmglezpdev/reclaim/commit/14dc3b6e326afb9329bd06a777dd56004aa4f384))
+* **ui:** split the Overview by what can go, grouped by kind ([#30](https://github.com/cmglezpdev/reclaim/issues/30)) ([f537b55](https://github.com/cmglezpdev/reclaim/commit/f537b55f0e74b81af109006483993103c52e6add))
+
 ## 0.1.0 (2026-12-17)
 
 
