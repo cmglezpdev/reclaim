@@ -15,6 +15,11 @@ export const commands = {
 	 */
 	listItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("list_items", undefined, options),
 	/**
+	 * The last scan that measured every item, kept from an earlier launch or
+	 * from a scan since, and whether it is old enough to scan again.
+	 */
+	lastScan: (options?: InvokeOptions) => __TAURI_INVOKE<LastScan | null>("last_scan", undefined, options),
+	/**
 	 * Checks whether each worktree of the last search is safe to delete, and
 	 * returns those worktrees with their verdicts.
 	 * 
@@ -26,8 +31,9 @@ export const commands = {
 	 * Measures every item on a background thread and streams what it finds.
 	 * 
 	 * Returns at once; the last event on `on_event` is `finished`. The scan stops
-	 * early, without `finished`, when a newer scan starts. The page starts a scan
-	 * each time it loads, so a reload stops the old one.
+	 * early, without `finished`, when a newer scan starts, and then it keeps
+	 * nothing. A scan that finishes becomes the last scan before `finished` goes
+	 * out.
 	 */
 	measureItems: (onEvent: Channel<ScanEvent>, options?: InvokeOptions) => __TAURI_INVOKE<void>("measure_items", { onEvent }, options),
 	/** Shows the item in Finder. */
@@ -238,6 +244,12 @@ export type Item = {
  */
 export type ItemId = string;
 
+/**  The last scan, and whether it is too old to show without scanning again. */
+export type LastScan = {
+	snapshot: Snapshot,
+	stale: boolean,
+};
+
 export type LeftOut = {
 	id: ItemId,
 	reason: string,
@@ -250,6 +262,14 @@ export type LeftOut = {
 export type Locate = {
 	command: ToolCommand,
 	subfolder?: string | null,
+};
+
+/**  The size the last scan measured for one item. */
+export type Measured = {
+	id: ItemId,
+	size: Bytes,
+	files: number,
+	unreadable: number,
 };
 
 /**  One `### Title` of the release notes and its `* item` lines. */
@@ -331,6 +351,13 @@ export type ScanEvent =
 
 /**  Where the UI lists an item. A section is a filter over items, not a screen. */
 export type Section = "caches" | "projects" | "worktrees" | "docker";
+
+/**  What the last complete scan found: the items and the size of each. */
+export type Snapshot = {
+	takenAt: Timestamp,
+	items: Item[],
+	sizes: Measured[],
+};
 
 /**  How a step frees space. */
 export type StepAction = 
