@@ -1,5 +1,5 @@
 //! Deleting a whole project or repo folder, the user's own work included,
-//! when the user asks for that one folder.
+//! when the user asks for that folder.
 
 use std::fs;
 use std::io;
@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn never_plans_a_whole_project_with_another_item_not_even_its_own_junk() {
+    fn deletes_several_projects_at_once_and_leaves_out_the_junk_inside_them() {
         let platform = FakePlatform::new();
         let app = platform.root.join("app");
         write(&app.join("package.json"), "{}");
@@ -391,19 +391,53 @@ mod tests {
         let junk = ItemId::new("node-modules", &app.join("node_modules"));
         let other = ItemId::new("project", &app.with_file_name("site"));
 
-        let with_junk = plan(&registry, &[project.clone(), junk]);
-        let with_other = plan(&registry, &[project, other]);
+        let plan = plan(&registry, &[project.clone(), junk.clone(), other.clone()]).unwrap();
+
+        let planned: Vec<_> = plan.steps.iter().map(|step| step.id.clone()).collect();
+        assert_eq!(planned, [project, other]);
+        assert_eq!(plan.left_out.len(), 1);
+        assert_eq!(plan.left_out[0].id, junk);
+        assert_eq!(
+            plan.left_out[0].reason,
+            "It is inside app, which the plan deletes."
+        );
+        let outcome = execute(&registry, &approve(&plan));
+        assert!(
+            outcome
+                .steps
+                .iter()
+                .all(|step| matches!(step.result, StepResult::Done { .. })),
+            "{outcome:?}"
+        );
+        assert!(!app.exists());
+        assert!(!app.with_file_name("site").exists());
+    }
+
+    #[test]
+    fn never_plans_a_whole_project_with_another_high_risk_item() {
+        let platform = FakePlatform::with_git();
+        write(&platform.root.join("site/package.json"), "{}");
+        let app = repo(&platform, "app");
+        let wt = platform.root.join("wt");
+        git(
+            &app,
+            &[
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "b",
+                wt.to_str().unwrap(),
+            ],
+        );
+        let registry = registry(platform);
+        let project = ItemId::new("project", &wt.with_file_name("site"));
+        let worktree = ItemId::new("git-worktree", &wt);
 
         assert_eq!(
-            with_junk,
+            plan(&registry, &[project, worktree]),
             Err(PlanError::BulkHighRisk {
-                names: vec!["app".to_owned()]
-            })
-        );
-        assert_eq!(
-            with_other,
-            Err(PlanError::BulkHighRisk {
-                names: vec!["app".to_owned(), "site".to_owned()]
+                names: vec!["wt".to_owned()]
             })
         );
     }

@@ -186,8 +186,8 @@ pub enum ActionKind {
     /// Show the item in Finder.
     Reveal,
     Delete,
-    /// Delete the whole folder, the user's own work included. Offered one
-    /// item at a time, from the item's details, never by a bulk checkbox.
+    /// Delete the whole folder, the user's own work included. Offered by the
+    /// project's own Delete checkbox, never by a checkbox that selects junk.
     DeleteProject,
     /// Run the tool's own clean command, which may clean only part of the folder.
     RunTool {

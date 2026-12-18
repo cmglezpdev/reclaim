@@ -118,7 +118,8 @@ pub struct LeftOut {
     rename_all_fields = "camelCase"
 )]
 pub enum PlanError {
-    /// High-risk items are cleaned one at a time, never in bulk.
+    /// High-risk items are cleaned one at a time, never in bulk. Whole
+    /// projects are the exception.
     BulkHighRisk { names: Vec<String> },
 }
 
@@ -186,7 +187,7 @@ pub enum StepResult {
 /// folder of another item the plan deletes, so no folder counts twice.
 /// Worktrees get a verdict again, and Docker is asked again about what it
 /// holds. Fails when the plan would clean a high-risk item together with any
-/// other item.
+/// other item, unless that item is a whole project.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids);
     let high_risk: Vec<String> = items
@@ -294,9 +295,13 @@ fn select(registry: &Registry, ids: &[ItemId]) -> (Vec<Cleanable>, Vec<LeftOut>)
 }
 
 /// Whether the item is high risk and cleaned among `count` items, which a
-/// plan never does.
+/// plan never does. A whole project is the exception: the user picks each
+/// one on its own, and the review shows each with its own notes.
 fn risky_in_bulk(count: usize) -> impl Fn(&Cleanable) -> bool {
-    move |(_, cleaning)| count > 1 && cleaning.risk == Risk::High
+    move |(item, cleaning)| {
+        let whole_project = project::is_whole(&item.kind) && cleaning.action == StepAction::Delete;
+        count > 1 && cleaning.risk == Risk::High && !whole_project
+    }
 }
 
 /// How the item would be cleaned, or why it cannot be. Worktrees, whole
