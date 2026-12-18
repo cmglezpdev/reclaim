@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rayon::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::action::Cleaning;
@@ -26,7 +26,7 @@ pub(crate) const NO_GIT: &str = "Reclaim did not find git in your PATH.";
 
 const NOT_UTF8: &str = "Its path is not valid UTF-8, so Reclaim cannot hand it to git.";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
     pub repo: PathBuf,

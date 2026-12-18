@@ -10,8 +10,8 @@ import {
   type Plan,
   type PlanError,
   type PlanStep,
-  type StepAction,
 } from "@/bindings";
+import { ActionCell } from "@/components/action-cell";
 import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -528,32 +528,6 @@ function GroupRows({
 function isWhole(step: PlanStep, items: ReadonlyMap<ItemId, Item>) {
   const item = items.get(step.id);
   return step.action.type === "delete" && !!item && deletesWhole(item);
-}
-
-function ActionCell({ action, whole }: { action: StepAction; whole: boolean }) {
-  if (action.type === "delete") {
-    return (
-      <TableCell>{whole ? "Delete whole folder" : "Delete folder"}</TableCell>
-    );
-  }
-  if (action.type === "removeWorktree") {
-    return (
-      <TableCell title={action.repo}>
-        {action.backup ? "Back up, then remove worktree" : "Remove worktree"}
-      </TableCell>
-    );
-  }
-  if (action.type === "pruneWorktree") {
-    return <TableCell title={action.repo}>Drop git's record</TableCell>;
-  }
-  return (
-    <TableCell
-      className="max-w-48 truncate font-mono text-xs"
-      title={action.executable}
-    >
-      {action.command.join(" ")}
-    </TableCell>
-  );
 }
 
 function DoneView({
