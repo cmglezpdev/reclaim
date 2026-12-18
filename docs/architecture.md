@@ -444,7 +444,7 @@ sequenceDiagram
 
 ### The last scan is kept
 
-`Registry::scan` collects each `Measured` event. When `scan` reaches the end, it writes the items and sizes to `last-scan.json` in `Platform::data_dir`, through a `.tmp` file and `rename`, and keeps them in memory, before it sends `Finished`. A scan that stops early keeps nothing. On launch, `Registry::restore` reads the file, if this version wrote it, and puts its found items and Docker items back, so `find` works on them before any search. The page shows them with their age, and scans again on the first launch of each calendar day. Verdicts are not kept, so the page always asks for them again. A new icon is written into the kept scan too. See [ADR 0044](adr/0044-show-the-last-scan-on-launch.md).
+`Registry::scan` collects each `Measured` event. When `scan` reaches the end, it writes the items and sizes to `last-scan.json` in `Platform::data_dir`, through a `.tmp` file and `rename`, and keeps them in memory, before it sends `Finished`. A scan that stops early keeps nothing, and so does one that a search or a cleanup overtook: `Registry` counts both in `changes`, and `keep` saves only when the count is the one the scan started with. A cleanup that ran a step also deletes the kept scan. On launch, `Registry::restore` reads the file, if this version wrote it, and puts its found items and Docker items back, so `find` works on them before any search. The page shows them with their age, and scans again on the first launch of each calendar day, or when the window comes back into focus on a new day. Verdicts are not kept, so the page always asks for them again. A new icon is written into the kept scan too. See [ADR 0044](adr/0044-show-the-last-scan-on-launch.md).
 
 ### A plan is made again before it runs
 
