@@ -268,6 +268,22 @@ export default function App() {
             onClose={() =>
               setReview((current) => current && { ...current, open: false })
             }
+            onSwitch={(add, remove) => {
+              select(remove, false);
+              select(add, true);
+              setReview(
+                (current) =>
+                  current && {
+                    ...current,
+                    ids: [
+                      ...current.ids.filter(
+                        (id) => !remove.includes(id) && !add.includes(id),
+                      ),
+                      ...add,
+                    ],
+                  },
+              );
+            }}
             onCleaned={(gone) => {
               select(gone, false);
               void rescan();
