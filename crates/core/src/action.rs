@@ -1174,6 +1174,24 @@ mod tests {
     }
 
     #[test]
+    fn a_clean_after_a_torn_line_still_shows_in_the_history() {
+        let (platform, folder, id) = platform_with_cache(300);
+        fs::create_dir_all(&platform.data).unwrap();
+        fs::write(
+            platform.data.join(HISTORY_FILE),
+            r#"{"at":1797606529,"id":"app-cache:/Users/x/Library/Caches/com.exa"#,
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        execute(&registry, &[id.into()]);
+
+        let entries = crate::history(&registry).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].step.path, folder);
+    }
+
+    #[test]
     fn reads_lines_from_earlier_versions_and_skips_a_torn_last_line() {
         let platform = FakePlatform::new();
         fs::create_dir_all(&platform.data).unwrap();

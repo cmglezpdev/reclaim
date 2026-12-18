@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::FileExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -28,10 +29,18 @@ pub(crate) struct History {
 impl History {
     pub(crate) fn open(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(dir.join(HISTORY_FILE))?;
+        // A write cut short, such as by a full disk, leaves a line with no
+        // end. Ending it keeps the next clean's entry readable.
+        let len = file.metadata()?.len();
+        let mut last = [0u8];
+        if len > 0 && file.read_at(&mut last, len - 1)? == 1 && last[0] != b'\n' {
+            file.write_all(b"\n")?;
+        }
         Ok(Self { file })
     }
 
