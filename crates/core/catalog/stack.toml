@@ -1,50 +1,3 @@
-# What a project, repo or worktree is made of: the languages its files are
-# written in and the frameworks it uses. Each becomes a fact, Languages and
-# Frameworks, and gives the item its icon when no image does.
-#
-# Reclaim reads the files a repo has committed with `git ls-files`, so what
-# its .gitignore leaves out never counts. A folder outside git, or a repo with
-# no commits, is walked instead, leaving out what projects.toml skips, its junk
-# and repos inside it.
-#
-# [skip] says which files are not the project's own code, so they count for
-# nothing: tests, code a tool wrote, other people's code, examples and docs.
-# folders  A file inside a folder with one of these names. Same patterns as
-#          projects.toml: a leading `*` matches any start, a trailing `*` any
-#          end, and both any middle.
-# names    Files with these names.
-#
-# A [[language]] counts the files that end in one of its extensions. The
-# Languages fact lists the languages with at least 1% of the counted files,
-# most files first.
-# name        What the app shows, such as "TypeScript".
-# extensions  Without the dot, in lowercase.
-# icons       Optional. Files that may be the icon of a project in it,
-#             relative to its folder. A `*` part stands for any one folder
-#             there but those projects.toml skips.
-#
-# A [[framework]] is found from the packages a project depends on, read from
-# package.json, composer.json, Cargo.toml, pyproject.toml, requirements*.txt,
-# go.mod, Gemfile, *.csproj, *.fsproj, pom.xml, build.gradle(.kts) and
-# pubspec.yaml, or from a file only it has, such as next.config.ts. The
-# Frameworks fact lists them in the order of this file, so the first found
-# is the main one.
-# name      What the app shows, such as "Next.js".
-# packages  Optional. Package names, in lowercase. Same patterns as folders.
-# files     Optional. File names anywhere in the project.
-# runtime   Optional. The [[runtime]] it runs on.
-# icons     Optional. As for a language, tried before them.
-#
-# A [[runtime]] shows in Frameworks when one of its files is in the project
-# and none of its frameworks is, so a plain Node server shows Node.
-# name   What the app shows.
-# files  File names anywhere in the project.
-#
-# [icons] paths lists files that may be the icon of any project, tried after
-# those of its frameworks and languages. Each icon must be an svg, png, ico,
-# jpg, jpeg, webp or gif image of at most 1 MB inside the folder. An icon the
-# user picks wins.
-
 [skip]
 folders = [
   "test", "tests", "__tests__", "spec", "specs", "e2e", "fixtures", "__fixtures__",
@@ -59,8 +12,6 @@ names = [
   "*.g.cs", "*.Designer.cs", "*.pb.go",
 ]
 
-# Languages
-
 [[language]]
 name = "TypeScript"
 extensions = ["ts", "tsx", "mts", "cts"]
@@ -72,8 +23,6 @@ extensions = ["js", "jsx", "mjs", "cjs"]
 [[language]]
 name = "C#"
 extensions = ["cs"]
-# ASP.NET Core serves wwwroot. Its React and Angular templates keep the page
-# in ClientApp. A solution keeps each project in a folder, often under src.
 icons = [
   "wwwroot/favicon.svg", "wwwroot/favicon.ico", "wwwroot/favicon.png",
   "ClientApp/public/favicon.ico", "ClientApp/src/favicon.ico", "*/wwwroot/favicon.ico",
@@ -113,7 +62,6 @@ extensions = ["ipynb"]
 [[language]]
 name = "Java"
 extensions = ["java"]
-# Spring Boot, a web app, then an Android app.
 icons = [
   "src/main/resources/static/favicon.ico", "src/main/resources/static/favicon.png",
   "src/main/webapp/favicon.ico", "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
@@ -151,7 +99,6 @@ extensions = ["cpp", "cc", "cxx", "hpp", "hh", "hxx"]
 [[language]]
 name = "Dart"
 extensions = ["dart"]
-# Flutter: the web build, the app's own assets, then the iOS app's icon.
 icons = [
   "web/favicon.png", "web/icons/Icon-192.png", "assets/icon.png",
   "assets/icon/icon.png", "assets/logo.png",
@@ -247,18 +194,13 @@ extensions = ["astro"]
 # the site next to it, a site before what it is built with. The first found
 # is the main one.
 
-# Node: apps, desktop first, then mobile
-
-# electron-builder's build folder, electron-vite's resources.
 [[framework]]
 name = "Electron"
 runtime = "Node"
 packages = ["electron"]
 icons = ["build/icon.png", "build/icon.svg", "resources/icon.png", "resources/icon.svg"]
 
-# Tauri keeps its app's icons next to tauri.conf.json, in src-tauri or in a
-# crate of a workspace. Its page can use any Node framework, so it names no
-# runtime.
+# Tauri's page can use any Node framework, so it names no runtime.
 [[framework]]
 name = "Tauri"
 packages = ["tauri", "@tauri-apps/api", "@tauri-apps/cli"]
@@ -291,8 +233,6 @@ icons = [
 name = "Capacitor"
 runtime = "Node"
 packages = ["@capacitor/core"]
-
-# Node: sites and meta-frameworks
 
 [[framework]]
 name = "Next.js"
@@ -345,8 +285,6 @@ name = "VitePress"
 runtime = "Node"
 packages = ["vitepress"]
 
-# Node: servers and backends
-
 [[framework]]
 name = "NestJS"
 runtime = "Node"
@@ -378,8 +316,6 @@ name = "Koa"
 runtime = "Node"
 packages = ["koa"]
 
-# Node: videos and browser extensions
-
 [[framework]]
 name = "Remotion"
 runtime = "Node"
@@ -397,8 +333,6 @@ name = "Plasmo"
 runtime = "Node"
 packages = ["plasmo"]
 icons = ["assets/icon.png"]
-
-# Node: what pages are built with
 
 [[framework]]
 name = "Angular"
@@ -443,8 +377,6 @@ runtime = "Node"
 packages = ["vite"]
 files = ["vite.config.ts", "vite.config.js", "vite.config.mjs"]
 
-# Rust
-
 [[framework]]
 name = "Leptos"
 packages = ["leptos"]
@@ -468,8 +400,6 @@ packages = ["actix-web"]
 [[framework]]
 name = "Rocket"
 packages = ["rocket"]
-
-# Go
 
 [[framework]]
 name = "Wails"
@@ -499,8 +429,6 @@ packages = ["github.com/charmbracelet/bubbletea*"]
 name = "Cobra"
 packages = ["github.com/spf13/cobra"]
 
-# Python
-
 [[framework]]
 name = "Django"
 packages = ["django"]
@@ -518,8 +446,6 @@ packages = ["flask"]
 name = "Streamlit"
 packages = ["streamlit"]
 
-# .NET
-
 [[framework]]
 name = ".NET MAUI"
 runtime = ".NET"
@@ -536,8 +462,6 @@ packages = [
 name = "ASP.NET Core"
 runtime = ".NET"
 packages = ["microsoft.net.sdk.web", "microsoft.aspnetcore.*"]
-
-# Java and Kotlin
 
 [[framework]]
 name = "Android"
@@ -557,8 +481,6 @@ packages = ["io.quarkus*", "quarkus-*"]
 name = "Ktor"
 packages = ["io.ktor*", "ktor-*"]
 
-# Ruby
-
 [[framework]]
 name = "Ruby on Rails"
 packages = ["rails"]
@@ -572,8 +494,6 @@ packages = ["jekyll"]
 name = "Sinatra"
 packages = ["sinatra"]
 
-# PHP
-
 [[framework]]
 name = "Laravel"
 packages = ["laravel/framework"]
@@ -582,8 +502,6 @@ icons = ["public/favicon.svg", "public/favicon.ico", "public/favicon.png"]
 [[framework]]
 name = "Symfony"
 packages = ["symfony/framework-bundle"]
-
-# Dart
 
 [[framework]]
 name = "Flutter"
@@ -603,19 +521,15 @@ files = ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"]
 
 [icons]
 paths = [
-  # The public folder of Vite, Astro, Nuxt, Remix and Create React App.
   "public/favicon.svg", "public/icon.svg", "public/favicon.png", "public/favicon.ico",
   "public/logo.svg", "public/logo192.png", "public/apple-touch-icon.png",
   "src/assets/logo.svg",
-  # Files that name the project anywhere.
   "favicon.svg", "favicon.ico", "icon.svg", "icon.png", "logo.svg", "logo.png",
   ".github/logo.svg", ".github/logo.png", "assets/logo.svg", "assets/logo.png",
   "assets/icon.png",
-  # Monorepos, where the main app is often apps/web, and a site next to the app.
   "apps/web/public/favicon.svg", "apps/web/public/favicon.ico", "apps/*/public/favicon.svg",
   "apps/*/public/favicon.ico", "*/public/favicon.svg", "*/public/icon.svg",
   "*/public/favicon.ico",
-  # Documentation sites.
   "docs/logo.svg", "docs/public/logo.svg", "static/img/logo.svg",
   "website/static/img/logo.svg",
 ]

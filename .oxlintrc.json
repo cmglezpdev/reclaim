@@ -4,7 +4,63 @@
   "categories": {
     "correctness": "error"
   },
-  "rules": {},
+  "rules": {
+    "react/forbid-elements": [
+      "error",
+      {
+        "forbid": [
+          {
+            "element": "button",
+            "message": "use Button from @/components/ui/button"
+          },
+          {
+            "element": "input",
+            "message": "add the shadcn component: pnpm dlx shadcn@latest add input"
+          },
+          {
+            "element": "select",
+            "message": "use Select from @/components/ui/select"
+          },
+          {
+            "element": "textarea",
+            "message": "add the shadcn component: pnpm dlx shadcn@latest add textarea"
+          },
+          {
+            "element": "dialog",
+            "message": "use Dialog from @/components/ui/dialog"
+          },
+          {
+            "element": "table",
+            "message": "use Table from @/components/ui/table"
+          }
+        ]
+      }
+    ],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "@tauri-apps/api/core",
+            "importNames": ["invoke"],
+            "message": "call Rust through the generated commands in @/bindings"
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["@tauri-apps/plugin-*"],
+            "message": "the page holds no plugin permission, so add a Rust command instead"
+          }
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/components/ui/**"],
+      "rules": { "react/forbid-elements": "off" }
+    }
+  ],
   "env": {
     "builtin": true,
     "browser": true

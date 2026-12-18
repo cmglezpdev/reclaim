@@ -8,29 +8,22 @@ use serde::Deserialize;
 use crate::worktree;
 use crate::{ActionKind, Fact, FactValue, Item, ItemId, Risk, Section};
 
-/// Recognizes what a folder is from what it holds, while the search of the
-/// home folder passes through it. It looks at names and reads at most a
-/// `.git` file, so it is cheap.
+/// A detector reads only the names in a folder, never the files. The search
+/// passes about 150,000 folders, and every action runs each detector again to
+/// confirm what it found.
 pub trait Detector: Send + Sync {
-    /// Short name of the detector, such as `git-repos`.
     fn id(&self) -> &'static str;
     fn detect(&self, dir: &DirView) -> Vec<Detection>;
 }
 
-/// One folder as the search sees it: its path and the names and types of
-/// what it holds. Nothing in it has been opened or measured.
 #[derive(Debug, Clone, Copy)]
 pub struct DirView<'a> {
     pub path: &'a Path,
     pub entries: &'a [Entry],
-    /// Whether the folder is inside a hidden folder of the home folder, such
-    /// as `~/.vscode`, where tools keep their own files and clones, and not
-    /// inside a worktree a tool keeps there.
     pub in_tool_folder: bool,
 }
 
 impl DirView<'_> {
-    /// The type of the entry with this name, if the folder holds one.
     pub fn entry(&self, name: &str) -> Option<EntryKind> {
         self.entries
             .iter()
@@ -49,30 +42,15 @@ pub struct Entry {
 pub enum EntryKind {
     Folder,
     File,
-    /// A symlink, which the search never follows.
     Link,
 }
 
-/// What a detector recognized in a folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Detection {
-    /// The folder, or an entry in it, is an item of its own, such as a repo.
-    /// What the search finds below an item's folder belongs to that item.
-    ///
-    /// The search never enters an entry that is an item, such as
-    /// `node_modules`: the scan measures it, and nothing in it is the user's.
     Item(Box<Item>),
-    /// The folder holds a project of this kind, such as `Node`. The kind
-    /// becomes a fact of the item the folder belongs to. A folder that
-    /// belongs to no item becomes a project item of its own.
     ProjectKind(String),
 }
 
-/// A folder with a `.git` folder is a repo, unless a tool keeps it in its
-/// own folder, and so is one whose `.git` file points to its git folder kept
-/// elsewhere. One with a `.git` file that points into a repo's
-/// `.git/worktrees` is a worktree, wherever it is. Any other `.git` file,
-/// such as a submodule's, makes the folder part of the repo around it.
 pub struct GitRepos;
 
 impl Detector for GitRepos {
@@ -104,13 +82,10 @@ impl Detector for GitRepos {
     }
 }
 
-/// Recognizes project kinds by their marker files, such as `package.json`,
-/// outside the folders where tools keep their own files.
 pub struct ProjectMarkers {
     markers: Vec<Marker>,
 }
 
-/// One `[[marker]]` of `catalog/projects.toml`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Marker {
@@ -146,14 +121,10 @@ impl Detector for ProjectMarkers {
     }
 }
 
-/// Recognizes folders that builds and installs make and can make again, such
-/// as `node_modules`, but only next to the file that gives their project
-/// away, such as `package.json`. Each one becomes a deletable item.
 pub struct BuildJunk {
     entries: Vec<JunkEntry>,
 }
 
-/// One `[[junk]]` of `catalog/projects.toml`, which documents each field.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JunkEntry {
@@ -209,8 +180,8 @@ impl JunkEntry {
         &self.names
     }
 
-    /// What it names, if a tool brings it all back. Junk that may hold
-    /// something made by hand, such as a Python venv, is left out.
+    /// Junk that may hold something made by hand, such as a Python venv, is
+    /// left out.
     pub(crate) fn regenerated(&self) -> Option<Regenerated> {
         (self.risk == Risk::Low).then(|| Regenerated {
             names: self.names.clone(),
@@ -249,7 +220,6 @@ impl JunkEntry {
     }
 }
 
-/// The entries of `dir` of this kind whose names match one of `patterns`.
 fn matching<'a>(
     dir: &'a DirView,
     patterns: &'a [NamePattern],
@@ -260,16 +230,13 @@ fn matching<'a>(
     })
 }
 
-/// What tools make again, such as `node_modules` next to `package.json`.
 #[derive(Debug, Clone)]
 pub(crate) struct Regenerated {
     names: Vec<NamePattern>,
-    /// Files one of which must sit next to it. Empty to match anywhere.
     next_to: Vec<NamePattern>,
 }
 
 impl Regenerated {
-    /// Matches these names anywhere.
     pub(crate) fn anywhere(names: &[NamePattern]) -> Self {
         Self {
             names: names.to_vec(),
@@ -277,8 +244,6 @@ impl Regenerated {
         }
     }
 
-    /// Whether `path` itself, and not a folder that holds it, is what tools
-    /// make again.
     pub(crate) fn holds(&self, path: &Path) -> bool {
         let Some(name) = path.file_name() else {
             return false;
@@ -301,9 +266,6 @@ impl Regenerated {
     }
 }
 
-/// A folder or file name from the catalog. Each `*` matches any run of
-/// characters, so `*.csproj` matches `App.csproj` and `*.test.*` matches
-/// `app.test.ts`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(transparent)]
 pub(crate) struct NamePattern(String);
@@ -319,8 +281,6 @@ impl NamePattern {
     }
 }
 
-/// Whether `name` matches `pattern`, where each `*` stands for any run of
-/// bytes, so `*.test.*` matches `app.test.ts`.
 fn glob(pattern: &[u8], name: &[u8]) -> bool {
     let mut parts = pattern.split(|&byte| byte == b'*');
     let first = parts.next().unwrap_or_default();
@@ -329,7 +289,6 @@ fn glob(pattern: &[u8], name: &[u8]) -> bool {
     };
     let middle: Vec<&[u8]> = parts.collect();
     let Some((last, middle)) = middle.split_last() else {
-        // No `*`: the whole name.
         return rest.is_empty();
     };
     for part in middle.iter().filter(|part| !part.is_empty()) {
@@ -341,8 +300,6 @@ fn glob(pattern: &[u8], name: &[u8]) -> bool {
     rest.ends_with(last)
 }
 
-/// A folder of the user's work, listed in Projects. Reclaim shows it, and
-/// deletes it whole only when the user asks for that one folder.
 pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
     Item {
         id: ItemId::new(kind, path),

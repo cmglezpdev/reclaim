@@ -92,7 +92,6 @@ export default function App() {
       items.filter((item) => item.section === section),
     );
   }
-  // A rescan can drop items, so count only selected ids that are still listed.
   const selectedItems = items.filter((item) => selected.has(item.id));
   const selectedSize = sizeOf(selectedItems);
   const detailsItem = details
@@ -212,8 +211,6 @@ export default function App() {
           </div>
         </header>
         <TabsContent value={view} className="min-h-0 overflow-y-auto px-6 pb-6">
-          {/* TabsContent sets text-sm for short panels; the views keep the
-              body size, so they are not smaller than before. */}
           <div className="pt-6 text-base">
             {error && (
               <Alert variant="destructive" className="mb-4">
@@ -243,7 +240,6 @@ export default function App() {
             startReview([item.id]);
           }}
           onStarted={(id) => {
-            // Starting takes a while; the user may have opened another item.
             setDetails(
               (current) =>
                 current && {

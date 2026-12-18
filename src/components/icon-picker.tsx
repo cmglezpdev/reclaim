@@ -33,10 +33,6 @@ type Candidates =
   | { status: "loaded"; files: string[] }
   | { status: "failed"; message: string };
 
-/**
- * Lets the user make an image inside the item's folder its icon, or go back
- * to the icon Reclaim finds.
- */
 export function IconPicker({
   item,
   open,
@@ -51,7 +47,6 @@ export function IconPicker({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl">
-        {/* The dialog unmounts its content when closed, so each opening starts afresh. */}
         <Choices
           item={item}
           onChanged={(icon) => {
@@ -64,12 +59,10 @@ export function IconPicker({
   );
 }
 
-/** The last part of a relative path, such as `favicon.svg`. */
 function name(file: string) {
   return file.slice(file.lastIndexOf("/") + 1);
 }
 
-/** The folders of a relative path, such as `site/public`; empty at the top. */
 function folder(file: string) {
   return file.slice(0, Math.max(file.lastIndexOf("/"), 0));
 }

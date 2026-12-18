@@ -7,10 +7,8 @@ use serde::Serialize;
 
 use crate::{Backup, PlanStep, StepResult};
 
-/// The file in the platform's data folder that keeps one JSON line per step.
 pub(crate) const HISTORY_FILE: &str = "history.jsonl";
 
-/// The record of every step Reclaim ran: what, when, how much and why.
 pub(crate) struct History {
     file: File,
 }
@@ -18,7 +16,6 @@ pub(crate) struct History {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Entry<'a> {
-    /// Seconds since 1970-01-01 UTC.
     at: u64,
     #[serde(flatten)]
     step: &'a PlanStep,
@@ -28,7 +25,6 @@ struct Entry<'a> {
 }
 
 impl History {
-    /// Opens the history in `dir` for appending, creating both if needed.
     pub(crate) fn open(dir: &Path) -> io::Result<Self> {
         fs::create_dir_all(dir)?;
         let file = OpenOptions::new()

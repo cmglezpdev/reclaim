@@ -9,7 +9,6 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { chooseTheme, storedTheme, type Theme, themes } from "@/lib/theme";
 
-/** The theme icon in the top bar. It shows the current choice. */
 export function ThemeMenu() {
   const [theme, setTheme] = useState(storedTheme);
   const { label, icon: Icon } = themes[theme];

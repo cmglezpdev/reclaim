@@ -1,7 +1,3 @@
-//! Whether each worktree is safe to delete: its pull request was merged, it
-//! has no uncommitted changes and no commits after the merge, and nothing
-//! works in it. Anything Reclaim cannot check keeps the worktree.
-
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -13,33 +9,22 @@ use crate::git::{self, Answer, Git, Head};
 use crate::worktree::{self, Facts, InUse, State};
 use crate::{Check, Item, Platform, Safety, Verdict};
 
-/// How many worktrees or questions to forges Reclaim checks at once. Each
-/// waits on git or the network.
 const ASKS_AT_ONCE: usize = 8;
 
-/// A worktree as Reclaim finds it on this computer.
 enum Worktree<'a> {
     Linked(Local<'a>),
     Orphan,
-    /// Git can no longer reach it. Holds where its folder stands if it may
-    /// still hold files.
     Prunable(Option<&'static str>),
 }
 
-/// What Reclaim learns about a linked worktree on this computer.
 struct Local<'a> {
-    /// The commit checked out.
     commit: Option<String>,
-    /// What to ask about its branch, or why Reclaim cannot ask.
     ask: Result<Ask, String>,
     changes: Option<u64>,
     in_use: Option<InUse<'a>>,
-    /// Why the user locked it with `git worktree lock`, if they did. Empty
-    /// when they gave no reason.
     locked: Option<String>,
 }
 
-/// One question to a forge: the pull request of `branch` in `repo`.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Ask {
     forge: usize,
@@ -47,20 +32,14 @@ struct Ask {
     branch: String,
 }
 
-/// What Reclaim knows about the pull request of a worktree's branch.
 #[derive(Debug, Clone)]
 enum Pr {
-    /// Reclaim could not ask, and why.
     Unknown(String),
     Missing,
     Found(PullRequest),
 }
 
-/// The worktrees among `items`, each with its verdict.
-///
-/// Asks git about each worktree, then each forge once per branch, a few at a
-/// time and never more than once for the same branch. Runs on threads of its
-/// own, so it never holds up the threads that measure.
+/// Runs on threads of its own, so it never holds up the threads that measure.
 pub(crate) fn inspect(
     facts: &Facts,
     git: Option<&Git>,
@@ -152,7 +131,6 @@ fn local<'a>(
     item: &Item,
 ) -> Local<'a> {
     let path = item.path.as_path();
-    // Every worktree item is grouped under its repo.
     let repo = item.group.as_deref().map_or(path, Path::new);
     let ask_git = |args: &[&str]| match git?.ask(path, args)? {
         Answer::Yes(text) => Some(text),
@@ -201,7 +179,6 @@ fn local<'a>(
     }
 }
 
-/// Asks each forge whether it is available, then asks each question.
 fn answer(asks: &[&Ask], forges: &[Box<dyn Forge>], platform: &dyn Platform) -> HashMap<Ask, Pr> {
     let mut used: Vec<usize> = asks.iter().map(|ask| ask.forge).collect();
     used.sort();
@@ -238,9 +215,6 @@ fn answer(asks: &[&Ask], forges: &[Box<dyn Forge>], platform: &dyn Platform) -> 
         .collect()
 }
 
-/// Whether every commit of the worktree is in the pull request: the commit
-/// it has checked out is the pull request's last commit, or comes before
-/// it. Says why if git cannot tell.
 fn contained(
     git: Option<&Git>,
     path: &Path,
@@ -273,9 +247,6 @@ fn contained(
     }
 }
 
-/// What decides a linked worktree's verdict, pull request first.
-/// `contained` says whether a merged pull request holds every commit of the
-/// worktree.
 fn checks(
     changes: Option<u64>,
     in_use: Option<&InUse>,
@@ -463,8 +434,6 @@ mod tests {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    /// A repo on GitHub, as far as its remote URL says, and a worktree per
-    /// branch, each with one commit of its own.
     fn repo_with_worktrees(platform: &FakePlatform, branches: &[&str]) -> Vec<PathBuf> {
         let app = platform.root.join("app");
         fs::create_dir_all(&app).unwrap();
@@ -495,9 +464,6 @@ mod tests {
             .collect()
     }
 
-    /// Puts a `gh` in the fake `PATH` that answers with `answers` by branch
-    /// and writes each call to `calls.log`. Its active account is signed in
-    /// if `signed_in`, and another account on github.com is not.
     fn install_gh(platform: &FakePlatform, signed_in: bool, answers: &[(&str, String)]) {
         let cases: String = answers
             .iter()
@@ -609,7 +575,6 @@ esac"#,
             repo_with_worktrees(&platform, &["renamed", "started", "locked"])
                 .try_into()
                 .unwrap();
-        // Pushed to `me/renamed` on the remote.
         git(
             &renamed,
             &[
@@ -618,7 +583,6 @@ esac"#,
                 "refs/heads/renamed:refs/heads/me/renamed",
             ],
         );
-        // Made from `origin/main`, so it tracks `main` but pushes to `started`.
         git(&started, &["config", "branch.started.remote", "origin"]);
         git(
             &started,

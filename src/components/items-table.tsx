@@ -35,7 +35,6 @@ import {
 import { deletesWhole } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
-/** Measured items first, biggest first; the rest keep the engine's order. */
 function sortBySize(items: Item[], measurements: Measurements) {
   const rank = (item: Item) => {
     const measurement = measurements[item.id];
@@ -44,7 +43,6 @@ function sortBySize(items: Item[], measurements: Measurements) {
   return [...items].sort((a, b) => rank(b) - rank(a));
 }
 
-/** The rows whose parents are all expanded. */
 function visibleRows(rows: TreeRow[], expanded: ReadonlySet<ItemId>) {
   const visible: TreeRow[] = [];
   let hiddenBelow = Infinity;
@@ -59,12 +57,6 @@ function visibleRows(rows: TreeRow[], expanded: ReadonlySet<ItemId>) {
   return visible;
 }
 
-/**
- * The items as a tree: each item hangs under the item whose folder holds it,
- * such as a `node_modules` under its repo. A row's checkbox selects what can
- * be cleaned in the row and below it. A project's Delete checkbox selects the
- * project itself, to delete it whole.
- */
 export function ItemsTable({
   items,
   all,
@@ -146,7 +138,6 @@ export function ItemsTable({
           {visibleRows(rows, expanded).map(
             ({ item, parent, depth, subtree }) => {
               const measurement = measurements[item.id];
-              // A project's languages and frameworks already show as its icon.
               const fact = item.facts.find((each) => !isStackFact(each));
               const inside = sizeOf(subtree.slice(1).filter(cleanable));
               const name = parent
@@ -279,10 +270,6 @@ export function ItemsTable({
   );
 }
 
-/**
- * A checkbox for a group of items: checked when all are selected. With
- * nothing to select it is off, and `empty`, if given, says why on hover.
- */
 export function SelectBox({
   label,
   ids,

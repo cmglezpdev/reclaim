@@ -15,10 +15,8 @@ use crate::{
     ActionKind, Fact, FactValue, Item, ItemId, Platform, Provider, Risk, Section, ToolCommand,
 };
 
-/// The catalog that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/caches.toml");
 
-/// The longest a tool may take to say where its cache is.
 const LOCATE_TIME_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
@@ -27,7 +25,6 @@ struct CatalogFile {
     cache: Vec<CacheEntry>,
 }
 
-/// One `[[cache]]` of the catalog. `catalog/caches.toml` documents each field.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CacheEntry {
@@ -37,14 +34,11 @@ struct CacheEntry {
     regenerates: String,
     risk: Risk,
     locate: Option<Locate>,
-    /// Default locations by platform id, such as `macos`.
     #[serde(default)]
     paths: HashMap<String, Vec<String>>,
     clean: Option<ToolCommand>,
 }
 
-/// How to ask a tool where its cache is: run `command` and take the folder
-/// it prints, or `subfolder` inside it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct Locate {
@@ -52,30 +46,20 @@ pub struct Locate {
     pub(crate) subfolder: Option<String>,
 }
 
-/// What asking an entry's tool where its cache is found out.
 enum Located {
-    /// The entry has no `locate`.
     NotAsked,
-    /// The tool printed this folder.
     At(PathBuf),
-    /// The tool ran but printed no folder, as `go env GOCACHE` prints `off`:
-    /// it keeps no cache.
     Nowhere,
-    /// The tool is not in the user's `PATH`.
     Missing,
-    /// The tool failed or took too long.
     Failed,
 }
 
-/// The tool caches the catalog describes that exist on this computer.
 pub struct CatalogCaches {
     entries: Vec<CacheEntry>,
-    /// Where each entry's tool says its cache is, asked once.
     located: OnceLock<Vec<Located>>,
 }
 
 impl CatalogCaches {
-    /// The catalog built into Reclaim.
     pub fn builtin() -> Self {
         Self::parse(BUILTIN).expect("a test checks the built-in catalog")
     }
@@ -98,7 +82,6 @@ impl CatalogCaches {
         })
     }
 
-    /// Asks every installed tool where its cache is, all at once, the first time.
     fn located(&self, platform: &dyn Platform) -> &[Located] {
         self.located.get_or_init(|| {
             thread::scope(|scope| {
@@ -149,8 +132,7 @@ impl Provider for CatalogCaches {
 }
 
 impl Locate {
-    /// Asks the tool where the cache is. The last line it prints that is an
-    /// absolute path is the answer, since a notice may follow it.
+    /// A tool may print a notice after the folder, so the last absolute path wins.
     fn ask(&self, platform: &dyn Platform) -> Located {
         let Some(executable) = self.command.find(platform) else {
             return Located::Missing;
@@ -171,8 +153,6 @@ impl Locate {
         })
     }
 
-    /// Whether the tool, asked again now, still says its cache is the folder
-    /// at `path`, which is a real location.
     pub(crate) fn still_reports(&self, path: &Path, platform: &dyn Platform) -> bool {
         match self.ask(platform) {
             Located::At(found) => real_folder(found).as_deref() == Some(path),
@@ -182,9 +162,6 @@ impl Locate {
 }
 
 impl CacheEntry {
-    /// The item for the cache at `path`. Its clean command may run only on
-    /// the folder its tool reported. When the tool is not installed, what it
-    /// left behind is deleted like a folder with no clean command.
     fn item(&self, path: PathBuf, located: &Located) -> Item {
         let (cleaning, action) = match (&self.clean, &self.locate, located) {
             (None, _, _) | (Some(_), _, Located::Missing) => {
@@ -235,8 +212,6 @@ impl CacheEntry {
     }
 }
 
-/// Turns a catalog path into an absolute path: `~` is the home folder and
-/// `$VAR` an environment variable. `None` if the variable is not set.
 pub(crate) fn expand(template: &str, platform: &dyn Platform) -> Option<PathBuf> {
     let (head, rest) = template.split_once('/').unwrap_or((template, ""));
     let base = if head.is_empty() {
@@ -255,7 +230,6 @@ pub(crate) fn expand(template: &str, platform: &dyn Platform) -> Option<PathBuf>
     path.is_absolute().then_some(path)
 }
 
-/// The real location of `path` if it is a folder and not a link to one.
 fn real_folder(path: PathBuf) -> Option<PathBuf> {
     if !fs::symlink_metadata(&path).ok()?.is_dir() {
         return None;

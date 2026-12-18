@@ -23,7 +23,6 @@ use crate::stack::Stack;
 use crate::{Item, ItemId, Platform, Timestamp};
 use crate::{icon, project, removal, verdict, worktree};
 
-/// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
 
 #[derive(Debug, Deserialize)]
@@ -37,57 +36,38 @@ struct CatalogFile {
     worktrees: worktree::Catalog,
 }
 
-/// The `[skip]` table of `catalog/projects.toml`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Skip {
     names: Vec<NamePattern>,
-    /// Folders by platform id, such as `macos`.
     #[serde(default)]
     paths: HashMap<String, Vec<String>>,
 }
 
-/// Finds the user's repos, worktrees and projects wherever they keep them,
-/// by searching the home folder once and showing each folder to every
-/// detector, then asking each repo found for the worktrees it knows.
-///
-/// Asks forges about the pull requests of worktrees only in
-/// [`Discovery::inspect`], after the search, since that waits on the network.
 #[derive(Default)]
 pub struct Discovery {
     detectors: Vec<Box<dyn Detector>>,
     skip: Skip,
     worktrees: worktree::Catalog,
     forges: Vec<Box<dyn Forge>>,
-    /// What tools make again, such as `node_modules`, which the warning
-    /// about the ignored files of a worktree leaves out.
     regenerated: Vec<Regenerated>,
-    /// The languages and frameworks of each project, repo and worktree.
     stack: Stack,
-    /// The folders a walk for its languages never enters: those the search
-    /// skips and build junk.
     walk_skip: Vec<NamePattern>,
     icons: icon::Catalog,
 }
 
-/// A folder in which at least one detector recognized something.
 struct Found {
     path: PathBuf,
     detections: Vec<Detection>,
-    /// When the newest file below it last changed, repos inside it included,
-    /// leaving out the junk found in it and the folders the search skips.
     newest: Option<Timestamp>,
 }
 
-/// A folder in which a detector recognized something, while the search runs.
 struct Pending {
     path: PathBuf,
     detections: Vec<Detection>,
-    /// Seconds since 1970 of the newest file seen below it so far, or 0.
     newest: Arc<AtomicU64>,
 }
 
-/// What every folder of one search shares.
 struct Search<'a> {
     detectors: &'a [Box<dyn Detector>],
     skip_names: &'a [NamePattern],
@@ -98,12 +78,10 @@ struct Search<'a> {
 }
 
 impl Discovery {
-    /// Finds git repos and the projects in the built-in catalog.
     pub fn builtin() -> Self {
         Self::parse(BUILTIN).expect("a test checks the built-in catalog")
     }
 
-    /// Finds nothing and never reads the disk.
     pub fn none() -> Self {
         Self::default()
     }
@@ -141,16 +119,10 @@ impl Discovery {
         })
     }
 
-    /// Where icons are looked for.
     pub(crate) fn icons(&self) -> &icon::Catalog {
         &self.icons
     }
 
-    /// Every repo, worktree and project under the home folder, with its
-    /// facts, and the worktrees elsewhere that those repos list.
-    ///
-    /// Never enters the folders in `listed`, which other parts of Reclaim
-    /// already list, the folders the catalog skips, links or other disks.
     pub(crate) fn discover(&self, platform: &dyn Platform, listed: &[PathBuf]) -> Vec<Item> {
         if self.detectors.is_empty() {
             return Vec::new();
@@ -182,8 +154,6 @@ impl Discovery {
             return Vec::new();
         };
         pool.install(|| {
-            // Which folders processes work in is only needed for worktrees,
-            // so it is asked while the search reads the disk.
             let working = thread::scope(|threads| {
                 let working = threads.spawn(|| platform.working_folders().ok());
                 rayon::scope(|scope| search.visit(scope, home.to_owned(), Vec::new(), false));
@@ -229,11 +199,6 @@ impl Discovery {
         })
     }
 
-    /// The worktrees among `items`, each with its verdict: whether deleting
-    /// it is safe.
-    ///
-    /// Slow: asks git about each worktree, and its forge about the pull
-    /// request of each branch, over the network.
     pub(crate) fn inspect(&self, platform: &dyn Platform, items: &[Item]) -> Vec<Item> {
         if !items
             .iter()
@@ -247,12 +212,6 @@ impl Discovery {
         verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items)
     }
 
-    /// How to remove each worktree among `items` right now, from a verdict
-    /// made again, or why Reclaim keeps it, and how to delete each whole
-    /// project, with what git says only its folder holds. Other items are
-    /// not in the map.
-    ///
-    /// Slow for the same reasons as [`Discovery::inspect`].
     pub(crate) fn removals(
         &self,
         platform: &dyn Platform,
@@ -291,11 +250,6 @@ impl Discovery {
         worktree::Facts::new(&self.worktrees, platform, Some(&git), None).changes(path)
     }
 
-    /// Whether the item's folder is still what the last search found there,
-    /// looking at the folder and at the folder that holds it. A worktree
-    /// whose folder is gone is confirmed while its repo still lists it.
-    ///
-    /// Its facts are as of that search.
     pub(crate) fn confirm(&self, platform: &dyn Platform, item: &Item) -> bool {
         if worktree::State::of(&item.kind) == Some(worktree::State::Prunable) {
             return Git::find(platform).is_some_and(|git| worktree::still_prunable(&git, item));
@@ -327,12 +281,6 @@ impl Discovery {
 }
 
 impl<'a> Search<'a> {
-    /// Shows `dir` to every detector and queues its subfolders on `scope`.
-    ///
-    /// `owners` hold the newest change of each folder around `dir` where a
-    /// detector found something. Reads the times of files only inside such a
-    /// folder, since only those times become facts, and adds them to each.
-    /// `in_worktree` says whether a folder around `dir` is a worktree.
     fn visit(
         &'a self,
         scope: &rayon::Scope<'a>,
@@ -406,16 +354,14 @@ impl<'a> Search<'a> {
     }
 }
 
-/// Whether `dir` or a folder around it below `home` is a worktree. Tools such
-/// as T3 Code keep worktrees in their hidden folders, but what a worktree
-/// holds is the user's project all the same.
+/// Tools such as T3 Code keep worktrees in their hidden folders, but what a
+/// worktree holds is the user's project all the same.
 fn in_worktree(home: &Path, dir: &Path) -> bool {
     dir.ancestors()
         .take_while(|above| *above != home && above.starts_with(home))
         .any(|above| worktree::link(above).is_some())
 }
 
-/// Whether `path` is inside a hidden folder of `home`, such as `~/.vscode`.
 fn in_tool_folder(home: &Path, path: &Path) -> bool {
     path.strip_prefix(home)
         .ok()
@@ -423,7 +369,6 @@ fn in_tool_folder(home: &Path, path: &Path) -> bool {
         .is_some_and(|top| top.as_bytes().starts_with(b"."))
 }
 
-/// The names and types of what `dir` holds, or `None` if it cannot be read.
 fn read_entries(dir: &Path) -> Option<Vec<Entry>> {
     let entries = fs::read_dir(dir).ok()?;
     Some(
@@ -454,18 +399,9 @@ fn detect(detectors: &[Box<dyn Detector>], dir: &DirView) -> Vec<Detection> {
         .collect()
 }
 
-/// Turns what the search found into items.
-///
-/// An item owns the folders below its own. Project kinds that no item owns
-/// make a project item at the outermost folder that has them. Items found
-/// inside a folder, such as its `node_modules`, take their last change,
-/// section and group from the nearest owner, so a worktree's `node_modules`
-/// is listed with it.
 fn resolve(mut found: Vec<Found>) -> Vec<Item> {
     found.sort_by(|a, b| a.path.cmp(&b.path));
     let mut items: Vec<Item> = Vec::new();
-    // The folders that own what is found below them, outermost first, each
-    // with the index of its item and its newest change.
     let mut owners: Vec<(PathBuf, usize, Option<Timestamp>)> = Vec::new();
     for folder in found {
         while owners
@@ -631,6 +567,22 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_of_junk_has_a_name_of_its_own() {
+        let catalog: toml::Table = toml::from_str(BUILTIN).unwrap();
+        let mut kinds: Vec<&str> = catalog["junk"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|junk| junk["kind"].as_str().unwrap())
+            .collect();
+        let listed = kinds.len();
+        kinds.sort_unstable();
+        kinds.dedup();
+
+        assert_eq!(kinds.len(), listed);
+    }
+
+    #[test]
     fn finds_build_junk_next_to_its_project_and_never_looks_inside() {
         let platform = FakePlatform::new();
         mkdir(&platform, "app/.git");
@@ -658,7 +610,6 @@ mod tests {
         assert_eq!(items[3].name, "app/node_modules");
     }
 
-    /// Sets when `path` last changed to `seconds` after 1970.
     fn changed_at(path: &Path, seconds: u64) {
         fs::File::open(path)
             .unwrap()
@@ -689,7 +640,6 @@ mod tests {
             changed_at(&platform.root.join(path), 1_000_000_000);
         }
         changed_at(&source, 1_500_000_000);
-        // A folder's own time moves when Finder or a build adds something to it.
         for newer in [
             "app/node_modules/dep/index.js",
             "app/node_modules",
@@ -758,7 +708,6 @@ mod tests {
         let items = discover(&platform, &[]);
 
         assert_eq!(fact(&items[0], "Frameworks"), Some("Node"));
-        // Before its first commit with files, a repo is walked.
         assert_eq!(fact(&items[1], "Frameworks"), Some(".NET"));
         assert_eq!(fresh, items[1].path);
     }
@@ -799,7 +748,6 @@ mod tests {
         assert_eq!(fact(&items[1], "Frameworks"), Some("Node"));
     }
 
-    /// A repo at `path` with one commit.
     fn repo(platform: &FakePlatform, path: &str) -> PathBuf {
         let repo = mkdir(platform, path);
         git(&repo, &["init", "--quiet", "--initial-branch=main"]);
@@ -1025,7 +973,6 @@ mod tests {
                 ("orphan-worktree", orphan.as_path())
             ]
         );
-        // A submodule's files are another repo's, as git ls-files says too.
         assert_eq!(fact(&items[0], "Frameworks"), None);
         assert_eq!(items[1].risk, crate::Risk::High);
         assert_eq!(

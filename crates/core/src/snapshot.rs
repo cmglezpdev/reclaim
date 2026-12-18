@@ -14,7 +14,6 @@ const LAST_SCAN_FILE: &str = "last-scan.json";
 
 const PARTIAL_FILE: &str = "last-scan.json.tmp";
 
-/// The size the last scan measured for one item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Measured {
@@ -24,7 +23,6 @@ pub struct Measured {
     pub unreadable: u64,
 }
 
-/// What the last complete scan found: the items and the size of each.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -33,9 +31,6 @@ pub struct Snapshot {
     pub sizes: Vec<Measured>,
 }
 
-/// Whether Reclaim should scan at `now`, given when it last scanned or
-/// started a search: when that was on an earlier calendar day in `zone`, or
-/// never. A `last` after `now`, because the clock moved back, counts as never.
 pub(crate) fn is_stale(last: Option<Timestamp>, now: Timestamp, zone: &TimeZone) -> bool {
     let Some(last) = last else {
         return true;
@@ -46,15 +41,12 @@ pub(crate) fn is_stale(last: Option<Timestamp>, now: Timestamp, zone: &TimeZone)
     }
 }
 
-/// The calendar day `at` falls on in `zone`.
 fn day(at: Timestamp, zone: &TimeZone) -> Option<Date> {
     let second = i64::try_from(at.0).ok()?;
     let instant = jiff::Timestamp::from_second(second).ok()?;
     Some(zone.to_datetime(instant).date())
 }
 
-/// The last scan, if Reclaim kept one, and whether to scan again: whether
-/// neither it nor a search happened today.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LastScan {
@@ -83,8 +75,6 @@ pub(crate) fn read(dir: &Path) -> Option<Snapshot> {
     (stored.version == env!("CARGO_PKG_VERSION")).then_some(stored.snapshot)
 }
 
-/// Deletes the kept snapshot, if there is one. A file that cannot be
-/// deleted is emptied instead, so the next launch does not read it back.
 pub(crate) fn remove(dir: &Path) {
     let file = dir.join(LAST_SCAN_FILE);
     match fs::remove_file(&file) {
@@ -112,12 +102,10 @@ mod tests {
 
     use super::*;
 
-    /// Five hours behind UTC, like Havana or New York in winter.
     fn zone() -> TimeZone {
         TimeZone::fixed(jiff::tz::offset(-5))
     }
 
-    /// The moment it is `hour` o'clock on day `day` of December 2026 in `zone`.
     fn at(day: i8, hour: i8, minute: i8, zone: &TimeZone) -> Timestamp {
         let local = jiff::civil::date(2026, 12, day).at(hour, minute, 0, 0);
         let instant = zone.to_timestamp(local).unwrap();

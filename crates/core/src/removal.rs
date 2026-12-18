@@ -1,6 +1,4 @@
-//! Removing worktrees with git, so their repo forgets them too. Before it
-//! removes a worktree that is not safe to delete, Reclaim saves what it holds
-//! in a commit under its own refs in the repo.
+//! Worktrees are removed with git, so their repo forgets them too.
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -18,43 +16,32 @@ use crate::git::{self, Answer, Git, Head};
 use crate::worktree::{self, Facts, InUse, State};
 use crate::{FactValue, Item, ItemId, Risk, Safety, StepAction};
 
-/// The longest one git command that backs up or removes a worktree may take.
 const TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// Where Reclaim keeps its backups in a repo.
 const BACKUPS: &str = "refs/reclaim/backups";
 
-/// How many ignored entries a plan names before it counts the rest.
 const IGNORED_SHOWN: usize = 5;
 
 pub(crate) const NO_GIT: &str = "Reclaim did not find git in your PATH.";
 
 const NOT_UTF8: &str = "Its path is not valid UTF-8, so Reclaim cannot hand it to git.";
 
-/// What a worktree held, saved in its repo before Reclaim removed it: its
-/// uncommitted changes and new files on top of the commit it had checked out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
-    /// The repo that keeps it.
     pub repo: PathBuf,
-    /// Its ref, such as `refs/reclaim/backups/feature/2026-12-15-101500`.
     pub reference: String,
-    /// Commands that bring the worktree back as it was.
     pub restore: String,
 }
 
-/// How to remove each worktree among `items` right now, or why Reclaim keeps
-/// it. `items` carry verdicts Reclaim has just made. The map leaves out
-/// every item that is not a worktree.
 pub(crate) fn plan(
     facts: &Facts,
     git: Option<&Git>,
     regenerated: &[Regenerated],
     items: &[Item],
 ) -> HashMap<ItemId, Result<Cleaning, String>> {
-    // Its own threads, as for the verdict: waiting on git must not hold up
-    // the threads that measure.
+    // Its own threads: waiting on git must not hold up the threads that
+    // measure.
     rayon::ThreadPoolBuilder::new()
         .build()
         .expect("threads to plan worktrees start")
@@ -88,9 +75,8 @@ pub(crate) fn plan(
         })
 }
 
-/// Why Reclaim keeps the record of a worktree whose folder git cannot reach,
-/// if it does: the folder is there again, or may still hold files, as on a
-/// disk that is not connected. Dropping the record would cut it off.
+/// The folder may still hold files, as on a disk that is not connected.
+/// Dropping the record would cut it off.
 pub(crate) fn folder_left(path: &Path) -> Option<String> {
     if fs::symlink_metadata(path).is_ok() {
         return Some("Its folder is back, so it is more than a record now.".to_owned());
@@ -99,9 +85,6 @@ pub(crate) fn folder_left(path: &Path) -> Option<String> {
         .map(|folder| format!("{folder}, so Reclaim cannot check what it holds."))
 }
 
-/// A linked worktree is removed with `git worktree remove`. One that is not
-/// safe to delete is high risk and backed up first. One that is locked, or
-/// that a process or a chat works in, is kept.
 fn linked(
     facts: &Facts,
     git: Option<&Git>,
@@ -161,10 +144,8 @@ fn linked(
     })
 }
 
-/// Git no longer knows an orphan, so it can only be deleted like any folder,
-/// and nothing can back it up. One whose repo is on a disk that is not
-/// connected is kept, since its repo still knows it, and so is one that may
-/// be in use.
+/// One whose repo is on a disk that is not connected is kept, since its
+/// repo still knows it.
 fn orphan(facts: &Facts, item: &Item) -> Result<Cleaning, String> {
     let link = worktree::link(&item.path).ok_or("It is no longer a git worktree.")?;
     if worktree::on_missing_disk(&link.record) {
@@ -197,9 +178,6 @@ fn orphan(facts: &Facts, item: &Item) -> Result<Cleaning, String> {
     })
 }
 
-/// Fails when the worktree at `path` may be in use, or when Reclaim cannot
-/// tell. When it is backed up first, a chat that worked in its repo, maybe
-/// not in it, does not keep it.
 fn not_in_use(facts: &Facts, path: &Path, repo: &Path, backed_up: bool) -> Result<(), String> {
     match facts.in_use(path, repo) {
         Some(InUse::No) => Ok(()),
@@ -216,8 +194,6 @@ fn not_in_use(facts: &Facts, path: &Path, repo: &Path, backed_up: bool) -> Resul
     }
 }
 
-/// What the worktree at `path` has checked out: its branch, if any, and its
-/// commit. `None` if git cannot tell.
 pub(crate) fn identity(git: &Git, path: &Path) -> Option<String> {
     let Answer::Yes(commit) = git.ask(path, &["rev-parse", "--verify", "--quiet", "HEAD"])? else {
         return None;
@@ -228,10 +204,7 @@ pub(crate) fn identity(git: &Git, path: &Path) -> Option<String> {
     })
 }
 
-/// What the plan says about the files git ignores in the worktree, which
-/// `git worktree remove` deletes without a word. Leaves out what tools make
-/// again, such as `node_modules` next to `package.json`, but not what is
-/// inside a folder of that name.
+/// `git worktree remove` deletes the files git ignores without a word.
 fn ignored_note(facts: &Facts, path: &Path, regenerated: &[Regenerated]) -> Option<String> {
     let Some(status) = facts.status(path, &["--ignored=matching"]) else {
         return Some(
@@ -264,10 +237,6 @@ fn ignored_note(facts: &Facts, path: &Path, regenerated: &[Regenerated]) -> Opti
     }
 }
 
-/// Saves the worktree at `path` in a commit on top of the one it has checked
-/// out, with every change and new file but the ignored ones, and points a
-/// ref of Reclaim's in `repo` at it.
-///
 /// Uses an index of its own, so the user's staged changes and stashes stay
 /// as they are.
 pub(crate) fn back_up(git: &Git, repo: &Path, path: &Path) -> Result<Backup, String> {
@@ -307,9 +276,8 @@ pub(crate) fn back_up(git: &Git, repo: &Path, path: &Path) -> Result<Backup, Str
     })
 }
 
-/// Builds the backup commit with `index`, starting from a copy of the
-/// worktree's own index at `own` so git hashes only the files that changed,
-/// and returns its id.
+/// Starts from a copy of the worktree's own index at `own` so git hashes
+/// only the files that changed.
 fn save(git: &Git, path: &Path, own: &Path, index: &Path) -> Result<String, String> {
     let with_index = [("GIT_INDEX_FILE", index.as_os_str())];
     if fs::copy(own, index).is_err() {
@@ -333,10 +301,8 @@ fn save(git: &Git, path: &Path, own: &Path, index: &Path) -> Result<String, Stri
     )
 }
 
-/// Removes the worktree at `path` from `repo` with git: its folder, if it
-/// still has one, and the repo's record of it. Removes it even with changes,
-/// so call it only once they are backed up or known to be none. A locked
-/// worktree stays.
+/// Removes it even with changes, so call it only once they are backed up or
+/// known to be none. A locked worktree stays.
 pub(crate) fn remove(git: &Git, repo: &Path, path: &Path) -> Result<(), String> {
     let path = path.to_str().ok_or(NOT_UTF8)?;
     git.run(
@@ -348,7 +314,6 @@ pub(crate) fn remove(git: &Git, repo: &Path, path: &Path) -> Result<(), String> 
     .map(|_| ())
 }
 
-/// The worktree's folder name as a ref name: letters, digits, `-` and `_`.
 fn ref_name(path: &Path) -> String {
     let name: String = path
         .file_name()
@@ -370,9 +335,6 @@ fn ref_name(path: &Path) -> String {
     }
 }
 
-/// Shell commands that make the worktree again from its backup: check out
-/// the backup, step back to the commit it was on, keeping the files, and
-/// go back to its branch.
 fn restore(repo: &Path, path: &Path, reference: &str, branch: Option<&str>) -> String {
     let repo = quote(&repo.to_string_lossy());
     let path = quote(&path.to_string_lossy());
@@ -391,7 +353,6 @@ fn restore(repo: &Path, path: &Path, reference: &str, branch: Option<&str>) -> S
     commands
 }
 
-/// `text` in single quotes for a shell.
 pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
@@ -406,7 +367,6 @@ mod tests {
     use crate::platform::fake::{FakePlatform, git};
     use crate::{Approved, Discovery, OpenFile, Plan, PlanError, Registry, StepResult, execute};
 
-    /// Runs the real `git` in `dir` and returns what it printed.
     fn output(dir: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
             .arg("-C")
@@ -420,8 +380,6 @@ mod tests {
             .to_owned()
     }
 
-    /// A repo on GitHub, as far as its remote URL says, that ignores `.env`
-    /// and `node_modules`, with a worktree per branch.
     fn repo_with_worktrees(platform: &FakePlatform, branches: &[&str]) -> (PathBuf, Vec<PathBuf>) {
         let app = platform.root.join("app");
         fs::create_dir_all(&app).unwrap();
@@ -456,8 +414,6 @@ mod tests {
         (app, worktrees)
     }
 
-    /// Puts a `gh` in the fake `PATH` that is signed in and says the pull
-    /// request of each worktree's branch was merged at its current commit.
     fn merged_on_github(platform: &FakePlatform, worktrees: &[&Path]) {
         let cases: String = worktrees
             .iter()
@@ -489,7 +445,6 @@ mod tests {
         ItemId::new("git-worktree", path)
     }
 
-    /// What the user approves when they press the button under `plan`.
     fn approve(plan: &Plan) -> Vec<Approved> {
         plan.steps
             .iter()
@@ -561,7 +516,6 @@ mod tests {
                 .contains(&backup.reference)
         );
 
-        // Its pull request merged, so the user deleted its branch.
         git(&app, &["branch", "--quiet", "-D", "dirty"]);
         let restored = Command::new("sh")
             .args(["-c", &backup.restore])
@@ -719,7 +673,6 @@ mod tests {
         );
         let registry = registry(platform);
         let plan = crate::plan(&registry, &[worktree_id(&worktrees[1])]).unwrap();
-        // Made after the review, where git ignores it and no search saw it.
         let nested = worktrees[1].join("node_modules/vendor");
         fs::create_dir_all(&nested).unwrap();
         git(&nested, &["init", "--quiet"]);

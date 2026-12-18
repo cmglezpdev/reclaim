@@ -1,17 +1,12 @@
 import type { Item, ItemId } from "@/bindings";
 
-/** The parent of each item, by id. */
 export type Parents = ReadonlyMap<ItemId, ItemId | null>;
 
 export function parentsOf(all: Item[]): Parents {
   return new Map(all.map((item) => [item.id, item.parent ?? null]));
 }
 
-/**
- * The items of `list` that no other item of `list` holds. Their sizes add up
- * without counting a folder twice: a repo's size already includes the repos
- * inside it.
- */
+/** Their sizes add up without counting a folder twice: a repo's size already includes the repos inside it. */
 export function outermost(list: Item[], parents: Parents) {
   const listed = new Set(list.map((item) => item.id));
   return list.filter((item) => {
@@ -22,11 +17,7 @@ export function outermost(list: Item[], parents: Parents) {
   });
 }
 
-/**
- * Whether a plan can take the item from a checkbox: it does more than show
- * it or start its engine. Deleting a whole project has its own checkbox, so
- * a project's select checkbox still takes only its junk.
- */
+/** Deleting a whole project has its own checkbox, so a project's select checkbox takes only its junk. */
 export function cleanable(item: Item) {
   return item.actions.some(
     (action) =>
@@ -36,20 +27,12 @@ export function cleanable(item: Item) {
   );
 }
 
-/**
- * Whether the user can clean the item without checking it first: a worktree
- * whose verdict is safe, or a low-risk item with no verdict, such as a cache
- * that its tool fills again.
- */
+/** A low-risk item with no verdict, such as a cache its tool fills again, needs no check. */
 export function ready(item: Item) {
   if (!cleanable(item)) return false;
   return item.verdict ? item.verdict.safety === "safe" : item.risk === "low";
 }
 
-/**
- * One row of a tree of items: an item, the row it hangs under, how deep it
- * sits, and the item with everything that hangs under it.
- */
 export type TreeRow = {
   item: Item;
   parent: Item | null;
@@ -57,10 +40,6 @@ export type TreeRow = {
   subtree: Item[];
 };
 
-/**
- * The items of `list` as a tree, in `order` at each level. An item hangs
- * under the nearest item of `list` whose folder holds it.
- */
 export function tree(
   list: Item[],
   parents: Parents,
@@ -90,10 +69,6 @@ export function tree(
   return rows;
 }
 
-/**
- * The items of `list` split by their group, groups in name order. Items
- * without a group come first, under `null`.
- */
 export function groups(list: Item[]) {
   const byGroup = new Map<string | null, Item[]>();
   for (const item of list) {

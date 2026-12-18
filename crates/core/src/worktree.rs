@@ -15,16 +15,10 @@ use crate::platform::OpenFile;
 use crate::removal;
 use crate::{ActionKind, Fact, FactValue, Item, Platform, Risk, Section};
 
-/// Where a linked worktree stands with the repo it was made from. Each state
-/// is its own item kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum State {
-    /// Its folder and the repo's record of it both exist.
     Linked,
-    /// Its folder exists but the record its `.git` file points to is gone,
-    /// usually with the repo. Git no longer knows the folder.
     Orphan,
-    /// The repo still keeps a record of it, but its folder is gone.
     Prunable,
 }
 
@@ -37,7 +31,6 @@ impl State {
         }
     }
 
-    /// The state an item of this kind is in, if it is a worktree.
     pub(crate) fn of(kind: &str) -> Option<Self> {
         [Self::Linked, Self::Orphan, Self::Prunable]
             .into_iter()
@@ -45,21 +38,14 @@ impl State {
     }
 }
 
-/// What the `.git` file of a linked worktree says: where the repo keeps its
-/// record of the worktree, `<repo>/.git/worktrees/<name>`, and the repo.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Link {
     pub record: PathBuf,
     pub repo: PathBuf,
 }
 
-/// The link in the `.git` file of `dir`, or `None` if `dir` is not a linked
-/// worktree, such as a submodule, whose `.git` file points into
-/// `.git/modules`, or a file that cannot be read.
-///
-/// A worktree's record sits in a `worktrees` folder and names the repo's
-/// `.git` in its `commondir` file. A record that is gone counts too, since
-/// that is how an orphan worktree looks.
+/// A worktree's record names the repo's `.git` in its `commondir` file, and a submodule's folder
+/// does not. A record that is gone counts too, since that is how an orphan worktree looks.
 pub(crate) fn link(dir: &Path) -> Option<Link> {
     let record = git_file_target(dir)?;
     let records = record.parent()?;
@@ -81,8 +67,6 @@ pub(crate) fn link(dir: &Path) -> Option<Link> {
     })
 }
 
-/// Whether `path` is on a disk macOS would mount in `/Volumes` that is not
-/// mounted now.
 pub(crate) fn on_missing_disk(path: &Path) -> bool {
     path.strip_prefix("/Volumes")
         .ok()
@@ -90,9 +74,8 @@ pub(crate) fn on_missing_disk(path: &Path) -> bool {
         .is_some_and(|disk| fs::symlink_metadata(Path::new("/Volumes").join(disk)).is_err())
 }
 
-/// Where the folder of a prunable worktree stands when it may still hold
-/// files, or `None` if it is gone. Git calls a worktree prunable when it
-/// cannot reach its `.git` file, which does not always mean the folder is gone.
+/// Git calls a worktree prunable when it cannot reach its `.git` file, which does not always
+/// mean the folder is gone.
 pub(crate) fn prunable_folder(path: &Path) -> Option<&'static str> {
     let Err(error) = fs::symlink_metadata(path) else {
         return Some("Still there, but without the .git file that links it to the repo");
@@ -105,20 +88,16 @@ pub(crate) fn prunable_folder(path: &Path) -> Option<&'static str> {
         io::ErrorKind::PermissionDenied => {
             Some("Blocked by its permissions or by macOS privacy settings")
         }
-        // Such as a disk that fails to read or a share that does not answer.
         _ => Some("Cannot be reached"),
     }
 }
 
-/// Where the `.git` file of `dir` points.
 fn git_file_target(dir: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(dir.join(".git")).ok()?;
     let target = text.lines().next()?.strip_prefix("gitdir: ")?;
     Some(normalize(&dir.join(target.trim_end())))
 }
 
-/// The git folder of the repo at `repo`: its `.git` folder, or the folder
-/// its `.git` file names, as `git init --separate-git-dir` makes.
 pub(crate) fn git_dir(repo: &Path) -> Option<PathBuf> {
     let dot_git = repo.join(".git");
     if fs::symlink_metadata(&dot_git).ok()?.is_dir() {
@@ -128,16 +107,12 @@ pub(crate) fn git_dir(repo: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Whether the `.git` file of `dir` points to a repo's own git folder kept
-/// elsewhere, as `git init --separate-git-dir` makes, rather than to a
-/// worktree record or a submodule's folder in `.git/modules`.
 pub(crate) fn has_separate_git_dir(dir: &Path) -> bool {
     git_file_target(dir).is_some_and(|target| {
         target.is_dir() && !target.ancestors().any(is_submodules_folder) && link(dir).is_none()
     })
 }
 
-/// Whether `dir` is the `modules` folder where a repo keeps its submodules.
 fn is_submodules_folder(dir: &Path) -> bool {
     dir.file_name() == Some(OsStr::new("modules"))
         && dir
@@ -145,9 +120,7 @@ fn is_submodules_folder(dir: &Path) -> bool {
             .is_some_and(|git| git.ends_with(".git") || git.join("HEAD").is_file())
 }
 
-/// The worktree folder that the record at `record` names, which is where the
-/// worktree was when git last looked. Newer git can write it relative to the
-/// record.
+/// Newer git can write the `gitdir` path relative to the record.
 fn recorded_path(record: &Path) -> Option<PathBuf> {
     let text = fs::read_to_string(record.join("gitdir")).ok()?;
     Some(
@@ -157,7 +130,6 @@ fn recorded_path(record: &Path) -> Option<PathBuf> {
     )
 }
 
-/// `path` with each `..` taking away the name before it, without asking the disk.
 fn normalize(path: &Path) -> PathBuf {
     let mut normal = PathBuf::new();
     for component in path.components() {
@@ -172,8 +144,6 @@ fn normalize(path: &Path) -> PathBuf {
     normal
 }
 
-/// The worktree item for `dir`, if `dir` is a linked or orphan worktree.
-/// Its facts come later, from [`Facts::describe`].
 pub(crate) fn detect(dir: &Path) -> Option<Item> {
     let link = link(dir)?;
     let state = if link.record.is_dir() {
@@ -196,12 +166,8 @@ fn item(path: &Path, repo: &Path, state: State) -> Item {
     item
 }
 
-/// The label of the fact that says how to link an orphan to its repo again.
 pub(crate) const REPAIR: &str = "Repair";
 
-/// Adds to each orphan among `items` whose repo moved to one of the repos
-/// among `items` a fact that says how to link them again.
-///
 /// A repo that moved still keeps its record of the worktree, and the
 /// record's `gitdir` file still names the worktree's `.git` file.
 pub(crate) fn find_moved_repos(items: &mut [Item]) {
@@ -256,9 +222,6 @@ pub(crate) fn find_moved_repos(items: &mut [Item]) {
     }
 }
 
-/// The filter settings, such as `filter.x.clean`, that the config of the
-/// repo at `path` names itself, and not the user's for all repos, such as
-/// Git LFS. `None` if git cannot tell.
 pub(crate) fn repo_filters(git: &Git, path: &Path) -> Option<Vec<String>> {
     let names = match git.ask(
         path,
@@ -281,8 +244,6 @@ pub(crate) fn repo_filters(git: &Git, path: &Path) -> Option<Vec<String>> {
         .collect()
 }
 
-/// Whether git still lists the worktree at `path` of the prunable `item`
-/// as one whose folder is gone.
 pub(crate) fn still_prunable(git: &Git, item: &Item) -> bool {
     let Some(repo) = &item.group else {
         return false;
@@ -298,7 +259,6 @@ pub(crate) fn still_prunable(git: &Git, item: &Item) -> bool {
     }
 }
 
-/// The `[worktrees]` table of `catalog/projects.toml`, which documents each field.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Catalog {
@@ -324,12 +284,8 @@ struct Chats {
     hours: u64,
 }
 
-/// Where worktrees that a creator makes live.
 enum Place {
-    /// Below this folder, such as `~/.t3/worktrees`.
     Below(PathBuf),
-    /// Below a folder whose path ends with these names, at any depth, such
-    /// as `.claude/worktrees`.
     BelowAny(PathBuf),
 }
 
@@ -351,39 +307,28 @@ impl Place {
     }
 }
 
-/// How many commits of a worktree are on no remote yet.
 struct Unpushed {
     upstream: Upstream,
     commits: u64,
 }
 
-/// The remote branch a worktree's branch tracks. Without one, the count of
-/// unpushed commits is of commits on no remote and no other local branch.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Upstream {
     Tracked,
-    /// The branch tracked one, but it is gone, as after its pull request
-    /// was merged and the remote branch deleted.
     Gone,
     None,
-    /// No branch is checked out, only a commit.
     Detached,
 }
 
-/// What describing worktrees needs, gathered once per search.
 pub(crate) struct Facts<'a> {
     catalog: &'a Catalog,
     git: Option<&'a Git<'a>>,
     creators: Vec<(&'a str, Vec<Place>)>,
-    /// The working folders of the user's processes, or `None` if they could
-    /// not be listed.
     working: Option<Vec<OpenFile>>,
     chats: Option<(&'a Chats, PathBuf)>,
 }
 
 impl<'a> Facts<'a> {
-    /// `working` holds the working folders of the user's processes, or
-    /// `None` if they could not be listed.
     pub(crate) fn new(
         catalog: &'a Catalog,
         platform: &dyn Platform,
@@ -415,8 +360,6 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// Fills in the facts and the risk of a worktree item the search found.
-    /// Leaves any other item as it is.
     pub(crate) fn describe_found(&self, item: &mut Item) {
         let Some(state) = State::of(&item.kind) else {
             return;
@@ -426,11 +369,6 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// The worktrees that the repos of `items` and of the worktrees among
-    /// them list, but the search did not find, with their facts: those in
-    /// folders the search skips, such as `/tmp`, and those whose folder is gone.
-    /// Asks git only in repos that keep worktree records, since git keeps one
-    /// for each worktree until it is pruned.
     pub(crate) fn listed_elsewhere(&self, items: &[Item]) -> Vec<Item> {
         let Some(git) = self.git else {
             return Vec::new();
@@ -483,7 +421,6 @@ impl<'a> Facts<'a> {
             .collect()
     }
 
-    /// Puts the worktree's facts before those it already has, and sets its risk.
     fn describe(&self, item: &mut Item, state: State, repo: &Path) {
         let path = item.path.as_path();
         let mut facts = Vec::new();
@@ -549,8 +486,6 @@ impl<'a> Facts<'a> {
         item.facts = facts;
     }
 
-    /// How many files and folders have changes git has not committed,
-    /// leaving out the ones the catalog ignores. `None` if git cannot tell.
     pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
         let status = self.status(path, &["--ignore-submodules=dirty"])?;
         let mut count = 0;
@@ -575,14 +510,8 @@ impl<'a> Facts<'a> {
         Some(count)
     }
 
-    /// What `git status --porcelain=v1 -z --untracked-files=normal` with
-    /// `flags` prints for the worktree at `path`. `None` if git cannot tell.
-    ///
-    /// `git status` runs the clean filters the repo's config names on files
-    /// whose times changed, so each one is set to nothing first. Filters the
-    /// user set up for all repos, such as Git LFS, are theirs and stay. A
-    /// filter whose name holds `=` cannot be set that way, and git would run
-    /// a submodule's own filters, so then git is not asked.
+    /// `git status` would run clean filters the repo's config names, so they are turned off.
+    /// Git cannot turn off one named with `=` or a submodule's, so then it is not asked.
     pub(crate) fn status(&self, path: &Path, flags: &[&str]) -> Option<String> {
         let git = self.git?;
         if path.join(".gitmodules").exists() {
@@ -610,8 +539,7 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// The worktree's commits on no remote. Without an upstream, commits
-    /// another local branch holds do not count either, since removing a
+    /// Without an upstream, commits another local branch holds do not count, since removing a
     /// worktree keeps every branch.
     fn unpushed(&self, path: &Path) -> Option<Unpushed> {
         let git = self.git?;
@@ -659,10 +587,8 @@ impl<'a> Facts<'a> {
         })
     }
 
-    /// Whether a process works in the worktree or a recent chat used it, or
-    /// `None` if the working folders of processes could not be listed. A
-    /// chat of the repo around the worktree may have used it too, as Claude
-    /// Code's agents do from their own worktrees.
+    /// A chat of the repo around the worktree may have used it too, as Claude Code's agents do
+    /// from their own worktrees.
     pub(crate) fn in_use(&self, path: &Path, repo: &Path) -> Option<InUse<'a>> {
         let working = self.working.as_ref()?;
         if working.iter().any(|dir| dir.may_be_in(path)) {
@@ -690,22 +616,12 @@ impl<'a> Facts<'a> {
     }
 }
 
-/// Who works in a worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum InUse<'a> {
     No,
     Process,
-    /// A chat of `tool` changed in the last `hours`.
-    Chat {
-        tool: &'a str,
-        hours: u64,
-    },
-    /// A chat of `tool` in the repo around the worktree changed in the last
-    /// `hours`, so it may have worked in the worktree too.
-    RepoChat {
-        tool: &'a str,
-        hours: u64,
-    },
+    Chat { tool: &'a str, hours: u64 },
+    RepoChat { tool: &'a str, hours: u64 },
 }
 
 fn in_use_text(in_use: Option<InUse>) -> String {
@@ -751,9 +667,8 @@ fn text(label: &str, value: String) -> Fact {
     }
 }
 
-/// The name of the folder where Claude Code keeps the chats that worked in
-/// `path`: the path with each character but ASCII letters and digits turned
-/// into `-`, one for each UTF-16 unit, as JavaScript counts characters.
+/// Claude Code turns each character but ASCII letters and digits into `-`, one for each
+/// UTF-16 unit, as JavaScript counts characters.
 fn chat_folder(path: &Path) -> String {
     path.to_string_lossy()
         .chars()
@@ -768,7 +683,6 @@ fn chat_folder(path: &Path) -> String {
         .collect()
 }
 
-/// Whether a chat in `folder` changed in the last `hours`.
 fn recent_chat(folder: &Path, hours: u64) -> bool {
     let Ok(entries) = fs::read_dir(folder) else {
         return false;
@@ -783,7 +697,6 @@ fn recent_chat(folder: &Path, hours: u64) -> bool {
     })
 }
 
-/// One linked worktree in `git worktree list --porcelain` output.
 #[derive(Debug, PartialEq, Eq)]
 struct Listed {
     path: PathBuf,
@@ -791,8 +704,7 @@ struct Listed {
     prunable: bool,
 }
 
-/// The linked worktrees in `git worktree list --porcelain` output: every
-/// entry but the first, which is the repo's own folder.
+/// Git lists the repo's own folder first.
 fn parse_list(text: &str) -> Vec<Listed> {
     text.split("\n\n")
         .skip(1)
@@ -919,7 +831,6 @@ mod tests {
         );
     }
 
-    /// A repo with one commit, pushed to a remote, so `main` has an upstream.
     fn pushed_repo(platform: &FakePlatform) -> PathBuf {
         let remote = platform.root.join("remote.git");
         let app = platform.root.join("app");
@@ -1061,7 +972,6 @@ mod tests {
         let item = worktree(&app, &wt, &["-b", "wt"]);
         fs::write(wt.join("a"), "a").unwrap();
         fs::write(wt.join("new.txt"), "").unwrap();
-        // Making the worktree ran the filter, as it should.
         let _ = fs::remove_file(&ran);
 
         let item = described(&platform, item);

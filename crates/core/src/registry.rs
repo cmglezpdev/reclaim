@@ -18,28 +18,17 @@ use crate::{
 };
 use crate::{docker, platform, snapshot};
 
-/// Everything the engine knows how to find, wired once at startup.
 pub struct Registry {
     platform: Box<dyn Platform>,
     providers: Vec<Box<dyn Provider>>,
     discovery: Discovery,
-    /// What the last search of the home folder found. It only says where to
-    /// look: [`Registry::find`] checks the folder again.
     discovered: RwLock<Vec<Item>>,
-    /// Held while a search runs.
     searching: Mutex<()>,
     docker: Docker,
-    /// What Docker held at the last search. [`Registry::removals`] asks
-    /// Docker again.
     in_docker: RwLock<Vec<Item>>,
     last_scan: RwLock<Option<Snapshot>>,
-    /// Counts searches and cleanups. A scan keeps what it measured only if
-    /// none of them started or ended while it ran.
     generation: AtomicU64,
-    /// When the last search started, even one whose scan never ended.
     searched_at: Mutex<Option<Timestamp>>,
-    /// Held while the icons the user picked are read or changed, so that a
-    /// search never keeps icons from before a change.
     choosing: Mutex<()>,
 }
 
@@ -64,17 +53,11 @@ impl Registry {
         }
     }
 
-    /// This registry, listing the VM disks of these Docker engines and what
-    /// the current one holds.
     pub fn with_docker(mut self, docker: Docker) -> Self {
         self.docker = docker;
         self
     }
 
-    /// The registry for the current platform with every built-in provider
-    /// and detector.
-    ///
-    /// The catalog comes first, so its caches win over generic app caches.
     pub fn with_defaults() -> Result<Self, PlatformError> {
         Ok(Self::new(
             platform::current()?,
@@ -92,14 +75,6 @@ impl Registry {
         self.platform.as_ref()
     }
 
-    /// Searches the home folder again for repos, worktrees and projects, and
-    /// asks Docker what it holds at the same time. Keeps what both find for
-    /// [`Registry::items`], each folder with its icon.
-    ///
-    /// Slow: it reads every folder the search does not skip, asks `git`
-    /// about each repo and worktree, and Docker adds up every volume. When a
-    /// search is already running, waits for it and keeps what it finds
-    /// instead of starting another.
     pub fn discover(&self) {
         let _searching = match self.searching.try_lock() {
             Ok(guard) => guard,
@@ -142,12 +117,6 @@ impl Registry {
         self.generation.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// Takes back the last scan that this version of Reclaim kept in the
-    /// data folder, if any, so its items are listed and found before the
-    /// next search. Like a search's, they only say where to look:
-    /// [`Registry::find`] checks the folder again.
-    ///
-    /// Caches are left out, because providers list them on each call.
     pub fn restore(&self) {
         let Some(snapshot) = snapshot::read(self.platform.data_dir()) else {
             return;
@@ -180,10 +149,8 @@ impl Registry {
             .expect("no one panics holding the lock") = Some(snapshot);
     }
 
-    /// The last scan that measured every item, if any, and whether to scan
-    /// again: whether neither it nor a search happened today, in the Mac's
-    /// time zone. A search that started today counts even if its scan failed,
-    /// so Reclaim does not scan again and again on the same day.
+    /// A search that started today counts even if its scan failed, so Reclaim
+    /// does not scan again and again on the same day.
     pub fn last_scan(&self) -> LastScan {
         let snapshot = self
             .last_scan
@@ -196,8 +163,6 @@ impl Registry {
         }
     }
 
-    /// Whether to scan again, as [`Registry::last_scan`] says, without
-    /// copying the last scan.
     pub fn scan_due(&self) -> bool {
         let taken_at = self
             .last_scan
@@ -208,8 +173,6 @@ impl Registry {
         self.stale(taken_at)
     }
 
-    /// Whether neither the scan taken at `taken_at` nor the last search
-    /// happened today, in the Mac's time zone.
     fn stale(&self, taken_at: Option<Timestamp>) -> bool {
         let searched_at = *self
             .searched_at
@@ -220,10 +183,6 @@ impl Registry {
         stale(taken_at) && stale(searched_at)
     }
 
-    /// Measures [`Registry::items`] with [`crate::scan`]. A scan that runs to
-    /// the end becomes the last scan, in memory and in the data folder,
-    /// before `on_event` hears `Finished`. One that stops early keeps
-    /// nothing.
     pub fn scan(&self, on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
         let generation = self.generation.load(Ordering::SeqCst);
         let started = snapshot::now();
@@ -258,9 +217,8 @@ impl Registry {
         on_event(ScanEvent::Finished)
     }
 
-    /// Keeps `snapshot` as the last scan, unless a search or a cleanup
-    /// started or ended after its scan read `generation`: then what it
-    /// measured may be gone. Icons picked while the scan ran are kept too.
+    /// A search or cleanup that started or ended while the scan ran may have
+    /// removed what it measured, so that scan is not kept.
     fn keep(&self, mut snapshot: Snapshot, generation: u64) {
         let mut last_scan = self
             .last_scan
@@ -286,10 +244,8 @@ impl Registry {
         *last_scan = Some(snapshot);
     }
 
-    /// Drops the last scan, in memory and on disk, after a cleanup changed
-    /// the disk, and keeps a scan that is running from becoming the last one.
-    /// The next launch then scans, even if the rescan after the cleanup never
-    /// finishes.
+    /// A cleanup changed the disk, so the last scan goes from disk too: the next
+    /// launch then scans, even if the rescan after the cleanup never finishes.
     pub(crate) fn forget_last_scan(&self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         let mut last_scan = self
@@ -300,27 +256,16 @@ impl Registry {
         *last_scan = None;
     }
 
-    /// The worktrees of the last search, each with its verdict: whether
-    /// deleting it is safe.
-    ///
-    /// Slow: asks git about each worktree, and GitHub or Azure DevOps about
-    /// the pull request of each branch, over the network. Run it after
-    /// [`Registry::discover`], so the list shows before it ends.
     pub fn inspect(&self) -> Vec<Item> {
         self.discovery.inspect(self.platform(), &self.items())
     }
 
-    /// How to remove each worktree and each Docker item among `items` right
-    /// now, from a verdict made again for those items only and from what
-    /// Docker says now, or why Reclaim keeps it. Other items are not in the map.
     pub(crate) fn removals(&self, items: &[Item]) -> HashMap<ItemId, Result<Cleaning, String>> {
         let mut removals = self.discovery.removals(self.platform(), items);
         removals.extend(self.docker.cleanings(self.platform(), items));
         removals
     }
 
-    /// Starts the engine of the item with this id, if the item offers it,
-    /// and waits until Docker answers.
     pub fn start(&self, id: &ItemId) -> Result<(), String> {
         let item = self
             .find(id)
@@ -335,36 +280,20 @@ impl Registry {
             .flatten()
             .ok_or_else(|| format!("Reclaim cannot start {}.", item.name))?;
         docker::start(self.platform(), command)?;
-        // A search that began before the engine answered lists it as
-        // stopped. Waiting for it means the rescan after this starts anew.
         drop(self.searching.lock());
         Ok(())
     }
 
-    /// How many uncommitted changes the worktree at `path` has now, leaving
-    /// out the ones the catalog ignores. `None` if git cannot tell.
     pub(crate) fn changes(&self, path: &Path) -> Option<u64> {
         self.discovery.changes(self.platform(), path)
     }
 
-    /// Items from every provider and from the last search, one per folder:
-    /// when two list the same folder, the one that comes first wins. Then
-    /// what Docker held at the last search.
-    ///
-    /// Each item's `parent` is the nearest item whose folder holds it, or
-    /// for something inside Docker, the VM disk that holds it. Add sizes
-    /// only of items whose parent is not added too, so that no size counts
-    /// twice.
     pub fn items(&self) -> Vec<Item> {
         let mut items = self.merged(self.provided());
         items.extend(self.in_docker_now());
         items
     }
 
-    /// The item with this id, if a provider still lists it, or if the search
-    /// found it and its folder is still what the search found there. A
-    /// worktree whose folder is gone stays while its repo still lists it.
-    /// Docker items come from the last search; planning asks Docker again.
     pub fn find(&self, id: &ItemId) -> Option<Item> {
         if let Some(item) = self.in_docker_now().into_iter().find(|item| &item.id == id) {
             return Some(item);
@@ -378,20 +307,12 @@ impl Registry {
         (is_provided || self.discovery.confirm(self.platform(), &item)).then_some(item)
     }
 
-    /// The images inside the folder of the project, repo or worktree with
-    /// this id that the user can pick as its icon, as paths relative to it,
-    /// likely icons first.
     pub fn icon_candidates(&self, id: &ItemId) -> Result<Vec<String>, String> {
         let item = self.with_icon(id).ok_or(GONE)?;
         let ignored = git::ignored(Git::find(self.platform()).as_ref(), &item.path);
         Ok(self.discovery.icons().candidates(&item.path, &ignored))
     }
 
-    /// Makes `choice` the icon of the project, repo or worktree with this
-    /// id: an image inside its folder, or the logo of one of its frameworks
-    /// or languages. Keeps that choice in the data folder for later
-    /// searches. With `None`, forgets the choice. Returns the item's icon
-    /// now: the one picked, or else the one Reclaim finds.
     pub fn set_icon(
         &self,
         id: &ItemId,
@@ -441,18 +362,11 @@ impl Registry {
         Ok(icon)
     }
 
-    /// The bytes of `file`, an image inside the folder of the project, repo
-    /// or worktree with this id. `None` if there is no such item now, or if
-    /// Reclaim may not show that file.
     pub fn icon_file(&self, id: &ItemId, file: &str) -> Option<Icon> {
         let item = self.with_icon(id)?;
         Image::inside(&item.path, file)?.read()
     }
 
-    /// The icon of a project, repo or worktree: the one the user picked,
-    /// while it is still an image Reclaim may show or one of the item's
-    /// brands, or else an image Reclaim finds, or else the logo of its main
-    /// framework, or else of its main language.
     fn icon(&self, item: &Item, choices: &BTreeMap<PathBuf, Choice>) -> Option<IconSource> {
         let brands = icon::brands(item);
         let picked = choices
@@ -473,8 +387,6 @@ impl Registry {
             })
     }
 
-    /// The project, repo or worktree with this id from the last search, if
-    /// its folder is still what the search found there.
     fn with_icon(&self, id: &ItemId) -> Option<Item> {
         let item = self
             .discovered
@@ -488,7 +400,6 @@ impl Registry {
             .then_some(item)
     }
 
-    /// What Docker held at the last search.
     fn in_docker_now(&self) -> Vec<Item> {
         self.in_docker
             .read()
@@ -496,8 +407,6 @@ impl Registry {
             .clone()
     }
 
-    /// `provided` followed by what the last search found, one item per
-    /// folder, with parents linked.
     fn merged(&self, provided: Vec<Item>) -> Vec<Item> {
         let discovered = self
             .discovered
@@ -522,14 +431,11 @@ impl Registry {
     }
 }
 
-/// Why a command about an item fails when the item is gone.
 const GONE: &str = "This item no longer exists. Rescan and try again.";
 
-/// Sets each item's parent to the nearest item whose folder holds it.
 fn link_parents(items: &mut [Item]) {
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&a, &b| items[a].path.cmp(&items[b].path));
-    // The items whose folders hold the current one, outermost first.
     let mut open: Vec<usize> = Vec::new();
     for index in order {
         while open
@@ -820,7 +726,6 @@ mod tests {
             registry.discover();
         });
 
-        // One search: the repo's three facts and the list of its files.
         assert_eq!(fs::read_to_string(&calls).unwrap().lines().count(), 4);
         assert_eq!(registry.items().len(), 1);
     }
@@ -1005,7 +910,6 @@ mod tests {
         assert_eq!(item.icon, image("docs/shot.png"));
     }
 
-    /// A repo at `code/app` holding these files, and its id.
     fn repo_with(platform: &FakePlatform, files: &[&str]) -> (PathBuf, ItemId) {
         let repo = platform.root.join("code/app");
         fs::create_dir_all(repo.join(".git")).unwrap();

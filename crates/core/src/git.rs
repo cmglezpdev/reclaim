@@ -8,11 +8,10 @@ use crate::forge::Remote;
 use crate::tool::{tail, user_command};
 use crate::{Fact, FactValue, Platform, ToolCommand, process};
 
-/// The longest one git command may take before Reclaim stops it.
 const GIT_TIME_LIMIT: Duration = Duration::from_secs(10);
 
-/// Variables that point git at a repo other than the one at `-C <path>`, as
-/// `git rev-parse --local-env-vars` lists them. The user's shell may set them.
+/// `git rev-parse --local-env-vars` lists these. The user's shell may set them, and each
+/// points git at a repo other than the one at `-C <path>`.
 const REPO_ENV: [&str; 15] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
@@ -31,25 +30,19 @@ const REPO_ENV: [&str; 15] = [
     "GIT_COMMON_DIR",
 ];
 
-/// The user's `git`. [`Git::ask`] asks it questions that change nothing;
-/// only [`Git::run`] changes a repo.
 pub(crate) struct Git<'a> {
     executable: PathBuf,
     platform: &'a dyn Platform,
 }
 
-/// What git answered: what it printed, or that it said no.
 pub(crate) enum Answer {
     Yes(String),
     No,
 }
 
 impl<'a> Git<'a> {
-    /// The user's `git`, if it is in their `PATH` and can run.
-    ///
-    /// On macOS `/usr/bin/git` only hands over to the Command Line Tools.
-    /// Without them it opens a dialog that offers to install them, so it
-    /// counts only when `xcode-select -p` finds a developer folder.
+    /// On macOS `/usr/bin/git` without the Command Line Tools opens a dialog that offers to
+    /// install them, so it counts only when `xcode-select -p` finds a developer folder.
     pub(crate) fn find(platform: &'a dyn Platform) -> Option<Self> {
         let git = ToolCommand::try_from(vec!["git".to_owned()]).expect("git is a program name");
         let executable = git.find(platform)?;
@@ -65,13 +58,8 @@ impl<'a> Git<'a> {
         })
     }
 
-    /// Runs git in the checkout at `path`. `None` if git failed or took too long.
-    ///
-    /// Exit code 1 is git's way to say "no" to a question, such as "is there a
-    /// remote?". `--no-optional-locks` keeps git from writing anything.
-    /// `log.showSignature=false` and `core.fsmonitor=false` keep `git log` and
-    /// `git status` from running the signature program or the file monitor
-    /// hook that the repo's own config may name.
+    /// Exit code 1 is git's way to say "no" to a question. `--no-optional-locks` keeps git
+    /// from writing; `log.showSignature=false` from running a signature program the repo names.
     pub(crate) fn ask(&self, path: &Path, args: &[&str]) -> Option<Answer> {
         let finished = process::run(
             self.command(path)
@@ -91,10 +79,6 @@ impl<'a> Git<'a> {
         }
     }
 
-    /// Runs git in the checkout at `path` to change it, with `env` added to
-    /// the user's environment, and stops it after `limit`.
-    ///
-    /// Returns what it printed, or why it failed.
     pub(crate) fn run(
         &self,
         path: &Path,
@@ -117,8 +101,7 @@ impl<'a> Git<'a> {
         Err(format!("{command} failed: {}", tail(stderr.trim(), 500)))
     }
 
-    /// Git in the checkout at `path`, never in a repo the user's shell names,
-    /// and without the file monitor hook the repo's own config may name.
+    /// Never a repo the user's shell names, nor the file monitor hook the repo's config names.
     fn command(&self, path: &Path) -> Command {
         let mut command = user_command(&self.executable, self.platform);
         for name in REPO_ENV {
@@ -133,13 +116,7 @@ impl<'a> Git<'a> {
     }
 }
 
-/// The newest commit on any local branch or the checked-out commit, the
-/// remotes and the current branch of the checkout at `path`.
-///
-/// `--ignore-missing` lets `git log` ask for `HEAD` in a repo with no commits
-/// yet, where `HEAD` names nothing.
-///
-/// Each fact is "Unknown" when git is missing or cannot answer.
+/// `--ignore-missing` lets `git log` ask for `HEAD` in a repo with no commits yet.
 pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
     let ask = |args: &[&str]| git.and_then(|git| git.ask(path, args));
     let last_commit = match ask(&[
@@ -172,15 +149,12 @@ pub(crate) fn facts(git: Option<&Git>, path: &Path) -> Vec<Fact> {
     .collect()
 }
 
-/// What is checked out in a checkout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Head {
     Branch(String),
-    /// A commit, not a branch.
     Detached,
 }
 
-/// What is checked out at `path`, or `None` if git cannot tell.
 pub(crate) fn head(git: Option<&Git>, path: &Path) -> Option<Head> {
     match git?.ask(path, &["symbolic-ref", "--quiet", "--short", "HEAD"])? {
         Answer::Yes(branch) => Some(Head::Branch(branch)),
@@ -188,7 +162,6 @@ pub(crate) fn head(git: Option<&Git>, path: &Path) -> Option<Head> {
     }
 }
 
-/// The branch checked out at `path`.
 pub(crate) fn branch(git: Option<&Git>, path: &Path) -> String {
     match head(git, path) {
         Some(Head::Branch(branch)) => branch,
@@ -197,10 +170,6 @@ pub(crate) fn branch(git: Option<&Git>, path: &Path) -> String {
     }
 }
 
-/// The files and folders on disk inside the checkout at `path` that its
-/// `.gitignore` files leave out, such as a build's `dist`, as paths relative
-/// to it. A folder ends in `/` and stands for all it holds. Empty without git
-/// or outside a checkout.
 pub(crate) fn ignored(git: Option<&Git>, path: &Path) -> HashSet<String> {
     let list = git.and_then(|git| {
         git.ask(
@@ -235,7 +204,6 @@ fn has_developer_tools() -> bool {
     .is_ok_and(|finished| finished.status.success())
 }
 
-/// The hosts of the remote URLs in `git config --get-regexp` output, each once.
 fn remote_hosts(lines: &str) -> String {
     let mut hosts: Vec<String> = Vec::new();
     for (_, url) in lines.lines().filter_map(|line| line.split_once(' ')) {

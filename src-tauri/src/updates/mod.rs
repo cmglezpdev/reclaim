@@ -1,10 +1,3 @@
-//! Finds a newer Reclaim on the update feed, downloads it and installs it.
-//!
-//! Only Rust drives `tauri-plugin-updater`: the page gets no `updater:*`
-//! permission, and asks through the `check_for_update` and `install_update`
-//! commands. Each change of [`UpdateState`] reaches the page as an
-//! [`UpdateChanged`] event.
-
 mod errors;
 mod state;
 
@@ -24,56 +17,36 @@ use tauri_specta::Event;
 use errors::error_message;
 use state::{Release, UnsupportedReason, UpdateEvent, UpdateState, parse_release_notes};
 
-/// Points a release build at another feed, such as a local server, to test
-/// an update. Read only by a build with the `update-feed-override` feature,
-/// so a shipped copy ignores it. A value that is not a URL fails the check:
-/// it never falls back to the real feed.
 const FEED_OVERRIDE: &str = "RECLAIM_UPDATE_FEED";
 
-/// How long a check or a download may wait to connect, or for its next bytes,
-/// before it fails with an error the user can retry.
 const STALL_LIMIT: Duration = Duration::from_secs(60);
 
-/// How long after the last check the window gaining focus checks again.
 const FOCUS_CHECK_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
-/// How often the page hears about download progress.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
-/// How often an update that waits for cleanups looks again.
 const CLEANUP_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-/// Lets an update wait for running cleanups before it replaces the app.
-///
-/// Each cleanup holds it for reading while it runs. The install takes it for
-/// writing only once no cleanup runs, and never queues for it: a queued
-/// writer would block the next cleanup until the app restarts. A cleanup
-/// asked for during the install is refused.
+/// The install never queues for the write lock: a queued writer would block
+/// the next cleanup until the app restarts.
 #[derive(Default)]
 pub struct Cleanups(RwLock<()>);
 
-/// Why a cleanup did not start.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum CleanupRefused {
-    /// An update is replacing the app, which then restarts.
     UpdateInstalling,
 }
 
 impl Cleanups {
-    /// Marks a cleanup as running until the guard is dropped, unless an
-    /// update is being installed.
     pub fn start(&self) -> Result<RwLockReadGuard<'_, ()>, CleanupRefused> {
         match self.0.try_read() {
             Ok(guard) => Ok(guard),
-            // The lock guards no data, so a panic while it was held broke nothing.
             Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
             Err(TryLockError::WouldBlock) => Err(CleanupRefused::UpdateInstalling),
         }
     }
 
-    /// Takes the lock for the install, and calls `on_wait` once if a cleanup
-    /// is running. Blocks until no cleanup runs.
     fn wait_until_idle(&self, on_wait: impl FnOnce()) -> RwLockWriteGuard<'_, ()> {
         let mut on_wait = Some(on_wait);
         loop {
@@ -91,7 +64,6 @@ impl Cleanups {
     }
 }
 
-/// What `get_update` returns: the state, and the version that is running.
 #[derive(Debug, Clone, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateSnapshot {
@@ -99,24 +71,18 @@ pub struct UpdateSnapshot {
     pub version: String,
 }
 
-/// Sent to the page each time the update state changes.
 #[derive(Debug, Clone, Serialize, Type, tauri_specta::Event)]
 pub struct UpdateChanged(pub UpdateState);
 
-/// The updater's managed state.
 pub struct Updates(Mutex<Inner>);
 
 struct Inner {
     state: UpdateState,
-    /// When the last check started, for the check on focus.
     last_check: Option<Instant>,
-    /// The plugin's handle on the release the last check found, kept to
-    /// download it. The downloaded bytes stay on the install task.
     update: Option<Update>,
 }
 
 impl Updates {
-    /// Whether this copy can update itself, read once at start.
     pub fn new() -> Self {
         Self(Mutex::new(Inner {
             state: support(),
@@ -130,9 +96,6 @@ impl Updates {
     }
 }
 
-/// Lets a test build reach a plain `http` feed when `RECLAIM_UPDATE_FEED`
-/// is set, so an update can be tested against a local server. The real feed
-/// is `https`, and without the override nothing changes.
 pub fn allow_insecure_feed_override(context: &mut tauri::Context) {
     if feed_override().is_none() {
         return;
@@ -147,7 +110,6 @@ pub fn allow_insecure_feed_override(context: &mut tauri::Context) {
     }
 }
 
-/// The state and the running version, for the page when it loads.
 pub fn snapshot(app: &AppHandle) -> UpdateSnapshot {
     UpdateSnapshot {
         state: app.state::<Updates>().lock().state.clone(),
@@ -155,8 +117,6 @@ pub fn snapshot(app: &AppHandle) -> UpdateSnapshot {
     }
 }
 
-/// Checks the feed for a newer version, unless a check, a download or an
-/// install is already running.
 pub fn check(app: &AppHandle) {
     if !dispatch(app, UpdateEvent::Check) {
         return;
@@ -189,8 +149,6 @@ pub fn check(app: &AppHandle) {
     });
 }
 
-/// Checks again when the window gains focus and the last check started at
-/// least ten minutes ago.
 pub fn check_if_stale(app: &AppHandle) {
     let stale = app
         .state::<Updates>()
@@ -202,8 +160,6 @@ pub fn check_if_stale(app: &AppHandle) {
     }
 }
 
-/// Downloads the release the last check found, then replaces the app and
-/// restarts it once no cleanup is running.
 pub fn install(app: &AppHandle) {
     let Some(update) = app.state::<Updates>().lock().update.clone() else {
         return;
@@ -245,12 +201,9 @@ pub fn install(app: &AppHandle) {
     });
 }
 
-/// Waits for any running cleanup, replaces the app with the downloaded one,
-/// and restarts it. Blocks, so it runs on a thread of its own.
 fn install_when_idle(app: &AppHandle, update: &Update, bytes: &[u8]) {
     let cleanups = app.state::<Cleanups>();
     let mut waited = false;
-    // Held until the app restarts, or until the install fails.
     let _no_cleanup = cleanups.wait_until_idle(|| {
         waited = true;
         dispatch(app, UpdateEvent::Downloaded { busy: true });
@@ -264,8 +217,6 @@ fn install_when_idle(app: &AppHandle, update: &Update, bytes: &[u8]) {
         },
     );
 
-    // On macOS, `install` swaps the new bundle in with one rename, and asks
-    // for an administrator password when the user cannot write there.
     match update.install(bytes) {
         Ok(()) => app.restart(),
         Err(error) => {
@@ -279,9 +230,8 @@ fn install_when_idle(app: &AppHandle, update: &Update, bytes: &[u8]) {
     }
 }
 
-/// The feed `RECLAIM_UPDATE_FEED` names, in a build with the
-/// `update-feed-override` feature. Any process that can set the app's
-/// environment could otherwise point a shipped copy at a feed of its own.
+/// Gated by a feature: any process that can set the app's environment could
+/// otherwise point a shipped copy at a feed of its own.
 fn feed_override() -> Option<OsString> {
     if cfg!(feature = "update-feed-override") {
         std::env::var_os(FEED_OVERRIDE)
@@ -290,8 +240,6 @@ fn feed_override() -> Option<OsString> {
     }
 }
 
-/// Builds an updater for the configured feed, or for `RECLAIM_UPDATE_FEED`
-/// in a test build, and checks it.
 async fn find_update(app: &AppHandle) -> tauri_plugin_updater::Result<Option<Update>> {
     let mut builder = app
         .updater_builder()
@@ -309,8 +257,6 @@ async fn find_update(app: &AppHandle) -> tauri_plugin_updater::Result<Option<Upd
     builder.build()?.check().await
 }
 
-/// Applies `event` and sends the new state to the page. Returns whether the
-/// event applied.
 fn dispatch(app: &AppHandle, event: UpdateEvent) -> bool {
     let updates = app.state::<Updates>();
     let mut inner = updates.lock();
@@ -318,20 +264,16 @@ fn dispatch(app: &AppHandle, event: UpdateEvent) -> bool {
         return false;
     };
     inner.state = next.clone();
-    // Sent while the lock is held, so the page gets the states in order.
-    // Sending fails only once the app is shutting down.
     let _ = UpdateChanged(next).emit(app);
     true
 }
 
-/// Whether this copy of Reclaim can replace itself.
 fn support() -> UpdateState {
     if cfg!(debug_assertions) {
         return UpdateState::Unsupported {
             reason: UnsupportedReason::Development,
         };
     }
-    // The executable is `Reclaim.app/Contents/MacOS/reclaim`.
     let bundle = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.ancestors().nth(3).map(Path::to_path_buf));

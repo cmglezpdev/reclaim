@@ -24,11 +24,6 @@ import {
   updateTooltip,
 } from "@/lib/update";
 
-/**
- * The update icon in the top bar, next to Rescan. It checks on click and says when it
- * last checked. Once there is a release or an error, it opens a popover
- * instead.
- */
 export function UpdateButton() {
   const { snapshot, confirmed, check, install } = useUpdate();
   const [now, setNow] = useState(Date.now);

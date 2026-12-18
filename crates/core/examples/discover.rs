@@ -1,9 +1,3 @@
-//! Searches this Mac's home folder for repos, worktrees and projects and lists
-//! them, with how long the search took. Touches nothing: git is only asked
-//! questions.
-//!
-//! Run with `cargo run --release -p reclaim-core --example discover`.
-
 use std::time::Instant;
 
 use reclaim_core::{FactValue, Registry, Section};

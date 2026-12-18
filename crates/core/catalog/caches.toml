@@ -1,27 +1,3 @@
-# Caches that tools keep and can recreate. Each [[cache]] becomes one item in Caches,
-# listed only when its folder exists and is not, nor holds, a folder with the user's files
-# or one other apps share, such as the home folder, ~/Downloads or ~/Library/Caches.
-#
-# id           The item's kind. Unique.
-# name, tool   What the app shows.
-# regenerates  How the cache comes back after cleaning.
-# risk         "low", "medium" or "high".
-# locate       Optional. A command that prints where the cache is. Reclaim asks it once,
-#              when the tool is installed, and adds `subfolder` to what it prints. When
-#              the tool answers, its answer is the only place Reclaim looks. When it
-#              prints no absolute path, such as `off`, the tool keeps no cache.
-# paths.<os>   Where the cache is by default, tried in order when the tool is missing,
-#              fails or takes too long.
-#              A path starts with `/`, `~/` (the home folder) or `$VAR/` (an environment
-#              variable that must be set). <os> is a platform id: "macos" (later "linux",
-#              "windows").
-# clean        Optional, and only with `locate`. The tool's own clean command. Reclaim runs
-#              it only when the tool said where its cache is. When the tool is missing,
-#              cleaning deletes what it left behind; when it fails, Reclaim cleans nothing.
-#              Without it, cleaning deletes the folder.
-#
-# Commands name a program and its arguments. They never run through a shell.
-
 [[cache]]
 id = "npm"
 name = "npm cache"
@@ -32,8 +8,7 @@ locate = { command = ["npm", "config", "get", "cache"], subfolder = "_cacache" }
 paths.macos = ["~/.npm/_cacache"]
 clean = ["npm", "cache", "clean", "--force"]
 
-# pnpm keeps one store per format (v3, v10, v11…). Only pnpm knows which one it uses;
-# the others wait for the versions stage.
+# pnpm keeps one store per format (v3, v10, v11…), and only pnpm knows which one it uses.
 [[cache]]
 id = "pnpm-store"
 name = "pnpm store"

@@ -1,0 +1,5 @@
+disallowed-methods = [
+  { path = "std::process::Command::spawn", reason = "run programs through `process::run`: no input, a process group of its own, and a time limit" },
+  { path = "std::process::Command::output", reason = "run programs through `process::run`: no input, a process group of its own, and a time limit" },
+  { path = "std::process::Command::status", reason = "run programs through `process::run`: no input, a process group of its own, and a time limit" },
+]

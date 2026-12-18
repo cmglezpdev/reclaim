@@ -1,8 +1,6 @@
-# Private for now: research, plans and icon proposals.
-# Only the ADRs and the architecture document in docs/ are public.
+# docs/ holds private research and plans. Only the ADRs are public.
 /docs/*
 !/docs/adr/
-!/docs/architecture.md
 /assets/
 
 # Rust

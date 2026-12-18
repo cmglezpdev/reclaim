@@ -2,7 +2,6 @@ import type { Fact } from "@/bindings";
 
 const units = ["B", "KB", "MB", "GB", "TB"];
 
-/** Bytes as whole numbers; other units with one decimal below 100. */
 function rounded(value: number, unit: number) {
   const oneDecimal = value.toFixed(1);
   return unit === 0 || Number(oneDecimal) >= 100
@@ -10,7 +9,7 @@ function rounded(value: number, unit: number) {
     : oneDecimal;
 }
 
-/** Formats a size with decimal units (1 GB = 10^9 bytes), as Finder does. */
+/** Decimal units (1 GB = 10^9 bytes), as Finder does. */
 export function formatBytes(bytes: number) {
   let value = bytes;
   let unit = 0;
@@ -34,7 +33,6 @@ export function formatFact(fact: Fact) {
 
 const relative = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 
-/** How long ago a moment was, such as "just now", "3 hours ago" or "3 months ago". */
 export function formatAge(seconds: number, now = Date.now()) {
   const elapsed = Math.max(0, now / 1000 - seconds);
   if (elapsed < 60) return "just now";

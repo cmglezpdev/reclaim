@@ -61,7 +61,6 @@ export function ItemDetails({
   onStarted: (id: ItemId) => void;
   onIconChanged: (id: ItemId, icon: IconSource | null) => void;
 }) {
-  // One sheet shows every item, so the error remembers which item it belongs to.
   const [error, setError] = useState<{
     id: ItemId;
     message: string;

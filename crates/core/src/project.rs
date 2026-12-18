@@ -1,6 +1,3 @@
-//! Deleting a whole project or repo folder, the user's own work included,
-//! when the user asks for that folder.
-
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -10,18 +7,13 @@ use crate::git::{Answer, Git};
 use crate::worktree::{self, Facts};
 use crate::{Item, Risk, StepAction};
 
-/// What a plan always says about deleting a whole project.
 pub(crate) const GONE_FOR_GOOD: &str = "Reclaim deletes the whole folder, your own files \
      included. It skips the Trash, so Reclaim cannot bring it back.";
 
-/// Whether items of this kind are whole projects: a folder of the user's
-/// work, or a git repo.
 pub(crate) fn is_whole(kind: &str) -> bool {
     matches!(kind, "project" | "git-repo")
 }
 
-/// How to delete the project `item` whole, or why Reclaim keeps it. The
-/// notes say what of the user's work only this folder holds.
 pub(crate) fn deletion(facts: &Facts, git: Option<&Git>, item: &Item) -> Result<Cleaning, String> {
     let mut notes = vec![GONE_FOR_GOOD.to_owned()];
     if item.kind == "git-repo" {
@@ -37,9 +29,6 @@ pub(crate) fn deletion(facts: &Facts, git: Option<&Git>, item: &Item) -> Result<
     })
 }
 
-/// Fails when the repo at `repo` has linked worktrees: they keep their
-/// commits in its git folder, so deleting it would lose them. A record whose
-/// worktree folder is gone counts too, until git prunes it.
 fn check_worktrees(repo: &Path) -> Result<(), String> {
     let unreadable = "Reclaim could not read whether worktrees use it, so it keeps it.";
     let git_dir = worktree::git_dir(repo).ok_or(unreadable)?;
@@ -56,10 +45,6 @@ fn check_worktrees(repo: &Path) -> Result<(), String> {
     }
 }
 
-/// Notes on the work in the repo at `repo` that no remote holds: uncommitted
-/// changes, commits on no remote, and stashes. Only counts above zero get a
-/// note. When git cannot answer, one note says so.
-///
 /// `--ignore-missing` lets a repo with no commits, or with no stash, count
 /// zero instead of failing.
 fn unsaved_work(facts: &Facts, git: Option<&Git>, repo: &Path) -> Vec<String> {
@@ -140,7 +125,6 @@ mod tests {
         fs::write(path, text).unwrap();
     }
 
-    /// A repo at `path` in the home folder with one commit.
     fn repo(platform: &FakePlatform, path: &str) -> PathBuf {
         let repo = platform.root.join(path);
         write(&repo.join("readme.md"), "first\n");
@@ -150,7 +134,6 @@ mod tests {
         repo
     }
 
-    /// What the user approves when they press the button under `plan`.
     fn approve(plan: &Plan) -> Vec<Approved> {
         plan.steps
             .iter()

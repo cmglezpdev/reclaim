@@ -1,10 +1,3 @@
-//! Lists every item on this Mac, the repos, worktrees and projects of the home
-//! folder included, and plans cleaning each one. Touches nothing.
-//!
-//! Run with `cargo run --release -p reclaim-core --example plan`.
-//! Prefix it with `env -i HOME="$HOME" SHELL="$SHELL"` to see what an app
-//! opened from the Finder finds.
-
 use std::time::Instant;
 
 use reclaim_core::{Registry, StepAction, plan};

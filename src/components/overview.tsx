@@ -32,10 +32,8 @@ import { kindIcon, projectKinds } from "@/lib/icons";
 import { cleanable, outermost, parentsOf, ready } from "@/lib/items";
 import { kindLabel } from "@/lib/kinds";
 
-/** The items of one kind, and what they add up to. */
 type KindGroup = { kind: string; items: Item[]; size: number };
 
-/** `list` split by kind, biggest kind first. */
 function byKind(list: Item[], sizeOf: (item: Item) => number): KindGroup[] {
   const groups = new Map<string, Item[]>();
   for (const item of list) {
@@ -52,7 +50,6 @@ function byKind(list: Item[], sizeOf: (item: Item) => number): KindGroup[] {
     .sort((a, b) => b.size - a.size);
 }
 
-/** How many of `items` each section holds, most first. */
 function sectionCounts(items: Item[]) {
   const counts = new Map<Section, number>();
   for (const item of items) {
@@ -61,7 +58,6 @@ function sectionCounts(items: Item[]) {
   return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
-/** Where `items` are, such as "12 in Worktrees · 3 in Projects". */
 function whereText(items: Item[]) {
   return sectionCounts(items)
     .map(
@@ -74,14 +70,8 @@ function percent(part: number, whole: number) {
   return whole > 0 ? (part / whole) * 100 : 0;
 }
 
-/** Kinds past this many fold into one row. */
 const shownKinds = 8;
 
-/**
- * How the measured space splits into what can go now, what needs a look and
- * what stays; what can go and what needs a look, each by kind; and the
- * biggest items.
- */
 export function Overview({
   items,
   measurements,
@@ -354,7 +344,7 @@ export function Overview({
                       onSelect={onSelect}
                       empty={
                         projectKinds.has(item.kind)
-                          ? `Reclaim never deletes a project itself. Open it in ${viewTitles[item.section]} to clean what is inside.`
+                          ? `Open it in ${viewTitles[item.section]} to clean what is inside, or to delete the whole project.`
                           : "Nothing here can be cleaned."
                       }
                     />
@@ -407,7 +397,6 @@ export function Overview({
   );
 }
 
-/** A kind's icon and name, with where its items are under it. */
 function KindName({
   kind,
   label,
@@ -430,7 +419,6 @@ function KindName({
   );
 }
 
-/** One kind that can go: a box for all of its items, where they are, and their size. */
 function KindRow({
   kind,
   label,

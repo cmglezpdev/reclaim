@@ -10,19 +10,14 @@ use crate::detect::NamePattern;
 use crate::stack::{FRAMEWORKS, LANGUAGES, Stack};
 use crate::{FactValue, Item};
 
-/// What stands for a project, repo or worktree in the app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum IconSource {
-    /// An image inside its folder, as a path relative to it.
     Image { file: String },
-    /// The logo of one of its frameworks or languages, by the name its
-    /// facts give, such as `Next.js` or `Terraform`.
     Brand { name: String },
 }
 
-/// A choice as `icons.json` keeps it. Before brands, a choice was the
-/// image's path alone.
+/// Before brands, a choice was the image's path alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum Choice {
@@ -39,8 +34,6 @@ impl Choice {
     }
 }
 
-/// The frameworks of an item, main one first, then its languages, most
-/// files first: the brands that can stand for it.
 pub(crate) fn brands(item: &Item) -> Vec<&str> {
     [FRAMEWORKS, LANGUAGES]
         .iter()
@@ -53,21 +46,14 @@ pub(crate) fn brands(item: &Item) -> Vec<&str> {
         .collect()
 }
 
-/// The file in the platform's data folder that keeps the icon the user
-/// picked for each folder.
 const CHOICES_FILE: &str = "icons.json";
 
-/// The largest file Reclaim shows as an icon.
 const MAX_BYTES: u64 = 1024 * 1024;
 
-/// How deep [`Catalog::candidates`] looks inside a folder.
 const CANDIDATE_DEPTH: usize = 6;
 
-/// How many images [`Catalog::candidates`] returns at most.
 const MAX_CANDIDATES: usize = 300;
 
-/// Whether items of this kind can have an icon: folders of projects, repos
-/// and worktrees that exist.
 pub(crate) fn has_icon(kind: &str) -> bool {
     matches!(
         kind,
@@ -75,14 +61,10 @@ pub(crate) fn has_icon(kind: &str) -> bool {
     )
 }
 
-/// Where Reclaim looks for icons, from `catalog/stack.toml`.
 #[derive(Debug, Default)]
 pub(crate) struct Catalog {
-    /// Files to try for each framework and language, such as `Next.js`.
     by_kind: HashMap<String, Vec<String>>,
-    /// Files to try after those of the item's frameworks and languages.
     common: Vec<String>,
-    /// Folders the user's own images are never in, such as `node_modules`.
     skip: Vec<NamePattern>,
 }
 
@@ -102,14 +84,11 @@ impl Catalog {
         }
     }
 
-    /// Every file the catalog names, to check them.
     #[cfg(test)]
     pub(crate) fn files(&self) -> impl Iterator<Item = &String> {
         self.by_kind.values().flatten().chain(&self.common)
     }
 
-    /// The first file the catalog names for the item's frameworks, then its
-    /// languages, then any project, that is an image Reclaim may show.
     pub(crate) fn detect(&self, item: &Item) -> Option<String> {
         brands(item)
             .into_iter()
@@ -120,9 +99,6 @@ impl Catalog {
             .find(|file| Image::inside(&item.path, file).is_some())
     }
 
-    /// The files inside `folder` that `pattern` names, such as
-    /// `apps/*/public/favicon.svg`, where a `*` part stands for any folder
-    /// there but those the catalog skips, by name.
     fn expand(&self, folder: &Path, pattern: &str) -> Vec<String> {
         let mut found = vec![String::new()];
         let mut parts = pattern.split('/').peekable();
@@ -160,15 +136,6 @@ impl Catalog {
         found
     }
 
-    /// The images inside `folder` the user can pick as its icon, as paths
-    /// relative to it, likely icons first: names with `icon` or `logo`,
-    /// then the shallower ones, then by path.
-    ///
-    /// Looks [`CANDIDATE_DEPTH`] folders deep and keeps the first
-    /// [`MAX_CANDIDATES`] images it sees, shallower first. Never follows a
-    /// link, enters a folder the catalog skips or lists what is in
-    /// `ignored`: paths relative to `folder` that its `.gitignore` files
-    /// leave out, such as a build's `dist/`, which copies the real images.
     pub(crate) fn candidates(&self, folder: &Path, ignored: &HashSet<String>) -> Vec<String> {
         let mut found = Vec::new();
         let mut queue = VecDeque::from([(folder.to_owned(), String::new(), 0)]);
@@ -188,8 +155,6 @@ impl Catalog {
                 };
                 let relative = format!("{prefix}{text}");
                 if kind.is_dir() {
-                    // A folder with its own `.git` is a nested repo or worktree,
-                    // with its own icon and often a copy of the same images.
                     if depth < CANDIDATE_DEPTH
                         && !self.skip.iter().any(|skip| skip.matches(&name))
                         && !ignored.contains(&format!("{relative}/"))
@@ -219,20 +184,12 @@ impl Catalog {
     }
 }
 
-/// An image file Reclaim may show as the icon of a folder.
 pub(crate) struct Image {
-    /// Its real path, with no link in it.
     path: PathBuf,
     format: Format,
 }
 
 impl Image {
-    /// The image `file` names inside `folder`, if Reclaim may show it:
-    /// `file` is a relative path that never goes up, and the real file it
-    /// leads to, links followed, is inside the real `folder`, is a regular
-    /// file of at most 1 MB that is not empty, and ends in the extension of
-    /// an image format.
-    ///
     /// `file` comes from the page or from the user's own files, so this is
     /// the one check before Reclaim reads it.
     pub(crate) fn inside(folder: &Path, file: &str) -> Option<Self> {
@@ -253,7 +210,6 @@ impl Image {
             .then_some(Self { path, format })
     }
 
-    /// Its bytes, unless it grew past the limit since it was checked.
     pub(crate) fn read(&self) -> Option<Icon> {
         let mut bytes = Vec::new();
         File::open(&self.path)
@@ -268,11 +224,9 @@ impl Image {
     }
 }
 
-/// An icon's file, read for the page.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Icon {
     pub bytes: Vec<u8>,
-    /// Its media type, such as `image/png`.
     pub content_type: &'static str,
 }
 
@@ -282,7 +236,6 @@ impl Icon {
     }
 }
 
-/// An image format Reclaim shows, known by its file extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Format {
     Svg,
@@ -319,8 +272,6 @@ impl Format {
     }
 }
 
-/// The icon the user picked for each folder, kept in `data`. Empty when
-/// there is none, or when the file cannot be read.
 pub(crate) fn choices(data: &Path) -> BTreeMap<PathBuf, Choice> {
     fs::read(data.join(CHOICES_FILE))
         .ok()
@@ -328,9 +279,6 @@ pub(crate) fn choices(data: &Path) -> BTreeMap<PathBuf, Choice> {
         .unwrap_or_default()
 }
 
-/// Keeps `choice` as the icon the user picked for `folder`, or forgets the
-/// choice with `None`. Replaces the file in one step, so a reader never sees
-/// half of it.
 pub(crate) fn choose(data: &Path, folder: &Path, choice: Option<&IconSource>) -> io::Result<()> {
     let mut choices = choices(data);
     match choice {
@@ -521,7 +469,6 @@ mod tests {
             let plain = Path::new(file)
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)));
-            // A `*` stands for a whole folder, never for part of a name.
             let stars = file
                 .split('/')
                 .all(|part| part == "*" || !part.contains('*'));

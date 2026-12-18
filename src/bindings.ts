@@ -6,87 +6,23 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	/**
-	 * Searches the home folder for repos, worktrees and projects again, then
-	 * returns every item the engine knows about.
-	 * 
-	 * Runs off the main thread: the search takes a second or more, and the
-	 * first call asks the user's shell and tools where their caches are.
-	 */
 	listItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("list_items", undefined, options),
-	/**
-	 * The last scan that measured every item, kept from an earlier launch or
-	 * from a scan since, if any, and whether to scan again: whether neither it
-	 * nor a search happened today.
-	 */
 	lastScan: (options?: InvokeOptions) => __TAURI_INVOKE<LastScan>("last_scan", undefined, options),
-	/** Whether to scan again, as `last_scan` says, without sending the scan. */
 	scanDue: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("scan_due", undefined, options),
-	/**
-	 * Checks whether each worktree of the last search is safe to delete, and
-	 * returns those worktrees with their verdicts.
-	 * 
-	 * Runs off the main thread and after `list_items`, so the list shows first:
-	 * it asks GitHub or Azure DevOps about each branch over the network.
-	 */
 	inspectItems: (options?: InvokeOptions) => __TAURI_INVOKE<Item[]>("inspect_items", undefined, options),
-	/**
-	 * Measures every item on a background thread and streams what it finds.
-	 * 
-	 * Returns at once; the last event on `on_event` is `finished`. The scan stops
-	 * early, without `finished`, when a newer scan starts, and then it keeps
-	 * nothing. A scan that finishes becomes the last scan before `finished` goes
-	 * out.
-	 */
 	measureItems: (onEvent: Channel<ScanEvent>, options?: InvokeOptions) => __TAURI_INVOKE<void>("measure_items", { onEvent }, options),
-	/** Shows the item in Finder. */
 	revealItem: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_item", { id }, options),
-	/**
-	 * The images inside the item's folder that the user can pick as its icon,
-	 * as paths relative to that folder, likely icons first.
-	 */
 	iconCandidates: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("icon_candidates", { id }, options),
-	/**
-	 * Makes `choice`, an image inside the item's folder or the logo of one of
-	 * its frameworks or languages, the item's icon, or goes back to the icon
-	 * Reclaim finds with `null`. Returns the new icon.
-	 */
 	setIcon: (id: ItemId, choice: IconSource | null, options?: InvokeOptions) => __TAURI_INVOKE<IconSource | null>("set_icon", { id, choice }, options),
-	/**
-	 * Starts the Docker engine of the item and waits until Docker answers.
-	 * 
-	 * Runs only when the user clicks Start: listing never starts an engine.
-	 */
 	startEngine: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("start_engine", { id }, options),
-	/**
-	 * Plans cleaning the items: what would go, how much it could free, at what risk.
-	 * 
-	 * Touches nothing. Runs off the main thread because it measures each item.
-	 */
 	planActions: (ids: ItemId[], options?: InvokeOptions) => __TAURI_INVOKE<Plan>("plan_actions", { ids }, options),
 	/**
-	 * Plans the approved items again from their ids, re-checks each one and
-	 * cleans it.
-	 * 
 	 * Never trusts a plan from the page: it takes only ids, and what each item
 	 * was when the user reviewed the plan, to skip items that changed since.
-	 * 
-	 * An update that is ready to install waits until the cleanup ends. While an
-	 * update replaces the app, the cleanup is refused and nothing is cleaned.
 	 */
 	executePlan: (steps: Approved[], options?: InvokeOptions) => __TAURI_INVOKE<Outcome>("execute_plan", { steps }, options),
-	/** What the updater is doing, and the version that is running. */
 	getUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateSnapshot>("get_update", undefined, options),
-	/**
-	 * Checks the update feed for a newer version. Returns at once; the result
-	 * comes as an `UpdateChanged` event.
-	 */
 	checkForUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("check_for_update", undefined, options),
-	/**
-	 * Downloads the newer version the last check found, then installs it and
-	 * restarts Reclaim once no cleanup is running. Returns at once; progress
-	 * comes as `UpdateChanged` events.
-	 */
 	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("install_update", undefined, options),
 };
 
@@ -132,75 +68,41 @@ export const tauriEvents = {
 };
 
 /* Types */
-/**  An action the UI may offer for an item. */
-export type ActionKind = 
-/**  Show the item in Finder. */
-{ type: "reveal" } | { type: "delete" } | 
+export type ActionKind = { type: "reveal" } | { type: "delete" } | 
 /**
  *  Delete the whole folder, the user's own work included. Offered by the
  *  project's own Delete checkbox, never by a checkbox that selects junk.
  */
-{ type: "deleteProject" } | 
-/**  Run the tool's own clean command, which may clean only part of the folder. */
-{ type: "runTool"; command: ToolCommand; 
-/**  How to ask the tool which folder the command cleans. */
-locate: Locate } | 
-/**  It cannot be cleaned now, for this reason. A plan leaves it out with it. */
-{ type: "unavailable"; reason: string } | 
+{ type: "deleteProject" } | { type: "runTool"; command: ToolCommand; locate: Locate } | { type: "unavailable"; reason: string } | 
 /**  Remove a git worktree with git, so its repo forgets it too. */
 { type: "removeWorktree" } | 
 /**
  *  Remove it with the `docker` command, which refuses while a container
  *  uses it.
  */
-{ type: "docker" } | 
-/**
- *  Start the engine the item belongs to, so Reclaim can list what it
- *  holds. Only ever runs when the user asks.
- */
-{ type: "start"; command: ToolCommand };
+{ type: "docker" } | { type: "start"; command: ToolCommand };
 
-/**
- *  A step of a plan the user approved: its item, and what the plan said
- *  the item was and what the user should know about it.
- */
 export type Approved = {
 	id: ItemId,
 	identity?: string | null,
 	notes: string[],
 };
 
-/**
- *  What a worktree held, saved in its repo before Reclaim removed it: its
- *  uncommitted changes and new files on top of the commit it had checked out.
- */
 export type Backup = {
-	/**  The repo that keeps it. */
 	repo: string,
-	/**  Its ref, such as `refs/reclaim/backups/feature/2026-12-15-101500`. */
 	reference: string,
-	/**  Commands that bring the worktree back as it was. */
 	restore: string,
 };
 
-/**  A size on disk, in bytes. */
 export type Bytes = number;
 
-/**
- *  One thing Reclaim checked before calling an item safe to remove, such as
- *  "No uncommitted changes".
- */
 export type Check = {
 	safety: Safety,
 	text: string,
 };
 
-/**  Why a cleanup did not start. */
-export type CleanupRefused = 
-/**  An update is replacing the app, which then restarts. */
-{ type: "updateInstalling" };
+export type CleanupRefused = { type: "updateInstalling" };
 
-/**  A labeled piece of information about an item. */
 export type Fact = {
 	label: string,
 	value: FactValue,
@@ -208,81 +110,27 @@ export type Fact = {
 
 export type FactValue = ({ text: string }) & { bytes?: never } | ({ bytes: Bytes }) & { text?: never };
 
-/**  What stands for a project, repo or worktree in the app. */
-export type IconSource = 
-/**  An image inside its folder, as a path relative to it. */
-{ type: "image"; file: string } | 
-/**
- *  The logo of one of its frameworks or languages, by the name its
- *  facts give, such as `Next.js` or `Terraform`.
- */
-{ type: "brand"; name: string };
+export type IconSource = { type: "image"; file: string } | { type: "brand"; name: string };
 
-/**  Something the app shows: a folder, a cache, a repo, a Docker image. */
 export type Item = {
 	id: ItemId,
-	/**  What the item is, such as `user-caches`. */
 	kind: string,
 	name: string,
-	/**
-	 *  Where the item's bytes are on disk: its folder, or for something
-	 *  inside Docker, the disk file of Docker's VM.
-	 */
 	path: string,
-	/**
-	 *  What the item takes on disk, when its source knows better than a walk
-	 *  of `path`: Docker for its images, containers and volumes, the blocks
-	 *  a sparse VM disk really uses. The scan walks `path` only without it.
-	 */
 	size?: Bytes | null,
-	/**  Where the UI lists the item. */
 	section: Section,
 	risk: Risk,
 	facts: Fact[],
-	/**  What the UI may offer to do with the item. */
 	actions: ActionKind[],
-	/**
-	 *  The nearest listed item whose folder holds this one, such as the repo
-	 *  around a nested repo. Its size already includes this item's size.
-	 */
 	parent?: ItemId | null,
-	/**
-	 *  When the user last changed the work the item belongs to, if Reclaim
-	 *  knows: the newest file of its project, repos inside it included,
-	 *  leaving out build junk and the folders the search skips.
-	 */
 	lastChange?: Timestamp | null,
-	/**
-	 *  What the UI lists the item under, together with the other items of
-	 *  the same group, such as the folder of the repo a worktree belongs to.
-	 *  The repo can be anywhere, or gone.
-	 */
 	group?: string | null,
-	/**
-	 *  Whether removing the item loses nothing the user could want, once
-	 *  Reclaim has checked. `None` until it has, or if it never checks
-	 *  items of this kind.
-	 */
 	verdict?: Verdict | null,
-	/**
-	 *  What stands for the item: an image inside its folder or the logo of
-	 *  one of its frameworks or languages, that the user picked or that
-	 *  Reclaim found. Only folders of projects, repos and worktrees have one.
-	 */
 	icon?: IconSource | null,
 };
 
-/**
- *  Stable identity of an item, made from its kind and its path or name.
- * 
- *  The UI sends ids back to name items; it never sends paths.
- */
 export type ItemId = string;
 
-/**
- *  The last scan, if Reclaim kept one, and whether to scan again: whether
- *  neither it nor a search happened today.
- */
 export type LastScan = {
 	snapshot?: Snapshot | null,
 	stale: boolean,
@@ -293,16 +141,11 @@ export type LeftOut = {
 	reason: string,
 };
 
-/**
- *  How to ask a tool where its cache is: run `command` and take the folder
- *  it prints, or `subfolder` inside it.
- */
 export type Locate = {
 	command: ToolCommand,
 	subfolder?: string | null,
 };
 
-/**  The size the last scan measured for one item. */
 export type Measured = {
 	id: ItemId,
 	size: Bytes,
@@ -310,42 +153,25 @@ export type Measured = {
 	unreadable: number,
 };
 
-/**  One `### Title` of the release notes and its `* item` lines. */
 export type NoteSection = {
 	title: string,
 	items: string[],
 };
 
-/**  What running a plan did. */
 export type Outcome = {
 	steps: StepOutcome[],
-	/**  What the steps that ran held just before they ran. */
 	estimated: Bytes,
-	/**  The growth in free disk space while the steps ran. */
 	freed: Bytes,
 };
 
-/**  What cleaning some items would do. Making a plan touches nothing. */
 export type Plan = {
 	steps: PlanStep[],
-	/**  Items the plan leaves out, and why. */
 	leftOut: LeftOut[],
-	/**
-	 *  What the steps hold now, so the most the plan can free. A step inside
-	 *  another step's folder counts once, in the outer step.
-	 */
 	total: Bytes,
 };
 
-/**  Why no plan could be made for the items. */
-export type PlanError = 
-/**
- *  High-risk items are cleaned one at a time, never in bulk. Whole
- *  projects are the exception.
- */
-{ type: "bulkHighRisk"; names: string[] };
+export type PlanError = { type: "bulkHighRisk"; names: string[] };
 
-/**  One item and what the plan does to it. */
 export type PlanStep = {
 	id: ItemId,
 	kind: string,
@@ -354,152 +180,63 @@ export type PlanStep = {
 	action: StepAction,
 	size: Bytes,
 	risk: Risk,
-	/**
-	 *  What the item was when the plan was made, such as the branch and
-	 *  commit of a worktree. Running the plan skips the step when it changed.
-	 */
 	identity?: string | null,
-	/**
-	 *  What the user should know before the step runs, such as which files
-	 *  are lost for good.
-	 */
 	notes: string[],
 };
 
-/**  A newer version on the update feed, and what changed in it. */
 export type Release = {
 	version: string,
 	notes: NoteSection[],
 };
 
-/**  What a failed step can try again. */
 export type Retry = { kind: "check" } | { kind: "download"; release: Release };
 
-/**  How much the user could lose by removing an item. */
 export type Risk = "low" | "medium" | "high";
 
-/**  How safe removing an item is, from best to worst. */
 export type Safety = "safe" | 
 /**  Reclaim could not check, so it keeps the item. */
 "unknown" | "notSafe";
 
-/**  What a scan reports while it measures items. */
-export type ScanEvent = 
-/**  The item is being measured and has this much so far. */
-{ type: "progress"; id: ItemId; size: Bytes; files: number } | { type: "measured"; id: ItemId; size: Bytes; files: number; unreadable: number } | 
-/**  Every item has been measured. */
-{ type: "finished" };
+export type ScanEvent = { type: "progress"; id: ItemId; size: Bytes; files: number } | { type: "measured"; id: ItemId; size: Bytes; files: number; unreadable: number } | { type: "finished" };
 
-/**  Where the UI lists an item. A section is a filter over items, not a screen. */
 export type Section = "caches" | "projects" | "worktrees" | "docker";
 
-/**  What the last complete scan found: the items and the size of each. */
 export type Snapshot = {
 	takenAt: Timestamp,
 	items: Item[],
 	sizes: Measured[],
 };
 
-/**  How a step frees space. */
-export type StepAction = 
-/**  Delete the folder for good, without the Trash. */
-{ type: "delete" } | 
-/**  Run the tool's clean command. It may leave part of the folder. */
-{ type: "runTool"; command: ToolCommand; 
-/**  Where the plan found the program. */
-executable: string; 
+export type StepAction = { type: "delete" } | { type: "runTool"; command: ToolCommand; executable: string; locate: Locate } | { type: "removeWorktree"; repo: string; backup: boolean } | 
 /**
- *  How to ask the tool, right before the command runs, whether the
- *  folder is still its cache.
- */
-locate: Locate } | 
-/**
- *  Remove a worktree and the repo's record of it with
- *  `git worktree remove`. With `backup`, save what it holds in the repo
- *  first, then remove it even with changes.
- */
-{ type: "removeWorktree"; repo: string; backup: boolean } | 
-/**
- *  Drop the repo's record of a worktree whose folder is gone, with
- *  `git worktree remove`, which drops only this record where
+ *  Uses `git worktree remove`, which drops only this record, where
  *  `git worktree prune` would drop every stale one.
  */
-{ type: "pruneWorktree"; repo: string } | 
-/**
- *  Run a `docker` command that removes something inside Docker's VM.
- *  Docker refuses to remove what a container still uses.
- */
-{ type: "docker"; command: ToolCommand; 
-/**  Where the plan found `docker`. */
-executable: string };
+{ type: "pruneWorktree"; repo: string } | { type: "docker"; command: ToolCommand; executable: string };
 
 export type StepOutcome = {
 	id: ItemId,
 	result: StepResult,
-	/**  Where the step saved what the item held before it removed it. */
 	backup?: Backup | null,
 };
 
-export type StepResult = 
-/**  `freed` is measured from free disk space, not from the plan. */
-{ type: "done"; freed: Bytes } | 
-/**  Nothing was touched. */
-{ type: "skipped"; reason: string } | 
-/**  The step stopped partway after freeing `freed`. */
-{ type: "failed"; error: string; freed: Bytes };
+export type StepResult = { type: "done"; freed: Bytes } | { type: "skipped"; reason: string } | { type: "failed"; error: string; freed: Bytes };
 
-/**  A moment in time, in whole seconds since 1970-01-01 UTC. */
 export type Timestamp = number;
 
-/**
- *  A command-line tool and its arguments, such as `npm cache clean --force`.
- * 
- *  It names the program, never a path: Reclaim finds it in the user's `PATH`.
- *  Commands run directly, never through a shell.
- */
 export type ToolCommand = string[];
 
-/**  Why this copy of Reclaim cannot update itself. */
-export type UnsupportedReason = 
-/**  A debug build, run with `pnpm tauri dev`. */
-"development" | 
-/**
- *  macOS runs the app from a place the update cannot replace: a quarantined
- *  copy that macOS moved to a random read-only folder, or the disk image.
- */
-"readOnlyLocation";
+export type UnsupportedReason = "development" | "readOnlyLocation";
 
-/**  Sent to the page each time the update state changes. */
 export type UpdateChanged = UpdateState;
 
-/**  What `get_update` returns: the state, and the version that is running. */
 export type UpdateSnapshot = {
 	state: UpdateState,
 	version: string,
 };
 
-/**  Everything the update button can show. */
-export type UpdateState = 
-/**  Never changes: no event applies. */
-{ kind: "unsupported"; reason: UnsupportedReason } | 
-/**
- *  No update known. `checked_at` is when the last check ended, in
- *  milliseconds since 1970 UTC, or `None` before the first one.
- */
-{ kind: "idle"; checkedAt?: number | null } | { kind: "checking" } | { kind: "available"; release: Release } | 
-/**  `total` is `None` when the server does not say how big the update is. */
-{ kind: "downloading"; release: Release; received: number; total?: number | null } | 
-/**  Downloaded, and a cleanup is running. Restarting waits for it to end. */
-{ kind: "waiting"; release: Release } | 
-/**  Replacing the app, then restarting it. */
-{ kind: "installing"; release: Release } | { kind: "error"; message: string; retry: Retry };
+export type UpdateState = { kind: "unsupported"; reason: UnsupportedReason } | { kind: "idle"; checkedAt?: number | null } | { kind: "checking" } | { kind: "available"; release: Release } | { kind: "downloading"; release: Release; received: number; total?: number | null } | { kind: "waiting"; release: Release } | { kind: "installing"; release: Release } | { kind: "error"; message: string; retry: Retry };
 
-/**
- *  Whether removing an item is safe, and the checks that decided it.
- * 
- *  Its safety is always the worst safety of its checks, so a single check
- *  that is not safe, or that Reclaim could not make, keeps the item.
- */
 export type Verdict = {
 	safety: Safety,
 	checks: Check[],

@@ -1,15 +1,3 @@
-# Docker engines that run Docker in a VM on this computer. Each [[engine]] whose VM disk exists
-# becomes one item in Docker. When the current `docker` context talks to one of them and it
-# answers, its images, containers, volumes and build cache are listed too.
-#
-# name       What the app shows.
-# socket     Text that the path of the engine's Docker socket holds. Reclaim reads the current
-#            context's socket with `docker context inspect` and follows it if it is a link.
-# disk.<os>  The VM's disk file, as in caches.toml: `/`, `~/` or `$VAR/`. <os> is a platform id.
-# start      The command that starts the engine. It runs only when the user clicks Start.
-#
-# Commands name a program and its arguments. They never run through a shell.
-
 [[engine]]
 name = "OrbStack"
 socket = "/.orbstack/"

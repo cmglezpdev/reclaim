@@ -87,13 +87,6 @@ function plural(count: number, word: string) {
   return `${formatCount(count)} ${count === 1 ? word : `${word}s`}`;
 }
 
-/**
- * Plans cleaning the items, shows the plan and runs it when the user agrees.
- * Switching a project between cleaning its junk and deleting it whole calls
- * `onSwitch` with the ids to add and take away, and the new `ids` are planned
- * again. Calls `onCleaned` after a run or an unknown result, with the ids it
- * cleaned.
- */
 export function PlanDialog({
   ids,
   items,
@@ -110,7 +103,6 @@ export function PlanDialog({
   onCleaned: (gone: ItemId[]) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ step: "planning" });
-  // The project being switched, while its new plan is on its way.
   const [switching, setSwitching] = useState<ItemId | null>(null);
 
   useEffect(() => {
@@ -371,11 +363,6 @@ function PlannedView({
   );
 }
 
-/**
- * A project's header, with its switch between cleaning its junk and deleting
- * it whole, and the steps inside it. The steps in no project get a plain
- * header, and only when `titled`.
- */
 function GroupRows({
   group,
   items,
@@ -392,7 +379,6 @@ function GroupRows({
   onSwitch: (project: Item, mode: Mode) => void;
 }) {
   const { project, mode, steps } = group;
-  // A note many steps share, such as pnpm's on each node_modules, shows once.
   const seen = new Set<string>();
   const notesOf = (step: PlanStep) => {
     const facts = (items.get(step.id)?.facts ?? [])
@@ -539,7 +525,6 @@ function GroupRows({
   );
 }
 
-/** Whether the step deletes a whole project. */
 function isWhole(step: PlanStep, items: ReadonlyMap<ItemId, Item>) {
   const item = items.get(step.id);
   return step.action.type === "delete" && !!item && deletesWhole(item);
@@ -648,7 +633,6 @@ function DoneView({
   );
 }
 
-/** The step's item icon, or its kind's when the item is no longer listed. */
 function StepIcon({ item, kind }: { item: Item | undefined; kind: string }) {
   if (item) return <ItemIcon item={item} />;
   return <GlyphIcon icon={kindIcon(kind)} className="size-4 shrink-0" />;

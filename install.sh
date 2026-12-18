@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install or upgrade Reclaim on macOS. curl downloads have no quarantine flag.
+# curl downloads have no quarantine flag.
 set -eu
 
 repo=https://github.com/cmglezpdev/reclaim
@@ -9,7 +9,6 @@ fail() {
 	exit 1
 }
 
-# Counts the running copies of Reclaim, wherever they are and whatever their folder is called.
 running_copies() {
 	osascript -l JavaScript <<'JXA'
 ObjC.import('AppKit')
@@ -63,7 +62,6 @@ main() {
 	copies=$(running_copies) || fail "could not look for running copies of Reclaim"
 	[ "$copies" -eq 0 ] || fail "quit Reclaim, then run this again"
 
-	# Keep the previous copy until the replacement succeeds.
 	trap '' HUP INT TERM
 	if [ -e "$app" ]; then mv "$app" "$stage/old.app"; fi
 	if ! mv "$stage/Reclaim.app" "$app"; then

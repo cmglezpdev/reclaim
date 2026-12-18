@@ -6,13 +6,8 @@ import {
   type UpdateState,
 } from "@/bindings";
 
-/** How long the tooltip says "up to date" after a check the user asked for. */
 const CONFIRMATION_MS = 5000;
 
-/**
- * The update state that Rust owns, kept current from its `updateChanged`
- * events, and the two things the page may ask for.
- */
 export function useUpdate() {
   const [snapshot, setSnapshot] = useState<UpdateSnapshot | null>(null);
   const [confirmed, setConfirmed] = useState(false);
@@ -42,7 +37,6 @@ export function useUpdate() {
       if (!active) return off();
       unlisten = off;
 
-      // Asked only once the listener is in place, so no change is lost.
       const reply = await commands.getUpdate();
       if (active) {
         setSnapshot(

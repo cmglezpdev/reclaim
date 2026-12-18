@@ -19,6 +19,8 @@ jobs:
       issues: write
       actions: write
     steps:
+      # Needs the repo setting that lets GitHub Actions create and approve pull requests.
+      # Without it no version PR opens.
       - uses: googleapis/release-please-action@v5.0.0
         id: release
       # Events made with GITHUB_TOKEN start no workflows, but workflow_dispatch does.

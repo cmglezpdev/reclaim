@@ -22,7 +22,6 @@ export function VerdictBadge({ verdict }: { verdict: Verdict }) {
   return <Badge variant={badge.variant}>{badge.label}</Badge>;
 }
 
-/** Each check behind a verdict, with whether it passed. */
 export function VerdictChecks({ verdict }: { verdict: Verdict }) {
   return (
     <ul className="flex flex-col gap-1.5">
