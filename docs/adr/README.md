@@ -88,4 +88,4 @@ Limits, known gaps, and what later work must keep in mind.
 | [0041](0041-project-icons.md)                         | Show an icon for each project, repo and worktree, from an image inside its folder, served through an `icon:` protocol             | Proposed | —                |
 | [0042](0042-zoom-with-tauri-hotkeys.md)               | Text is bigger by default, and Cmd + / Cmd − / Cmd 0 zoom with Tauri's own hotkeys                                                | Proposed | —                |
 | [0043](0043-languages-and-frameworks.md)              | Show a project's languages and frameworks, from the files it commits                                                              | Proposed | —                |
-| [0044](0044-show-the-last-scan-on-launch.md)          | Keep the last complete scan on disk, show it on launch, and scan again only when it is a day old                                  | Proposed | —                |
+| [0044](0044-show-the-last-scan-on-launch.md)          | Keep the last complete scan on disk, show it on launch, and scan again on the first launch of each day                            | Proposed | —                |

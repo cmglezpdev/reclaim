@@ -1,8 +1,10 @@
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -11,9 +13,6 @@ use crate::{Bytes, Item, ItemId, Timestamp};
 const LAST_SCAN_FILE: &str = "last-scan.json";
 
 const PARTIAL_FILE: &str = "last-scan.json.tmp";
-
-/// A snapshot older than this is scanned again on launch.
-pub const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The size the last scan measured for one item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -36,12 +35,21 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// Whether the snapshot is too old to show at `now` without scanning
-    /// again. One taken after `now`, because the clock moved back, is.
-    pub fn is_stale(&self, now: Timestamp) -> bool {
-        now.0
-            .checked_sub(self.taken_at.0)
-            .is_none_or(|age| age > STALE_AFTER.as_secs())
+    /// again: whether it was taken on an earlier calendar day in `zone`.
+    /// One taken after `now`, because the clock moved back, is too old.
+    pub fn is_stale(&self, now: Timestamp, zone: &TimeZone) -> bool {
+        match (day(self.taken_at, zone), day(now, zone)) {
+            (Some(taken), Some(today)) => self.taken_at > now || taken != today,
+            _ => true,
+        }
     }
+}
+
+/// The calendar day `at` falls on in `zone`.
+fn day(at: Timestamp, zone: &TimeZone) -> Option<Date> {
+    let second = i64::try_from(at.0).ok()?;
+    let instant = jiff::Timestamp::from_second(second).ok()?;
+    Some(zone.to_datetime(instant).date())
 }
 
 /// The last scan, and whether it is too old to show without scanning again.
@@ -90,7 +98,17 @@ mod tests {
 
     use super::*;
 
-    const HOUR: u64 = 60 * 60;
+    /// Five hours behind UTC, like Havana or New York in winter.
+    fn zone() -> TimeZone {
+        TimeZone::fixed(jiff::tz::offset(-5))
+    }
+
+    /// The moment it is `hour` o'clock on day `day` of December 2026 in `zone`.
+    fn at(day: i8, hour: i8, minute: i8, zone: &TimeZone) -> Timestamp {
+        let local = jiff::civil::date(2026, 12, day).at(hour, minute, 0, 0);
+        let instant = zone.to_timestamp(local).unwrap();
+        Timestamp(u64::try_from(instant.as_second()).unwrap())
+    }
 
     fn taken_at(seconds: u64) -> Snapshot {
         Snapshot {
@@ -101,12 +119,25 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_is_stale_after_a_day_or_when_taken_in_the_future() {
-        let now = Timestamp(100 * HOUR);
+    fn a_snapshot_is_stale_from_the_next_calendar_day_or_when_taken_in_the_future() {
+        let zone = zone();
+        let evening = taken_at(at(15, 17, 0, &zone).0);
 
-        assert!(!taken_at(now.0 - 23 * HOUR).is_stale(now));
-        assert!(taken_at(now.0 - 25 * HOUR).is_stale(now));
-        assert!(taken_at(now.0 + HOUR).is_stale(now));
+        assert!(!evening.is_stale(at(15, 23, 59, &zone), &zone));
+        assert!(evening.is_stale(at(16, 9, 0, &zone), &zone));
+        assert!(taken_at(at(15, 23, 59, &zone).0).is_stale(at(16, 0, 1, &zone), &zone));
+        assert!(!taken_at(at(16, 0, 1, &zone).0).is_stale(at(16, 23, 0, &zone), &zone));
+        assert!(evening.is_stale(at(15, 16, 0, &zone), &zone));
+    }
+
+    #[test]
+    fn the_calendar_day_is_the_one_in_the_users_time_zone() {
+        let zone = zone();
+        let before_utc_midnight = taken_at(at(15, 18, 0, &zone).0);
+        let after_utc_midnight = at(15, 20, 0, &zone);
+
+        assert!(!before_utc_midnight.is_stale(after_utc_midnight, &zone));
+        assert!(before_utc_midnight.is_stale(after_utc_midnight, &TimeZone::UTC));
     }
 
     #[test]

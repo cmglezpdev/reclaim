@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, TryLockError};
 use std::thread;
 
+use jiff::tz::TimeZone;
+
 use crate::action::Cleaning;
 use crate::git::{self, Git};
 use crate::icon::{self, Choice, Image};
@@ -168,7 +170,7 @@ impl Registry {
             .expect("no one panics holding the lock")
             .clone()?;
         Some(LastScan {
-            stale: snapshot.is_stale(snapshot::now()),
+            stale: snapshot.is_stale(snapshot::now(), &TimeZone::system()),
             snapshot,
         })
     }
