@@ -1,0 +1,15 @@
+# Opens one pull request a week that moves every action to its newest release.
+# Only actions: npm and Cargo packages are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: ci
+      include: scope
