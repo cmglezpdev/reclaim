@@ -8,10 +8,8 @@ use specta::Type;
 
 use crate::{Bytes, Item, ItemId, Timestamp};
 
-/// The file in the platform's data folder that keeps the last complete scan.
 const LAST_SCAN_FILE: &str = "last-scan.json";
 
-/// Where the next snapshot is written before it replaces the last one.
 const PARTIAL_FILE: &str = "last-scan.json.tmp";
 
 /// A snapshot older than this is scanned again on launch.
@@ -54,9 +52,6 @@ pub struct LastScan {
     pub stale: bool,
 }
 
-/// A snapshot as the file keeps it, with the version of Reclaim that wrote
-/// it. Detectors and the catalog change between versions, so a snapshot
-/// from another version is not used.
 #[derive(Serialize, Deserialize)]
 struct Stored<S> {
     version: String,
@@ -72,15 +67,12 @@ pub(crate) fn now() -> Timestamp {
     )
 }
 
-/// The snapshot in `dir`, if this version of Reclaim wrote one there.
 pub(crate) fn read(dir: &Path) -> Option<Snapshot> {
     let text = fs::read(dir.join(LAST_SCAN_FILE)).ok()?;
     let stored: Stored<Snapshot> = serde_json::from_slice(&text).ok()?;
     (stored.version == env!("CARGO_PKG_VERSION")).then_some(stored.snapshot)
 }
 
-/// Replaces the snapshot in `dir`, creating `dir` if needed. A reader sees
-/// the old file or the new one whole, never part of one.
 pub(crate) fn write(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let partial = dir.join(PARTIAL_FILE);

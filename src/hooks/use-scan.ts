@@ -12,6 +12,7 @@ import {
   type ItemId,
   type ScanEvent,
   type Snapshot,
+  type Timestamp,
 } from "@/bindings";
 
 export type Measurement =
@@ -29,8 +30,7 @@ type ScanState = {
   listing: boolean;
   /** Why the last scan stopped early, or null. */
   error: string | null;
-  /** When the sizes shown were measured, in seconds since 1970, or null before any scan finished. */
-  scannedAt: number | null;
+  scannedAt: Timestamp | null;
 };
 
 type ScanAction =
@@ -117,11 +117,11 @@ function withMeasurement(
   };
 }
 
-/**
- * Checks in the background what the engine checks, such as whether a
- * worktree is safe to delete, and drops the answer once a newer scan starts.
- * A failed check leaves the items without verdicts.
- */
+function nextScan(latest: { current: number }) {
+  const thisScan = ++latest.current;
+  return () => latest.current === thisScan;
+}
+
 function inspect(dispatch: Dispatch<ScanAction>, isLatest: () => boolean) {
   commands
     .inspectItems()
@@ -153,8 +153,7 @@ export function useScan() {
 
   // Never rejects: a failure ends the scan and lands in `error`, so Rescan works again.
   const rescan = useCallback(async () => {
-    const thisScan = ++latestScan.current;
-    const isLatest = () => latestScan.current === thisScan;
+    const isLatest = nextScan(latestScan);
     dispatch({ type: "requested" });
     try {
       const items = await commands.listItems();
@@ -181,9 +180,7 @@ export function useScan() {
       if (!last) return rescan();
       dispatch({ type: "restored", snapshot: last.snapshot });
       if (last.stale) return rescan();
-      // Verdicts are never kept, so the engine checks again.
-      const thisScan = ++latestScan.current;
-      inspect(dispatch, () => latestScan.current === thisScan);
+      inspect(dispatch, nextScan(latestScan));
     })();
   }, [rescan]);
 

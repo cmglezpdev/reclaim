@@ -40,7 +40,6 @@ const searching = {
   text: "Reclaim is looking for repos, worktrees and projects in your home folder, and asking Docker what it holds.",
 };
 
-/** "scanned 3 hours ago", redrawn each minute on its own so the app is not. */
 function ScannedAge({ at }: { at: number }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

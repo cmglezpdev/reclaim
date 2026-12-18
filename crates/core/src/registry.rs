@@ -26,7 +26,6 @@ pub struct Registry {
     /// What Docker held at the last search. [`Registry::removals`] asks
     /// Docker again.
     in_docker: RwLock<Vec<Item>>,
-    /// The last scan that measured every item, kept in the data folder too.
     last_scan: RwLock<Option<Snapshot>>,
 }
 
@@ -192,8 +191,6 @@ impl Registry {
         on_event(ScanEvent::Finished)
     }
 
-    /// Makes `snapshot` the last scan. Writing the file fails only when the
-    /// data folder cannot be written, and then the next launch scans again.
     fn keep(&self, snapshot: Snapshot) {
         let mut last_scan = self
             .last_scan
@@ -642,8 +639,6 @@ mod tests {
         }));
     }
 
-    /// A platform on the same folders as `platform`, as when Reclaim
-    /// launches again.
     fn relaunched(platform: &FakePlatform) -> FakePlatform {
         let mut again = FakePlatform::new();
         again.root = platform.root.clone();
