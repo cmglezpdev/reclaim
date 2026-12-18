@@ -136,6 +136,11 @@ export const tauriEvents = {
 export type ActionKind = 
 /**  Show the item in Finder. */
 { type: "reveal" } | { type: "delete" } | 
+/**
+ *  Delete the whole folder, the user's own work included. Offered by the
+ *  project's own Delete checkbox, never by a checkbox that selects junk.
+ */
+{ type: "deleteProject" } | 
 /**  Run the tool's own clean command, which may clean only part of the folder. */
 { type: "runTool"; command: ToolCommand; 
 /**  How to ask the tool which folder the command cleans. */
@@ -334,7 +339,10 @@ export type Plan = {
 
 /**  Why no plan could be made for the items. */
 export type PlanError = 
-/**  High-risk items are cleaned one at a time, never in bulk. */
+/**
+ *  High-risk items are cleaned one at a time, never in bulk. Whole
+ *  projects are the exception.
+ */
 { type: "bulkHighRisk"; names: string[] };
 
 /**  One item and what the plan does to it. */

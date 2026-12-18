@@ -117,6 +117,17 @@ fn git_file_target(dir: &Path) -> Option<PathBuf> {
     Some(normalize(&dir.join(target.trim_end())))
 }
 
+/// The git folder of the repo at `repo`: its `.git` folder, or the folder
+/// its `.git` file names, as `git init --separate-git-dir` makes.
+pub(crate) fn git_dir(repo: &Path) -> Option<PathBuf> {
+    let dot_git = repo.join(".git");
+    if fs::symlink_metadata(&dot_git).ok()?.is_dir() {
+        Some(dot_git)
+    } else {
+        git_file_target(repo)
+    }
+}
+
 /// Whether the `.git` file of `dir` points to a repo's own git folder kept
 /// elsewhere, as `git init --separate-git-dir` makes, rather than to a
 /// worktree record or a submodule's folder in `.git/modules`.

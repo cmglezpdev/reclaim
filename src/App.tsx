@@ -23,6 +23,7 @@ import { type View, ViewTabs } from "@/components/view-tabs";
 import { knownSize, useScan } from "@/hooks/use-scan";
 import { formatAge, formatCount } from "@/lib/format";
 import { outermost, parentsOf } from "@/lib/items";
+import { pick } from "@/lib/plan";
 
 const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
   projects: {
@@ -98,14 +99,7 @@ export default function App() {
     : undefined;
 
   function select(ids: ItemId[], checked: boolean) {
-    setSelected((current) => {
-      const next = new Set(current);
-      for (const id of ids) {
-        if (checked) next.add(id);
-        else next.delete(id);
-      }
-      return next;
-    });
+    setSelected((current) => pick(current, ids, checked, items));
   }
 
   function open(id: ItemId) {
@@ -215,10 +209,10 @@ export default function App() {
             </Button>
           </div>
         </header>
-        <TabsContent value={view} className="min-h-0 overflow-y-auto p-6">
+        <TabsContent value={view} className="min-h-0 overflow-y-auto px-6 pb-6">
           {/* TabsContent sets text-sm for short panels; the views keep the
               body size, so they are not smaller than before. */}
-          <div className="text-base">
+          <div className="pt-6 text-base">
             {error && (
               <Alert variant="destructive" className="mb-4">
                 <CircleAlertIcon />
@@ -268,6 +262,22 @@ export default function App() {
             onClose={() =>
               setReview((current) => current && { ...current, open: false })
             }
+            onSwitch={(add, remove) => {
+              select(remove, false);
+              select(add, true);
+              setReview(
+                (current) =>
+                  current && {
+                    ...current,
+                    ids: [
+                      ...current.ids.filter(
+                        (id) => !remove.includes(id) && !add.includes(id),
+                      ),
+                      ...add,
+                    ],
+                  },
+              );
+            }}
             onCleaned={(gone) => {
               select(gone, false);
               void rescan();

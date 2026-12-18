@@ -1,12 +1,15 @@
-import { useEffect, useState } from "react";
+import { InfoIcon } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
 import {
   type CleanupRefused,
   commands,
   type Item,
   type ItemId,
+  type LeftOut,
   type Outcome,
   type Plan,
   type PlanError,
+  type PlanStep,
   type StepAction,
 } from "@/bindings";
 import { GlyphIcon, ItemIcon } from "@/components/item-icon";
@@ -30,8 +33,23 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { formatBytes, formatCount, formatFact } from "@/lib/format";
 import { kindIcon } from "@/lib/icons";
+import {
+  deletesWhole,
+  groupSteps,
+  holds,
+  switchTo,
+  type Mode,
+  type StepGroup,
+} from "@/lib/plan";
+import { cn } from "@/lib/utils";
 
 type Stage =
   | { step: "planning" }
@@ -71,34 +89,47 @@ function plural(count: number, word: string) {
 
 /**
  * Plans cleaning the items, shows the plan and runs it when the user agrees.
- * Calls `onCleaned` after a run or an unknown result, with the ids it cleaned.
+ * Switching a project between cleaning its junk and deleting it whole calls
+ * `onSwitch` with the ids to add and take away, and the new `ids` are planned
+ * again. Calls `onCleaned` after a run or an unknown result, with the ids it
+ * cleaned.
  */
 export function PlanDialog({
   ids,
   items,
   open,
   onClose,
+  onSwitch,
   onCleaned,
 }: {
   ids: ItemId[];
   items: Item[];
   open: boolean;
   onClose: () => void;
+  onSwitch: (add: ItemId[], remove: ItemId[]) => void;
   onCleaned: (gone: ItemId[]) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ step: "planning" });
+  // The project being switched, while its new plan is on its way.
+  const [switching, setSwitching] = useState<ItemId | null>(null);
 
   useEffect(() => {
     let current = true;
     commands.planActions(ids).then(
-      (plan) => current && setStage({ step: "planned", plan }),
-      (error: unknown) =>
-        current &&
+      (plan) => {
+        if (!current) return;
+        setStage({ step: "planned", plan });
+        setSwitching(null);
+      },
+      (error: unknown) => {
+        if (!current) return;
         setStage({
           step: "failed",
           title: "Nothing was cleaned",
           message: errorMessage(error),
-        }),
+        });
+        setSwitching(null);
+      },
     );
     return () => {
       current = false;
@@ -151,7 +182,7 @@ export function PlanDialog({
       open={open}
       onOpenChange={(next) => !next && !cleaning && onClose()}
     >
-      <DialogContent className="sm:max-w-xl" showCloseButton={!cleaning}>
+      <DialogContent className="sm:max-w-2xl" showCloseButton={!cleaning}>
         {stage.step === "planning" && (
           <Waiting
             title="Review plan"
@@ -163,6 +194,12 @@ export function PlanDialog({
             plan={stage.plan}
             items={items}
             nameOf={(id) => nameOf(id, stage.plan)}
+            switching={switching}
+            onSwitch={(project, mode) => {
+              setSwitching(project.id);
+              const { add, remove } = switchTo(project, mode, items);
+              onSwitch(add, remove);
+            }}
             onCancel={onClose}
             onClean={() => void execute(stage.plan)}
           />
@@ -218,15 +255,20 @@ function PlannedView({
   plan,
   items,
   nameOf,
+  switching,
+  onSwitch,
   onCancel,
   onClean,
 }: {
   plan: Plan;
   items: Item[];
   nameOf: (id: ItemId) => string;
+  switching: ItemId | null;
+  onSwitch: (project: Item, mode: Mode) => void;
   onCancel: () => void;
   onClean: () => void;
 }) {
+  const groups = groupSteps(plan, items);
   const risky = plan.steps.some((step) => step.risk !== "low");
   const deletes = plan.steps.some(
     (step) =>
@@ -234,24 +276,15 @@ function PlannedView({
   );
   const runsTools = plan.steps.some((step) => step.action.type === "runTool");
   const usesDocker = plan.steps.some((step) => step.action.type === "docker");
-  const planned = new Set(plan.steps.map((step) => step.id));
-  // Two steps may share a name and a note, so each step's notes stay apart.
-  const stepNotes = plan.steps.flatMap((step) =>
-    step.notes.map((note, index) => ({
-      key: `${step.id}:${index}`,
-      text: `${step.name}: ${note}`,
-    })),
-  );
-  const catalogNotes = [
-    ...new Set(
-      items
-        .filter((item) => planned.has(item.id))
-        .flatMap((item) => item.facts)
-        .filter((fact) => fact.label === "Note")
-        .map((fact) => `${formatFact(fact)}.`),
-    ),
-  ].map((text) => ({ key: text, text }));
-  const notes = [...stepNotes, ...catalogNotes];
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const deleted = plan.steps.filter((step) => isWhole(step, byId));
+  // A group shows why the plan keeps its project, and what the plan leaves
+  // out inside a project it deletes goes with that project anyway.
+  const leftOut = plan.leftOut.filter((left) => {
+    if (groups.some((group) => group.project?.id === left.id)) return false;
+    const item = byId.get(left.id);
+    return !item || !deleted.some((step) => holds(step.path, item.path));
+  });
   return (
     <>
       <DialogHeader>
@@ -272,8 +305,8 @@ function PlannedView({
                 .join(" ")}
         </DialogDescription>
       </DialogHeader>
-      {plan.steps.length > 0 && (
-        <div className="max-h-72 overflow-y-auto">
+      <div className="-mx-4 max-h-[55vh] overflow-y-auto px-4">
+        {groups.length > 0 && (
           <Table>
             <TableHeader>
               <TableRow>
@@ -284,42 +317,35 @@ function PlannedView({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {plan.steps.map((step) => (
-                <TableRow key={step.id}>
-                  <TableCell className="max-w-48" title={step.path}>
-                    <span className="flex min-w-0 items-center gap-2">
-                      <StepIcon
-                        item={items.find((item) => item.id === step.id)}
-                        kind={step.kind}
-                      />
-                      <span className="truncate">{step.name}</span>
-                    </span>
-                  </TableCell>
-                  <ActionCell action={step.action} />
-                  <TableCell className="text-right tabular-nums">
-                    {formatBytes(step.size)}
-                  </TableCell>
-                  <TableCell>
-                    <RiskBadge risk={step.risk} />
-                  </TableCell>
-                </TableRow>
+              {groups.map((group) => (
+                <GroupRows
+                  key={group.project?.id ?? ""}
+                  group={group}
+                  items={byId}
+                  titled={groups.length > 1}
+                  refused={plan.leftOut.find(
+                    (left) => left.id === group.project?.id,
+                  )}
+                  switching={switching}
+                  onSwitch={onSwitch}
+                />
               ))}
             </TableBody>
           </Table>
-        </div>
-      )}
-      {notes.length > 0 && (
-        <Alert>
-          <AlertTitle>Before you clean</AlertTitle>
-          <AlertDescription>
-            <ul>
-              {notes.map((note) => (
-                <li key={note.key}>{note.text}</li>
+        )}
+        {leftOut.length > 0 && (
+          <div className="mt-4 flex flex-col gap-1 text-sm">
+            <h3 className="font-medium">Left out</h3>
+            <ul className="flex flex-col gap-1 text-muted-foreground">
+              {leftOut.map((left) => (
+                <li key={left.id}>
+                  {nameOf(left.id)}: {left.reason}
+                </li>
               ))}
             </ul>
-          </AlertDescription>
-        </Alert>
-      )}
+          </div>
+        )}
+      </div>
       {risky && (
         <Alert variant="destructive">
           <AlertTitle>Some items are not low risk</AlertTitle>
@@ -329,27 +355,13 @@ function PlannedView({
           </AlertDescription>
         </Alert>
       )}
-      {plan.leftOut.length > 0 && (
-        <Alert>
-          <AlertTitle>Left out</AlertTitle>
-          <AlertDescription>
-            <ul>
-              {plan.leftOut.map((left) => (
-                <li key={left.id}>
-                  {nameOf(left.id)}: {left.reason}
-                </li>
-              ))}
-            </ul>
-          </AlertDescription>
-        </Alert>
-      )}
       <DialogFooter>
         <Button variant="outline" onClick={onCancel}>
           Cancel
         </Button>
         <Button
           variant="destructive"
-          disabled={plan.steps.length === 0}
+          disabled={plan.steps.length === 0 || switching !== null}
           onClick={onClean}
         >
           Clean
@@ -359,9 +371,185 @@ function PlannedView({
   );
 }
 
-function ActionCell({ action }: { action: StepAction }) {
+/**
+ * A project's header, with its switch between cleaning its junk and deleting
+ * it whole, and the steps inside it. The steps in no project get a plain
+ * header, and only when `titled`.
+ */
+function GroupRows({
+  group,
+  items,
+  titled,
+  refused,
+  switching,
+  onSwitch,
+}: {
+  group: StepGroup;
+  items: ReadonlyMap<ItemId, Item>;
+  titled: boolean;
+  refused: LeftOut | undefined;
+  switching: ItemId | null;
+  onSwitch: (project: Item, mode: Mode) => void;
+}) {
+  const { project, mode, steps } = group;
+  // A note many steps share, such as pnpm's on each node_modules, shows once.
+  const seen = new Set<string>();
+  const notesOf = (step: PlanStep) => {
+    const facts = (items.get(step.id)?.facts ?? [])
+      .filter((fact) => fact.label === "Note")
+      .map((fact) => `${formatFact(fact)}.`);
+    const fresh = [...step.notes, ...facts].filter((note) => !seen.has(note));
+    for (const note of fresh) seen.add(note);
+    return fresh;
+  };
+  return (
+    <>
+      {project ? (
+        <TableRow className="bg-muted/50 hover:bg-muted/50">
+          <TableCell colSpan={4} className="whitespace-normal">
+            <div className="flex min-w-0 items-center gap-2">
+              <ItemIcon item={project} />
+              <span className="flex min-w-0 flex-col">
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-medium">{project.name}</span>
+                  <span className="shrink-0 text-muted-foreground tabular-nums">
+                    {formatBytes(
+                      steps.reduce((sum, step) => sum + step.size, 0),
+                    )}
+                  </span>
+                </span>
+                <span className="font-mono text-xs break-all text-muted-foreground select-text">
+                  {project.path}
+                </span>
+              </span>
+              <span className="ml-auto flex shrink-0 items-center gap-2">
+                {switching === project.id && <Spinner />}
+                <ToggleGroup
+                  aria-label={`What to do with ${project.name}`}
+                  variant="outline"
+                  size="sm"
+                  spacing={0}
+                  value={[mode]}
+                  disabled={switching !== null}
+                  onValueChange={(value) => {
+                    const next = value.find((each) => each !== mode);
+                    if (next === "clean" || next === "delete") {
+                      onSwitch(project, next);
+                    }
+                  }}
+                >
+                  <ToggleGroupItem
+                    value="clean"
+                    className="text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground"
+                  >
+                    Clean
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="delete"
+                    className="text-muted-foreground aria-pressed:bg-destructive/15 aria-pressed:text-destructive"
+                  >
+                    Delete project
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              </span>
+            </div>
+            {refused && (
+              <p className="mt-1 text-xs text-destructive">
+                Reclaim keeps the project: {refused.reason}
+              </p>
+            )}
+          </TableCell>
+        </TableRow>
+      ) : (
+        titled && (
+          <TableRow className="bg-muted/50 hover:bg-muted/50">
+            <TableCell colSpan={4} className="font-medium">
+              Outside projects
+            </TableCell>
+          </TableRow>
+        )
+      )}
+      {steps.map((step) => {
+        const item = items.get(step.id);
+        const whole = isWhole(step, items);
+        const notes = whole ? step.notes : notesOf(step);
+        const name = !project
+          ? step.name
+          : step.id === project.id
+            ? project.name
+            : step.path.slice(project.path.length + 1);
+        return (
+          <Fragment key={step.id}>
+            <TableRow className={whole ? "border-b-0" : undefined}>
+              <TableCell
+                className={cn("max-w-56", project && "pl-6")}
+                title={step.path}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <StepIcon item={item} kind={step.kind} />
+                  <span className="truncate">{name}</span>
+                  {!whole && notes.length > 0 && (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={<span className="inline-flex shrink-0" />}
+                        aria-label="Notes"
+                      >
+                        <InfoIcon className="size-3.5 text-muted-foreground" />
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        <ul className="flex flex-col gap-1">
+                          {notes.map((note) => (
+                            <li key={note}>{note}</li>
+                          ))}
+                        </ul>
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                </span>
+              </TableCell>
+              <ActionCell action={step.action} whole={whole} />
+              <TableCell className="text-right tabular-nums">
+                {formatBytes(step.size)}
+              </TableCell>
+              <TableCell>
+                <RiskBadge risk={step.risk} />
+              </TableCell>
+            </TableRow>
+            {whole && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell
+                  colSpan={4}
+                  className={cn(
+                    "pt-0 text-xs whitespace-normal text-destructive",
+                    project && "pl-6",
+                  )}
+                >
+                  <ul className="flex list-disc flex-col gap-1 pl-4">
+                    {notes.map((note) => (
+                      <li key={note}>{note}</li>
+                    ))}
+                  </ul>
+                </TableCell>
+              </TableRow>
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+/** Whether the step deletes a whole project. */
+function isWhole(step: PlanStep, items: ReadonlyMap<ItemId, Item>) {
+  const item = items.get(step.id);
+  return step.action.type === "delete" && !!item && deletesWhole(item);
+}
+
+function ActionCell({ action, whole }: { action: StepAction; whole: boolean }) {
   if (action.type === "delete") {
-    return <TableCell>Delete folder</TableCell>;
+    return (
+      <TableCell>{whole ? "Delete whole folder" : "Delete folder"}</TableCell>
+    );
   }
   if (action.type === "removeWorktree") {
     return (

@@ -22,10 +22,17 @@ export function outermost(list: Item[], parents: Parents) {
   });
 }
 
-/** Whether a plan can take the item: it does more than show it or start its engine. */
+/**
+ * Whether a plan can take the item from a checkbox: it does more than show
+ * it or start its engine. Deleting a whole project has its own checkbox, so
+ * a project's select checkbox still takes only its junk.
+ */
 export function cleanable(item: Item) {
   return item.actions.some(
-    (action) => action.type !== "reveal" && action.type !== "start",
+    (action) =>
+      action.type !== "reveal" &&
+      action.type !== "start" &&
+      action.type !== "deleteProject",
   );
 }
 

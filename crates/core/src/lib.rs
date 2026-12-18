@@ -16,6 +16,7 @@ mod item;
 mod measure;
 mod platform;
 mod process;
+mod project;
 mod provider;
 mod registry;
 mod removal;
