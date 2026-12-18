@@ -63,6 +63,16 @@ export function IconPicker({
   );
 }
 
+/** The last part of a relative path, such as `favicon.svg`. */
+function name(file: string) {
+  return file.slice(file.lastIndexOf("/") + 1);
+}
+
+/** The folders of a relative path, such as `site/public`; empty at the top. */
+function folder(file: string) {
+  return file.slice(0, Math.max(file.lastIndexOf("/"), 0));
+}
+
 function Choices({
   item,
   onChanged,
@@ -184,7 +194,14 @@ function Choices({
                         className="size-12 object-contain"
                       />
                       <span className="w-full truncate text-xs font-normal">
-                        {file.split("/").slice(-2).join("/")}
+                        {name(file)}
+                      </span>
+                      <span
+                        className="-mt-1 w-full truncate text-xs font-normal text-muted-foreground"
+                        // Cut from the start, so the folder nearest the file stays.
+                        dir="rtl"
+                      >
+                        <bdi>{folder(file) || "Top folder"}</bdi>
                       </span>
                     </TooltipTrigger>
                     <TooltipContent>{file}</TooltipContent>

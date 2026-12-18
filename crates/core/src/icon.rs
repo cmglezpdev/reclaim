@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -80,8 +80,48 @@ impl Catalog {
             .filter_map(|kind| self.by_kind.get(kind))
             .flatten()
             .chain(&self.common)
+            .flat_map(|pattern| self.expand(&item.path, pattern))
             .find(|file| Image::inside(&item.path, file).is_some())
-            .cloned()
+    }
+
+    /// The files inside `folder` that `pattern` names, such as
+    /// `apps/*/public/favicon.svg`, where a `*` part stands for any folder
+    /// there but those the catalog skips, by name.
+    fn expand(&self, folder: &Path, pattern: &str) -> Vec<String> {
+        let mut found = vec![String::new()];
+        let mut parts = pattern.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let last = parts.peek().is_none();
+            found = found
+                .into_iter()
+                .flat_map(|prefix| {
+                    if part != "*" || last {
+                        return vec![format!("{prefix}{part}")];
+                    }
+                    let Ok(entries) = fs::read_dir(folder.join(&prefix)) else {
+                        return Vec::new();
+                    };
+                    let mut names: Vec<String> = entries
+                        .flatten()
+                        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                        .filter(|entry| {
+                            !self
+                                .skip
+                                .iter()
+                                .any(|skip| skip.matches(&entry.file_name()))
+                        })
+                        .filter_map(|entry| entry.file_name().into_string().ok())
+                        .collect();
+                    names.sort_unstable();
+                    names
+                        .into_iter()
+                        .map(|name| format!("{prefix}{name}"))
+                        .collect()
+                })
+                .map(|path| if last { path } else { format!("{path}/") })
+                .collect();
+        }
+        found
     }
 
     /// The images inside `folder` the user can pick as its icon, as paths
@@ -90,8 +130,10 @@ impl Catalog {
     ///
     /// Looks [`CANDIDATE_DEPTH`] folders deep and keeps the first
     /// [`MAX_CANDIDATES`] images it sees, shallower first. Never follows a
-    /// link or enters a folder the catalog skips.
-    pub(crate) fn candidates(&self, folder: &Path) -> Vec<String> {
+    /// link, enters a folder the catalog skips or lists what is in
+    /// `ignored`: paths relative to `folder` that its `.gitignore` files
+    /// leave out, such as a build's `dist/`, which copies the real images.
+    pub(crate) fn candidates(&self, folder: &Path, ignored: &HashSet<String>) -> Vec<String> {
         let mut found = Vec::new();
         let mut queue = VecDeque::from([(folder.to_owned(), String::new(), 0)]);
         while let Some((dir, prefix, depth)) = queue.pop_front() {
@@ -114,11 +156,13 @@ impl Catalog {
                     // with its own icon and often a copy of the same images.
                     if depth < CANDIDATE_DEPTH
                         && !self.skip.iter().any(|skip| skip.matches(&name))
+                        && !ignored.contains(&format!("{relative}/"))
                         && fs::symlink_metadata(entry.path().join(".git")).is_err()
                     {
                         queue.push_back((entry.path(), format!("{relative}/"), depth + 1));
                     }
                 } else if kind.is_file()
+                    && !ignored.contains(&relative)
                     && Format::of(Path::new(&relative)).is_some()
                     && Image::inside(folder, &relative).is_some()
                 {
@@ -350,7 +394,8 @@ mod tests {
     }
 
     #[test]
-    fn candidates_skip_dependency_folders_and_nested_repos_and_list_likely_icons_first() {
+    fn candidates_skip_dependency_folders_nested_repos_and_ignored_files_and_list_likely_icons_first()
+     {
         let (_temp, folder) = folder();
         for file in [
             "screenshot.png",
@@ -366,6 +411,9 @@ mod tests {
             ".claude/worktrees/fix/public/favicon.ico",
             "vendor-repo/.git/HEAD",
             "vendor-repo/logo.svg",
+            "dist/favicon.ico",
+            "site/dist/icon.svg",
+            "cover.png",
         ] {
             write(&folder, file, b"bytes");
         }
@@ -375,8 +423,12 @@ mod tests {
             ..Catalog::default()
         };
 
+        let ignored = ["dist/", "site/dist/", "cover.png"]
+            .map(str::to_owned)
+            .into();
+
         assert_eq!(
-            catalog.candidates(&folder),
+            catalog.candidates(&folder, &ignored),
             [
                 "public/favicon.ico",
                 "src/assets/brand/logo.svg",
@@ -385,6 +437,42 @@ mod tests {
                 "a/b/c/d/e/f/deep.png",
             ]
         );
+    }
+
+    #[test]
+    fn a_star_in_a_catalog_path_stands_for_any_folder_but_skipped_ones() {
+        let (_temp, folder) = folder();
+        for file in [
+            "node_modules/public/favicon.svg",
+            "site/public/favicon.svg",
+            "web/public/favicon.svg",
+            "crates/desktop/icons/icon.png",
+        ] {
+            write(&folder, file, b"bytes");
+        }
+        let catalog = Catalog {
+            skip: ["node_modules"].map(NamePattern::new).to_vec(),
+            common: ["*/*/icons/icon.png", "*/public/favicon.svg"]
+                .map(str::to_owned)
+                .to_vec(),
+            ..Catalog::default()
+        };
+        let mut item = crate::detect::folder_item("project", &folder, Vec::new());
+
+        assert_eq!(
+            catalog.detect(&item).as_deref(),
+            Some("crates/desktop/icons/icon.png")
+        );
+        fs::remove_dir_all(folder.join("crates")).unwrap();
+        assert_eq!(
+            catalog.detect(&item).as_deref(),
+            Some("site/public/favicon.svg")
+        );
+        fs::remove_dir_all(folder.join("site")).unwrap();
+        fs::remove_dir_all(folder.join("web")).unwrap();
+        assert_eq!(catalog.detect(&item), None);
+        item.path = folder.join("missing");
+        assert_eq!(catalog.detect(&item), None);
     }
 
     #[test]
@@ -397,7 +485,14 @@ mod tests {
             let plain = Path::new(file)
                 .components()
                 .all(|component| matches!(component, Component::Normal(_)));
-            assert!(plain && Format::of(Path::new(file)).is_some(), "{file}");
+            // A `*` stands for a whole folder, never for part of a name.
+            let stars = file
+                .split('/')
+                .all(|part| part == "*" || !part.contains('*'));
+            assert!(
+                plain && stars && Format::of(Path::new(file)).is_some(),
+                "{file}"
+            );
         }
     }
 

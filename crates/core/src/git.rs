@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -193,6 +194,57 @@ pub(crate) fn branch(git: Option<&Git>, path: &Path) -> String {
         Some(Head::Branch(branch)) => branch,
         Some(Head::Detached) => "None, a commit is checked out".to_owned(),
         None => UNKNOWN.to_owned(),
+    }
+}
+
+/// The files and folders on disk inside the checkout at `path` that its
+/// `.gitignore` files leave out, such as a build's `dist`, as paths relative
+/// to it. A folder ends in `/` and stands for all it holds. Empty without git
+/// or outside a checkout.
+pub(crate) fn ignored(git: Option<&Git>, path: &Path) -> HashSet<String> {
+    let list = git.and_then(|git| {
+        git.ask(
+            path,
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+        )
+    });
+    match list {
+        Some(Answer::Yes(list)) => list
+            .split('\0')
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_owned)
+            .collect(),
+        _ => HashSet::new(),
+    }
+}
+
+/// Which of `paths`, relative to the checkout at `path`, its `.gitignore`
+/// files leave out, directly or through a folder that holds them. None
+/// without git.
+pub(crate) fn ignores<'p>(git: Option<&Git>, path: &Path, paths: &[&'p str]) -> HashSet<&'p str> {
+    let Some(git) = git.filter(|_| !paths.is_empty()) else {
+        return HashSet::new();
+    };
+    // Without `core.quotePath` git quotes names with bytes outside ASCII.
+    let mut args = vec!["-c", "core.quotePath=false", "check-ignore", "--"];
+    args.extend(paths);
+    match git.ask(path, &args) {
+        Some(Answer::Yes(list)) => {
+            let ignored: HashSet<&str> = list.lines().collect();
+            paths
+                .iter()
+                .copied()
+                .filter(|path| ignored.contains(path))
+                .collect()
+        }
+        _ => HashSet::new(),
     }
 }
 

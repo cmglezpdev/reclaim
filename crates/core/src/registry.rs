@@ -4,6 +4,7 @@ use std::sync::{Mutex, RwLock, TryLockError};
 use std::thread;
 
 use crate::action::Cleaning;
+use crate::git::{self, Git};
 use crate::icon::{self, Image};
 use crate::{
     ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Icon, Item, ItemId, Platform,
@@ -202,7 +203,8 @@ impl Registry {
     /// likely icons first.
     pub fn icon_candidates(&self, id: &ItemId) -> Result<Vec<String>, String> {
         let item = self.with_icon(id).ok_or(GONE)?;
-        Ok(self.discovery.icons().candidates(&item.path))
+        let ignored = git::ignored(Git::find(self.platform()).as_ref(), &item.path);
+        Ok(self.discovery.icons().candidates(&item.path, &ignored))
     }
 
     /// Makes `file`, an image inside the folder of the project, repo or

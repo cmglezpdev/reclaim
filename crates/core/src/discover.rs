@@ -83,6 +83,12 @@ struct Found {
     newest: Option<Timestamp>,
 }
 
+/// A project kind, such as `Node`, and the folder whose marker gave it away.
+struct Kind {
+    name: String,
+    folder: PathBuf,
+}
+
 /// A folder in which a detector recognized something, while the search runs.
 struct Pending {
     path: PathBuf,
@@ -209,9 +215,15 @@ impl Discovery {
                 })
                 .collect();
 
-            let mut items = resolve(found);
             let git = Git::find(platform);
             let worktrees = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
+            let mut items: Vec<Item> = resolve(found)
+                .into_par_iter()
+                .map(|(mut item, kinds)| {
+                    add_kinds(git.as_ref(), &mut item, &kinds);
+                    item
+                })
+                .collect();
             items.par_iter_mut().for_each(|item| {
                 if worktree::State::of(&item.kind).is_some() {
                     worktrees.describe_found(item);
@@ -304,7 +316,11 @@ impl Discovery {
                         newest: None,
                     })
                 })
-                .any(|found| resolve(vec![found]).iter().any(|again| again.id == item.id))
+                .any(|found| {
+                    resolve(vec![found])
+                        .iter()
+                        .any(|(again, _)| again.id == item.id)
+                })
     }
 }
 
@@ -436,16 +452,17 @@ fn detect(detectors: &[Box<dyn Detector>], dir: &DirView) -> Vec<Detection> {
         .collect()
 }
 
-/// Turns what the search found into items.
+/// Turns what the search found into items, each with the project kinds
+/// found in its folder and below, for [`add_kinds`].
 ///
-/// An item owns the folders below its own: the project kinds found there
-/// become its facts. Project kinds that no item owns make a project item at
+/// An item owns the folders below its own and the project kinds found
+/// there. Project kinds that no item owns make a project item at
 /// the outermost folder that has them. Items found inside a folder, such as
 /// its `node_modules`, take their last change, section and group from the
 /// nearest owner, so a worktree's `node_modules` is listed with it.
-fn resolve(mut found: Vec<Found>) -> Vec<Item> {
+fn resolve(mut found: Vec<Found>) -> Vec<(Item, Vec<Kind>)> {
     found.sort_by(|a, b| a.path.cmp(&b.path));
-    let mut items: Vec<(Item, Vec<String>)> = Vec::new();
+    let mut items: Vec<(Item, Vec<Kind>)> = Vec::new();
     // The folders that own what is found below them, outermost first, each
     // with the index of its item and its newest change.
     let mut owners: Vec<(PathBuf, usize, Option<Timestamp>)> = Vec::new();
@@ -466,7 +483,10 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
                     items.push((*item, Vec::new()));
                 }
                 Detection::Item(item) => inside.push(*item),
-                Detection::ProjectKind(kind) => kinds.push(kind),
+                Detection::ProjectKind(name) => kinds.push(Kind {
+                    name,
+                    folder: folder.path.clone(),
+                }),
             }
         }
         if !kinds.is_empty() {
@@ -495,19 +515,41 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
         }
     }
     items
-        .into_iter()
-        .map(|(mut item, mut kinds)| {
-            if !kinds.is_empty() {
-                kinds.sort();
-                kinds.dedup();
-                item.facts.push(Fact {
-                    label: icon::PROJECT_TYPES.to_owned(),
-                    value: FactValue::Text(kinds.join(", ")),
-                });
-            }
-            item
+}
+
+/// Adds the project kinds found in an item's folder and below it as its
+/// "Project types" fact, but only those from folders its checkout keeps:
+/// an Expo app's `ios` folder that prebuild makes and `.gitignore` leaves
+/// out holds an Xcode project, yet the app is not written in Swift.
+fn add_kinds(git: Option<&Git>, item: &mut Item, kinds: &[Kind]) {
+    let mut inside: Vec<&str> = kinds
+        .iter()
+        .filter_map(|kind| kind.folder.strip_prefix(&item.path).ok()?.to_str())
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    inside.sort_unstable();
+    inside.dedup();
+    // Outside a checkout git answers nothing, and every kind counts.
+    let ignored = git::ignores(git, &item.path, &inside);
+    let mut names: Vec<&str> = kinds
+        .iter()
+        .filter(|kind| {
+            kind.folder
+                .strip_prefix(&item.path)
+                .ok()
+                .and_then(Path::to_str)
+                .is_none_or(|folder| !ignored.contains(folder))
         })
-        .collect()
+        .map(|kind| kind.name.as_str())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    if !names.is_empty() {
+        item.facts.push(Fact {
+            label: icon::PROJECT_TYPES.to_owned(),
+            value: FactValue::Text(names.join(", ")),
+        });
+    }
 }
 
 fn seconds_since_1970(time: Option<SystemTime>) -> u64 {
@@ -739,6 +781,25 @@ mod tests {
 
         assert_eq!(items.len(), 1);
         assert_eq!(fact(&items[0], "Project types"), Some(".NET, Node"));
+    }
+
+    #[test]
+    fn project_kinds_in_folders_a_repo_ignores_are_left_out() {
+        let platform = FakePlatform::with_git();
+        let app = repo(&platform, "app");
+        fs::write(app.join(".gitignore"), "/generated\n").unwrap();
+        touch(&platform, "app/package.json");
+        touch(&platform, "app/generated/Api.csproj");
+        touch(&platform, "app/generated/deep/Web.csproj");
+        let shop = repo(&platform, "shop");
+        fs::write(shop.join(".gitignore"), "/generated\n").unwrap();
+        touch(&platform, "shop/generated/Api.csproj");
+        touch(&platform, "shop/server/Api.csproj");
+
+        let items = discover(&platform, &[]);
+
+        assert_eq!(fact(&items[0], "Project types"), Some("Node"));
+        assert_eq!(fact(&items[1], "Project types"), Some(".NET"));
     }
 
     #[test]
