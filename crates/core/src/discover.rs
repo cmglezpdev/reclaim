@@ -21,7 +21,7 @@ use crate::forge::{self, Forge};
 use crate::git::{self, Git};
 use crate::stack::Stack;
 use crate::{Item, ItemId, Platform, Timestamp};
-use crate::{icon, removal, verdict, worktree};
+use crate::{icon, project, removal, verdict, worktree};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
@@ -248,7 +248,9 @@ impl Discovery {
     }
 
     /// How to remove each worktree among `items` right now, from a verdict
-    /// made again, or why Reclaim keeps it. Other items are not in the map.
+    /// made again, or why Reclaim keeps it, and how to delete each whole
+    /// project, with what git says only its folder holds. Other items are
+    /// not in the map.
     ///
     /// Slow for the same reasons as [`Discovery::inspect`].
     pub(crate) fn removals(
@@ -256,17 +258,32 @@ impl Discovery {
         platform: &dyn Platform,
         items: &[Item],
     ) -> HashMap<ItemId, Result<Cleaning, String>> {
-        if !items
+        let has_worktrees = items
             .iter()
-            .any(|item| worktree::State::of(&item.kind).is_some())
-        {
+            .any(|item| worktree::State::of(&item.kind).is_some());
+        let projects: Vec<&Item> = items
+            .iter()
+            .filter(|item| project::is_whole(&item.kind))
+            .collect();
+        if !has_worktrees && projects.is_empty() {
             return HashMap::new();
         }
         let git = Git::find(platform);
-        let working = platform.working_folders().ok();
-        let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
-        let judged = verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items);
-        removal::plan(&facts, git.as_ref(), &self.regenerated, &judged)
+        let mut removals = HashMap::new();
+        if has_worktrees {
+            let working = platform.working_folders().ok();
+            let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), working);
+            let judged = verdict::inspect(&facts, git.as_ref(), &self.forges, platform, items);
+            removals = removal::plan(&facts, git.as_ref(), &self.regenerated, &judged);
+        }
+        let facts = worktree::Facts::new(&self.worktrees, platform, git.as_ref(), None);
+        removals.extend(projects.into_iter().map(|item| {
+            (
+                item.id.clone(),
+                project::deletion(&facts, git.as_ref(), item),
+            )
+        }));
+        removals
     }
 
     pub(crate) fn changes(&self, platform: &dyn Platform, path: &Path) -> Option<u64> {

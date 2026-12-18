@@ -14,6 +14,7 @@ use specta::Type;
 use crate::git::Git;
 use crate::history::History;
 use crate::measure::measure_whole;
+use crate::project;
 use crate::removal::{self, NO_GIT};
 use crate::worktree;
 use crate::{
@@ -298,8 +299,8 @@ fn risky_in_bulk(count: usize) -> impl Fn(&Cleanable) -> bool {
     move |(_, cleaning)| count > 1 && cleaning.risk == Risk::High
 }
 
-/// How the item would be cleaned, or why it cannot be. Worktrees and Docker
-/// are planned apart, by [`Registry::removals`].
+/// How the item would be cleaned, or why it cannot be. Worktrees, whole
+/// projects and Docker are planned apart, by [`Registry::removals`].
 ///
 /// A clean command whose tool is gone since the item was listed is never
 /// replaced by a delete.
@@ -309,6 +310,7 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
         .iter()
         .find_map(|action| match action {
             ActionKind::Reveal
+            | ActionKind::DeleteProject
             | ActionKind::RemoveWorktree
             | ActionKind::Docker
             | ActionKind::Start { .. } => None,
@@ -724,12 +726,14 @@ fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
     })
 }
 
-/// Why a worktree must stay when its folder holds another repo or worktree,
-/// which neither git nor a backup would keep.
+/// Why a worktree or a whole project must stay when its folder holds another
+/// repo or worktree, which neither git nor a backup would keep. A repo's own
+/// `.git` does not count.
 fn holds_repo(kind: &str, action: &StepAction, measurement: &Measurement) -> Option<String> {
-    let worktree = matches!(action, StepAction::RemoveWorktree { .. })
-        || worktree::State::of(kind) == Some(worktree::State::Orphan);
-    (worktree && measurement.repos > 0).then(|| {
+    let checked = matches!(action, StepAction::RemoveWorktree { .. })
+        || worktree::State::of(kind) == Some(worktree::State::Orphan)
+        || project::is_whole(kind);
+    (checked && measurement.repos > 0).then(|| {
         "It holds a submodule, or another repo or worktree, whose commits removing it could \
          lose. Deinit, move or remove that one first."
             .to_owned()

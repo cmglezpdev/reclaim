@@ -341,7 +341,8 @@ fn glob(pattern: &[u8], name: &[u8]) -> bool {
     rest.ends_with(last)
 }
 
-/// A folder of the user's work, listed in Projects. Reclaim only shows it.
+/// A folder of the user's work, listed in Projects. Reclaim shows it, and
+/// deletes it whole only when the user asks for that one folder.
 pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
     Item {
         id: ItemId::new(kind, path),
@@ -354,7 +355,7 @@ pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
         section: Section::Projects,
         risk: Risk::High,
         facts,
-        actions: vec![ActionKind::Reveal],
+        actions: vec![ActionKind::Reveal, ActionKind::DeleteProject],
         parent: None,
         last_change: None,
         group: None,
@@ -530,7 +531,10 @@ mod tests {
             (item.kind.as_str(), item.name.as_str(), item.section),
             ("git-repo", "app", Section::Projects)
         );
-        assert_eq!(item.actions, [ActionKind::Reveal]);
+        assert_eq!(
+            item.actions,
+            [ActionKind::Reveal, ActionKind::DeleteProject]
+        );
     }
 
     #[test]
