@@ -92,3 +92,4 @@ Limits, known gaps, and what later work must keep in mind.
 | [0045](0045-view-tabs-in-the-top-bar.md)              | The views are tabs centered in a top bar, not a sidebar                                                                           | Proposed | —                |
 | [0046](0046-overview-by-what-can-go-and-by-kind.md)   | The Overview splits the space by what can go, and groups it by kind                                                               | Proposed | —                |
 | [0047](0047-delete-whole-projects.md)                 | Delete whole projects and repos, picked one by one in the table                                                                   | Proposed | —                |
+| [0048](0048-choose-light-dark-or-system-theme.md)     | Choose a light, dark or system theme, set through Tauri's `setTheme`                                                              | Proposed | —                |
