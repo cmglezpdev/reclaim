@@ -53,17 +53,55 @@ export function groupSteps(plan: Plan, items: Item[]): StepGroup[] {
 
 /**
  * The ids to add to and take from a plan to switch `project` to `mode`.
- * Deleting it adds the project; the plan leaves out the junk inside it.
- * Cleaning it takes the project away and adds what inside it can be cleaned.
+ * Deleting it adds the project and takes away the junk inside it. Cleaning
+ * it takes the project away and adds what inside it can be cleaned.
  */
 export function switchTo(project: Item, mode: Mode, items: Item[]) {
-  if (mode === "delete") return { add: [project.id], remove: [] };
-  const junk = items.filter(
-    (item) =>
-      item.id !== project.id &&
-      item.section === project.section &&
-      holds(project.path, item.path) &&
-      cleanable(item),
-  );
-  return { add: junk.map((item) => item.id), remove: [project.id] };
+  const junk = items
+    .filter(
+      (item) =>
+        item.id !== project.id &&
+        item.section === project.section &&
+        holds(project.path, item.path) &&
+        cleanable(item),
+    )
+    .map((item) => item.id);
+  return mode === "delete"
+    ? { add: [project.id], remove: junk }
+    : { add: junk, remove: [project.id] };
+}
+
+/**
+ * The selection after checking or unchecking `ids`. A project to delete and
+ * what is selected inside it exclude each other, so the last one checked
+ * wins: checking an item drops the selected projects that hold it, and
+ * checking a project drops what is selected inside it.
+ */
+export function pick(
+  selected: ReadonlySet<ItemId>,
+  ids: ItemId[],
+  checked: boolean,
+  items: Item[],
+) {
+  const next = new Set(selected);
+  if (!checked) {
+    for (const id of ids) next.delete(id);
+    return next;
+  }
+  const byId = new Map(items.map((item) => [item.id, item]));
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (item) {
+      for (const other of next) {
+        const each = byId.get(other);
+        if (!each || other === id) continue;
+        const clash =
+          (deletesWhole(each) && holds(each.path, item.path)) ||
+          (deletesWhole(item) && holds(item.path, each.path));
+        if (clash) next.delete(other);
+      }
+    }
+    next.add(id);
+  }
+  return next;
 }

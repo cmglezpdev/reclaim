@@ -1,4 +1,4 @@
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronRightIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import type { Item, ItemId } from "@/bindings";
 import { FactInline } from "@/components/fact";
@@ -105,153 +105,177 @@ export function ItemsTable({
     });
   }
 
+  // The header sticks to the top of the page as it scrolls, so the table's
+  // container must not scroll on its own.
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead className="w-10">
-            <SelectBox
-              label="Select all"
-              ids={items.filter(cleanable).map((item) => item.id)}
-              selected={selected}
-              onSelect={onSelect}
-            />
-          </TableHead>
-          <TableHead>Name</TableHead>
-          <TableHead>Kind</TableHead>
-          <TableHead className="w-48">Size</TableHead>
-          <TableHead>Risk</TableHead>
-          {judged && <TableHead>Verdict</TableHead>}
-          {dated && <TableHead>Last change</TableHead>}
-          <TableHead>Key fact</TableHead>
-          {wholes && <TableHead className="w-16">Delete</TableHead>}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {visibleRows(rows, expanded).map(({ item, parent, depth, subtree }) => {
-          const measurement = measurements[item.id];
-          // A project's languages and frameworks already show as its icon.
-          const fact = item.facts.find((each) => !isStackFact(each));
-          const inside = sizeOf(subtree.slice(1).filter(cleanable));
-          const name = parent
-            ? item.path.slice(parent.path.length + 1)
-            : item.name;
-          return (
-            <TableRow
-              key={item.id}
-              className="cursor-default"
-              data-state={selected.has(item.id) ? "selected" : undefined}
-              onClick={() => onOpen(item.id)}
-            >
-              <TableCell onClick={(event) => event.stopPropagation()}>
-                <SelectBox
-                  label={`Select ${item.name}`}
-                  ids={subtree.filter(cleanable).map((each) => each.id)}
-                  selected={selected}
-                  onSelect={onSelect}
-                  empty={
-                    projectKinds.has(item.kind)
-                      ? "Nothing inside can be cleaned."
-                      : "Nothing here can be cleaned."
-                  }
-                />
-              </TableCell>
-              <TableCell className="max-w-80 font-medium">
-                <div
-                  className="flex items-center gap-1"
-                  style={{ paddingLeft: `${depth * 1.5}rem` }}
+    <div className="*:data-[slot=table-container]:overflow-visible">
+      <Table>
+        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-background [&_th]:shadow-[inset_0_-1px_0_var(--color-border)]">
+          <TableRow className="border-b-0 hover:bg-transparent">
+            <TableHead className="w-10">
+              <SelectBox
+                label="Select all"
+                ids={items.filter(cleanable).map((item) => item.id)}
+                selected={selected}
+                onSelect={onSelect}
+              />
+            </TableHead>
+            {wholes && (
+              <TableHead className="w-10">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={<span className="flex w-fit" />}
+                    aria-label="Delete the whole project"
+                  >
+                    <Trash2Icon className="size-4 text-destructive" />
+                  </TooltipTrigger>
+                  <TooltipContent>Delete the whole project</TooltipContent>
+                </Tooltip>
+              </TableHead>
+            )}
+            <TableHead>Name</TableHead>
+            <TableHead>Kind</TableHead>
+            <TableHead className="w-48">Size</TableHead>
+            <TableHead>Risk</TableHead>
+            {judged && <TableHead>Verdict</TableHead>}
+            {dated && <TableHead>Last change</TableHead>}
+            <TableHead>Key fact</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {visibleRows(rows, expanded).map(
+            ({ item, parent, depth, subtree }) => {
+              const measurement = measurements[item.id];
+              // A project's languages and frameworks already show as its icon.
+              const fact = item.facts.find((each) => !isStackFact(each));
+              const inside = sizeOf(subtree.slice(1).filter(cleanable));
+              const name = parent
+                ? item.path.slice(parent.path.length + 1)
+                : item.name;
+              return (
+                <TableRow
+                  key={item.id}
+                  className="cursor-default"
+                  data-state={selected.has(item.id) ? "selected" : undefined}
+                  onClick={() => onOpen(item.id)}
                 >
-                  {subtree.length > 1 ? (
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      aria-label={`Show what is inside ${item.name}`}
-                      aria-expanded={expanded.has(item.id)}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        toggle(item.id);
-                      }}
+                  <TableCell onClick={(event) => event.stopPropagation()}>
+                    <SelectBox
+                      label={`Select ${item.name}`}
+                      ids={subtree.filter(cleanable).map((each) => each.id)}
+                      selected={selected}
+                      onSelect={onSelect}
+                      empty={
+                        projectKinds.has(item.kind)
+                          ? "Nothing inside can be cleaned."
+                          : "Nothing here can be cleaned."
+                      }
+                    />
+                  </TableCell>
+                  {wholes && (
+                    <TableCell onClick={(event) => event.stopPropagation()}>
+                      {deletesWhole(item) && (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={<span className="flex w-fit" />}
+                          >
+                            <Checkbox
+                              className="data-checked:border-destructive data-checked:bg-destructive dark:data-checked:bg-destructive"
+                              aria-label={`Delete ${item.name}`}
+                              checked={selected.has(item.id)}
+                              onCheckedChange={(checked) =>
+                                onSelect([item.id], checked)
+                              }
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            Delete the whole project
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
+                    </TableCell>
+                  )}
+                  <TableCell className="max-w-80 font-medium">
+                    <div
+                      className="flex items-center gap-1"
+                      style={{ paddingLeft: `${depth * 1.5}rem` }}
                     >
-                      <ChevronRightIcon
-                        className={cn(
-                          "transition-transform",
-                          expanded.has(item.id) && "rotate-90",
-                        )}
-                      />
-                    </Button>
-                  ) : (
-                    <span className="size-6 shrink-0" />
-                  )}
-                  <ItemIcon item={item} />
-                  <span className="ml-1 truncate" title={item.path}>
-                    {name}
-                  </span>
-                </div>
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <GlyphIcon icon={kindIcon(item.kind)} />
-                  {item.kind}
-                </span>
-              </TableCell>
-              <TableCell>
-                <div className="flex flex-col gap-1.5">
-                  <SizeCell measurement={measurement} />
-                  <Progress value={(knownSize(measurement) / biggest) * 100} />
-                  {inside > 0 && (
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {formatBytes(inside)} can be cleaned
+                      {subtree.length > 1 ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={`Show what is inside ${item.name}`}
+                          aria-expanded={expanded.has(item.id)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            toggle(item.id);
+                          }}
+                        >
+                          <ChevronRightIcon
+                            className={cn(
+                              "transition-transform",
+                              expanded.has(item.id) && "rotate-90",
+                            )}
+                          />
+                        </Button>
+                      ) : (
+                        <span className="size-6 shrink-0" />
+                      )}
+                      <ItemIcon item={item} />
+                      <span className="ml-1 truncate" title={item.path}>
+                        {name}
+                      </span>
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">
+                    <span className="inline-flex items-center gap-1.5">
+                      <GlyphIcon icon={kindIcon(item.kind)} />
+                      {item.kind}
                     </span>
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-col gap-1.5">
+                      <SizeCell measurement={measurement} />
+                      <Progress
+                        value={(knownSize(measurement) / biggest) * 100}
+                      />
+                      {inside > 0 && (
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {formatBytes(inside)} can be cleaned
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <RiskBadge risk={item.risk} />
+                  </TableCell>
+                  {judged && (
+                    <TableCell>
+                      {item.verdict && <VerdictBadge verdict={item.verdict} />}
+                    </TableCell>
                   )}
-                </div>
-              </TableCell>
-              <TableCell>
-                <RiskBadge risk={item.risk} />
-              </TableCell>
-              {judged && (
-                <TableCell>
-                  {item.verdict && <VerdictBadge verdict={item.verdict} />}
-                </TableCell>
-              )}
-              {dated && (
-                <TableCell
-                  className="text-muted-foreground"
-                  title={
-                    item.lastChange != null
-                      ? formatDate(item.lastChange)
-                      : undefined
-                  }
-                >
-                  {item.lastChange != null && formatAge(item.lastChange)}
-                </TableCell>
-              )}
-              <TableCell className="max-w-64 text-muted-foreground">
-                {fact && <FactInline fact={fact} />}
-              </TableCell>
-              {wholes && (
-                <TableCell onClick={(event) => event.stopPropagation()}>
-                  {deletesWhole(item) && (
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="inline-flex" />}>
-                        <Checkbox
-                          className="data-checked:border-destructive data-checked:bg-destructive dark:data-checked:bg-destructive"
-                          aria-label={`Delete ${item.name}`}
-                          checked={selected.has(item.id)}
-                          onCheckedChange={(checked) =>
-                            onSelect([item.id], checked)
-                          }
-                        />
-                      </TooltipTrigger>
-                      <TooltipContent>Delete the whole project</TooltipContent>
-                    </Tooltip>
+                  {dated && (
+                    <TableCell
+                      className="text-muted-foreground"
+                      title={
+                        item.lastChange != null
+                          ? formatDate(item.lastChange)
+                          : undefined
+                      }
+                    >
+                      {item.lastChange != null && formatAge(item.lastChange)}
+                    </TableCell>
                   )}
-                </TableCell>
-              )}
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+                  <TableCell className="max-w-64 text-muted-foreground">
+                    {fact && <FactInline fact={fact} />}
+                  </TableCell>
+                </TableRow>
+              );
+            },
+          )}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 
@@ -286,7 +310,7 @@ export function SelectBox({
   // A disabled control gets no hover, so the tip hangs on a span around it.
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex" />}>
+      <TooltipTrigger render={<span className="flex w-fit" />}>
         {box}
       </TooltipTrigger>
       <TooltipContent>{empty}</TooltipContent>
