@@ -1543,6 +1543,36 @@ mod tests {
     }
 
     #[test]
+    fn never_runs_a_tool_command_read_back_from_the_last_scan() {
+        let (platform, _, id) = platform_with_tool_cache();
+        install_cleaner(&platform, "true");
+        let data = platform.data.clone();
+        let listing = tool_registry(platform);
+        let mut item = listing.find(&id).unwrap();
+        assert!(matches!(item.actions[1], ActionKind::RunTool { .. }));
+        item.section = Section::Projects;
+        let kept = crate::Snapshot {
+            taken_at: crate::Timestamp(0),
+            items: vec![item],
+            sizes: Vec::new(),
+        };
+        crate::snapshot::write(&data, &kept).unwrap();
+        let mut relaunched = FakePlatform::new();
+        relaunched.data = data;
+        let restoring = registry(relaunched);
+
+        restoring.restore();
+
+        let restored = restoring.items().into_iter().find(|item| item.id == id);
+        let actions = restored.unwrap().actions;
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, ActionKind::RunTool { .. }))
+        );
+    }
+
+    #[test]
     fn runs_the_tool_clean_command_with_the_user_environment() {
         let (platform, folder, id) = platform_with_tool_cache();
         let cleaner = platform.bin.join("cleaner");

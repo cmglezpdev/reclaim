@@ -155,9 +155,14 @@ impl Registry {
         let mut discovered = Vec::new();
         let mut in_docker = Vec::new();
         for item in &snapshot.items {
+            // Only catalog caches run a tool, and providers list those fresh,
+            // so a command read back from the file is never run.
+            let mut item = item.clone();
+            item.actions
+                .retain(|action| !matches!(action, ActionKind::RunTool { .. }));
             match item.section {
-                Section::Projects | Section::Worktrees => discovered.push(item.clone()),
-                Section::Docker => in_docker.push(item.clone()),
+                Section::Projects | Section::Worktrees => discovered.push(item),
+                Section::Docker => in_docker.push(item),
                 Section::Caches => {}
             }
         }
@@ -185,16 +190,34 @@ impl Registry {
             .read()
             .expect("no one panics holding the lock")
             .clone();
+        LastScan {
+            stale: self.stale(snapshot.as_ref().map(|kept| kept.taken_at)),
+            snapshot,
+        }
+    }
+
+    /// Whether to scan again, as [`Registry::last_scan`] says, without
+    /// copying the last scan.
+    pub fn scan_due(&self) -> bool {
+        let taken_at = self
+            .last_scan
+            .read()
+            .expect("no one panics holding the lock")
+            .as_ref()
+            .map(|kept| kept.taken_at);
+        self.stale(taken_at)
+    }
+
+    /// Whether neither the scan taken at `taken_at` nor the last search
+    /// happened today, in the Mac's time zone.
+    fn stale(&self, taken_at: Option<Timestamp>) -> bool {
         let searched_at = *self
             .searched_at
             .lock()
             .expect("no one panics holding the lock");
         let (now, zone) = (snapshot::now(), TimeZone::system());
         let stale = |at| snapshot::is_stale(at, now, &zone);
-        LastScan {
-            stale: stale(snapshot.as_ref().map(|kept| kept.taken_at)) && stale(searched_at),
-            snapshot,
-        }
+        stale(taken_at) && stale(searched_at)
     }
 
     /// Measures [`Registry::items`] with [`crate::scan`]. A scan that runs to
@@ -203,6 +226,7 @@ impl Registry {
     /// nothing.
     pub fn scan(&self, on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
         let generation = self.generation.load(Ordering::SeqCst);
+        let started = snapshot::now();
         let items = self.items();
         let sizes = RefCell::new(Vec::new());
         crate::scan(&items, |event| {
@@ -225,7 +249,7 @@ impl Registry {
         })?;
         self.keep(
             Snapshot {
-                taken_at: snapshot::now(),
+                taken_at: started,
                 items,
                 sizes: sizes.into_inner(),
             },
@@ -301,13 +325,14 @@ impl Registry {
         let item = self
             .find(id)
             .ok_or("This item no longer exists. Rescan and try again.")?;
+        // The command comes from the engine catalog, not from the item,
+        // which may have been read back from the last scan's file.
         let command = item
             .actions
             .iter()
-            .find_map(|action| match action {
-                ActionKind::Start { command } => Some(command),
-                _ => None,
-            })
+            .any(|action| matches!(action, ActionKind::Start { .. }))
+            .then(|| self.docker.start_command(self.platform(), &item.path))
+            .flatten()
             .ok_or_else(|| format!("Reclaim cannot start {}.", item.name))?;
         docker::start(self.platform(), command)?;
         // A search that began before the engine answered lists it as

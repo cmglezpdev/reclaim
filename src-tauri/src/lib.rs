@@ -36,6 +36,12 @@ fn last_scan(registry: State<'_, Registry>) -> LastScan {
     registry.last_scan()
 }
 
+/// Whether to scan again, as `last_scan` says, without sending the scan.
+#[tauri::command(async)]
+fn scan_due(registry: State<'_, Registry>) -> bool {
+    registry.scan_due()
+}
+
 /// Numbers each scan. Only the newest scan should run: an older one sees a
 /// newer number at its next progress check and stops. That check comes between
 /// entries, so a folder that is slow to read delays it. One last event from the
@@ -211,6 +217,7 @@ pub fn run() {
         .commands(collect_commands![
             list_items,
             last_scan,
+            scan_due,
             inspect_items,
             measure_items,
             reveal_item,

@@ -206,9 +206,9 @@ export function useScan() {
       if (asking || document.visibilityState !== "visible") return;
       asking = true;
       commands
-        .lastScan()
-        .then((last) => {
-          if (waiting && last.stale) void rescan();
+        .scanDue()
+        .then((due) => {
+          if (waiting && due) void rescan();
         })
         .catch(() => {})
         .finally(() => {

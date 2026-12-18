@@ -84,9 +84,15 @@ pub(crate) fn read(dir: &Path) -> Option<Snapshot> {
 }
 
 /// Deletes the kept snapshot, if there is one. A file that cannot be
-/// deleted is read back on the next launch, so it is a stale cache at worst.
+/// deleted is emptied instead, so the next launch does not read it back.
 pub(crate) fn remove(dir: &Path) {
-    let _ = fs::remove_file(dir.join(LAST_SCAN_FILE));
+    let file = dir.join(LAST_SCAN_FILE);
+    match fs::remove_file(&file) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            let _ = fs::write(&file, b"");
+        }
+        _ => {}
+    }
 }
 
 pub(crate) fn write(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
@@ -188,6 +194,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read(dir.path()), Some(taken_at(42)));
+    }
+
+    #[test]
+    fn a_snapshot_that_cannot_be_deleted_is_never_read_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new().unwrap();
+        write(dir.path(), &taken_at(42)).unwrap();
+        let read_only = fs::Permissions::from_mode(0o555);
+        fs::set_permissions(dir.path(), read_only).unwrap();
+
+        remove(dir.path());
+
+        let exists = dir.path().join(LAST_SCAN_FILE).exists();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(exists);
+        assert_eq!(read(dir.path()), None);
     }
 
     #[test]

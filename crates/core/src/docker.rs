@@ -347,6 +347,21 @@ impl Docker {
     }
 }
 
+impl Docker {
+    /// The command that starts the engine whose VM disk is at `disk`, from
+    /// the built-in engine catalog, never from an item.
+    pub(crate) fn start_command(
+        &self,
+        platform: &dyn Platform,
+        disk: &Path,
+    ) -> Option<&ToolCommand> {
+        self.engines
+            .iter()
+            .find(|engine| engine.disk(platform).as_deref() == Some(disk))
+            .map(|engine| &engine.start)
+    }
+}
+
 impl Engine {
     fn disk(&self, platform: &dyn Platform) -> Option<PathBuf> {
         expand(self.disk.get(platform.id())?, platform)
@@ -1091,6 +1106,29 @@ mod tests {
         assert_eq!(ran(&registry), "orb start\n");
         assert!(registry.items().len() > 1);
         assert!(registry.start(&disk.id).is_err());
+    }
+
+    #[test]
+    fn starts_an_engine_with_its_catalog_command_whatever_the_last_scan_says() {
+        let platform = mac(DF);
+        fs::write(platform.root.join("stopped"), "").unwrap();
+        let data = platform.data.clone();
+        let registry = registry(platform);
+        let mut disk = registry.items().remove(0);
+        disk.actions = vec![ActionKind::Start {
+            command: command(&["planted"]),
+        }];
+        let kept = crate::Snapshot {
+            taken_at: crate::Timestamp(0),
+            items: vec![disk.clone()],
+            sizes: Vec::new(),
+        };
+        crate::snapshot::write(&data, &kept).unwrap();
+
+        registry.restore();
+        registry.start(&disk.id).unwrap();
+
+        assert_eq!(ran(&registry), "orb start\n");
     }
 
     #[test]

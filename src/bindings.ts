@@ -20,6 +20,8 @@ export const commands = {
 	 * nor a search happened today.
 	 */
 	lastScan: (options?: InvokeOptions) => __TAURI_INVOKE<LastScan>("last_scan", undefined, options),
+	/** Whether to scan again, as `last_scan` says, without sending the scan. */
+	scanDue: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("scan_due", undefined, options),
 	/**
 	 * Checks whether each worktree of the last search is safe to delete, and
 	 * returns those worktrees with their verdicts.
