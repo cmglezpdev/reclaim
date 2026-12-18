@@ -409,11 +409,18 @@ function GroupRows({
           <TableCell colSpan={4} className="whitespace-normal">
             <div className="flex min-w-0 items-center gap-2">
               <ItemIcon item={project} />
-              <span className="truncate font-medium" title={project.path}>
-                {project.name}
-              </span>
-              <span className="shrink-0 text-muted-foreground tabular-nums">
-                {formatBytes(steps.reduce((sum, step) => sum + step.size, 0))}
+              <span className="flex min-w-0 flex-col">
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-medium">{project.name}</span>
+                  <span className="shrink-0 text-muted-foreground tabular-nums">
+                    {formatBytes(
+                      steps.reduce((sum, step) => sum + step.size, 0),
+                    )}
+                  </span>
+                </span>
+                <span className="font-mono text-xs break-all text-muted-foreground select-text">
+                  {project.path}
+                </span>
               </span>
               <span className="ml-auto flex shrink-0 items-center gap-2">
                 {switching === project.id && <Spinner />}
@@ -469,7 +476,7 @@ function GroupRows({
         const name = !project
           ? step.name
           : step.id === project.id
-            ? project.path
+            ? project.name
             : step.path.slice(project.path.length + 1);
         return (
           <Fragment key={step.id}>
