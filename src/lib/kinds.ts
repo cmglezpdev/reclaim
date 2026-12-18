@@ -2,6 +2,8 @@ import type { Item } from "@/bindings";
 
 /** A kind that one tool owns, such as `pnpm-store`, needs no entry: its one item already has a name. */
 const kindLabels: Record<string, string> = {
+  "git-repo": "Git repos",
+  project: "Projects outside git",
   "node-modules": "node_modules",
   "pnpm-store-in-project": "pnpm stores in projects",
   "web-build": "Web build output",

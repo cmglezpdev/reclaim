@@ -69,7 +69,10 @@ export function tree(
   return rows;
 }
 
-export function groups(list: Item[]) {
+export function groups(
+  list: Item[],
+  order: (a: [string, Item[]], b: [string, Item[]]) => number,
+) {
   const byGroup = new Map<string | null, Item[]>();
   for (const item of list) {
     const group = item.group ?? null;
@@ -77,7 +80,7 @@ export function groups(list: Item[]) {
     if (items) items.push(item);
     else byGroup.set(group, [item]);
   }
-  return [...byGroup].sort(([a], [b]) =>
-    a === null ? -1 : b === null ? 1 : a.localeCompare(b),
+  return [...byGroup].sort((a, b) =>
+    a[0] === null ? -1 : b[0] === null ? 1 : order([a[0], a[1]], [b[0], b[1]]),
   );
 }
