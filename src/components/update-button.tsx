@@ -25,7 +25,7 @@ import {
 } from "@/lib/update";
 
 /**
- * The update icon in the sidebar footer. It checks on click and says when it
+ * The update icon in the top bar, next to Rescan. It checks on click and says when it
  * last checked. Once there is a release or an error, it opens a popover
  * instead.
  */
@@ -48,7 +48,7 @@ export function UpdateButton() {
         <span
           aria-hidden="true"
           className={cn(
-            "absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-sidebar",
+            "absolute top-1 right-1 size-1.5 rounded-full ring-2 ring-background",
             view.dot === "error" ? "bg-destructive" : "bg-primary",
           )}
         />
@@ -81,7 +81,7 @@ export function UpdateButton() {
         >
           {icon}
         </TooltipTrigger>
-        <TooltipContent side="right">
+        <TooltipContent side="bottom">
           {updateTooltip(state, version, confirmed, now)}
         </TooltipContent>
       </Tooltip>
@@ -102,7 +102,7 @@ export function UpdateButton() {
       >
         {icon}
       </PopoverTrigger>
-      <PopoverContent side="right" align="end" sideOffset={8}>
+      <PopoverContent side="bottom" align="end" sideOffset={8}>
         <UpdateDetails
           state={state}
           version={version}
