@@ -51,12 +51,10 @@ export function ItemIcon({
     );
   }
   const { icon } = item;
-  // A brand the app has no logo for, or an image that fails to load, gives
-  // way to the first brand of the item that has one, then to its kind's icon.
-  const fallback =
-    [icon?.type === "brand" ? icon.name : undefined, ...itemBrands(item)]
-      .map((name) => (name === undefined ? undefined : brandIcon(name)))
-      .find((glyph) => glyph !== undefined) ?? kindIcon(item.kind);
+  // The chosen brand, else the main framework or language, also shows while
+  // an image loads or when it fails to; an item with neither shows its kind.
+  const brand = icon?.type === "brand" ? icon.name : itemBrands(item)[0];
+  const fallback = brand ? brandIcon(brand) : kindIcon(item.kind);
   return (
     <Avatar
       className={cn(

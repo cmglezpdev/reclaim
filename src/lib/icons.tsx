@@ -162,6 +162,7 @@ import {
   siSymfony,
   siTauri,
   siTerraform,
+  siTokio,
   siTraefikproxy,
   siTurborepo,
   siTypescript,
@@ -367,6 +368,7 @@ const brands = {
   symfony: brand(siSymfony),
   tauri: brand(siTauri),
   terraform: brand(siTerraform),
+  tokio: brand(siTokio),
   traefik: brand(siTraefikproxy),
   turborepo: brand(siTurborepo),
   typescript: brand(siTypescript),
@@ -381,6 +383,112 @@ const brands = {
   zig: brand(siZig),
 };
 
+/**
+ * C#'s hexagon. simple-icons has no C# logo, so it is drawn here, in the
+ * lighter of C#'s purples so it shows on both themes.
+ */
+function CSharpIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={cn("size-4 shrink-0", className)}
+    >
+      <path d="M12 1l9.53 5.5v11L12 23l-9.53-5.5v-11z" fill="#9B4F96" />
+      <g fill="none" stroke="#fff" strokeLinecap="round">
+        <path d="M12.68 8.82a4.5 4.5 0 1 0 0 6.36" strokeWidth="2" />
+        <path
+          d="M15.6 9.6v4.8M17.9 9.6v4.8M14.6 11.1h4.3M14.6 12.9h4.3"
+          strokeWidth="1.1"
+        />
+      </g>
+    </svg>
+  );
+}
+
+/** Plasmo's purple diamond in a white one. simple-icons has no Plasmo logo. */
+function PlasmoIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      className={cn("size-4 shrink-0", className)}
+    >
+      <g transform="rotate(45 12 12)">
+        <rect
+          x="4.2"
+          y="4.2"
+          width="15.6"
+          height="15.6"
+          rx="4"
+          fill="#fff"
+          stroke="currentColor"
+          strokeOpacity="0.25"
+        />
+        <rect
+          x="6.4"
+          y="6.4"
+          width="11.2"
+          height="11.2"
+          rx="2.8"
+          fill="#7C47CD"
+        />
+      </g>
+    </svg>
+  );
+}
+
+const monograms = new Map<string, Glyph>();
+
+/**
+ * A brand that has no logo, as the first letters of its words in a rounded
+ * square: `BT` for Bubble Tea. One glyph per name, made once, so React
+ * keeps it between renders.
+ */
+function monogram(name: string): Glyph {
+  const known = monograms.get(name);
+  if (known) return known;
+  const letters = name
+    .split(/[\s-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word[0].toUpperCase())
+    .join("");
+  function Monogram({ className }: { className?: string }) {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        className={cn("size-4 shrink-0", className)}
+      >
+        <rect
+          x="1.5"
+          y="1.5"
+          width="21"
+          height="21"
+          rx="5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        />
+        <text
+          x="12"
+          y="12"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="currentColor"
+          fontSize={letters.length > 1 ? 10 : 13}
+          fontWeight="700"
+        >
+          {letters}
+        </text>
+      </svg>
+    );
+  }
+  monograms.set(name, Monogram);
+  return Monogram;
+}
+
 /** The Docker whale in the text color, for the sidebar. */
 export const DockerMonochrome = monochrome(siDocker);
 
@@ -388,8 +496,7 @@ export const DockerMonochrome = monochrome(siDocker);
 const languageIcons: Record<string, Glyph> = {
   TypeScript: brands.typescript,
   JavaScript: brands.javascript,
-  // simple-icons has no C# logo; .NET's stands for it.
-  "C#": brands.dotnet,
+  "C#": CSharpIcon,
   "F#": brands.fsharp,
   Rust: brands.rust,
   Go: brands.go,
@@ -441,6 +548,7 @@ const frameworkIcons: Record<string, Glyph> = {
   Tauri: brands.tauri,
   Capacitor: brands.capacitor,
   WXT: brands.wxt,
+  Plasmo: PlasmoIcon,
   NestJS: brands.nestjs,
   Convex: brands.convex,
   Express: brands.express,
@@ -456,6 +564,8 @@ const frameworkIcons: Record<string, Glyph> = {
   Preact: brands.preact,
   Vite: brands.vite,
   Leptos: brands.leptos,
+  // Axum is made by Tokio and has no logo of its own.
+  Axum: brands.tokio,
   Bevy: brands.bevy,
   "Actix Web": brands.actix,
   Rocket: brands.rocket,
@@ -483,9 +593,19 @@ const frameworkIcons: Record<string, Glyph> = {
   ".NET": brands.dotnet,
 };
 
-/** The logo of a framework or language, by the name the engine gives it. */
-export function brandIcon(name: string): Glyph | undefined {
-  return frameworkIcons[name] ?? languageIcons[name];
+/**
+ * The logo of a framework or language, by the name the engine gives it;
+ * its first letters when the app has no logo for it.
+ */
+export function brandIcon(name: string): Glyph {
+  return frameworkIcons[name] ?? languageIcons[name] ?? monogram(name);
+}
+
+const stackLabels: ReadonlySet<string> = new Set(["Languages", "Frameworks"]);
+
+/** Whether a fact names a project's languages or frameworks. */
+export function isStackFact(fact: Fact) {
+  return stackLabels.has(fact.label);
 }
 
 /** The kinds whose folder holds a project, so it can have its own icon. */
@@ -744,18 +864,8 @@ const factIcons: Record<string, FactIcon> = {
   Branch: { icon: GitBranchIcon, iconOnly: true },
   Repo: { icon: FolderGit2Icon, iconOnly: true },
   Remote: { icon: GlobeIcon, iconOnly: true, part: remoteIcon, list: true },
-  Languages: {
-    icon: CodeXmlIcon,
-    iconOnly: true,
-    part: (part) => languageIcons[part],
-    list: true,
-  },
-  Frameworks: {
-    icon: BlocksIcon,
-    iconOnly: true,
-    part: (part) => frameworkIcons[part],
-    list: true,
-  },
+  Languages: { icon: CodeXmlIcon, iconOnly: true, part: brandIcon, list: true },
+  Frameworks: { icon: BlocksIcon, iconOnly: true, part: brandIcon, list: true },
   "Created by": {
     icon: WrenchIcon,
     iconOnly: true,

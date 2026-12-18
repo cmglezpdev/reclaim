@@ -136,7 +136,6 @@ function Choices({
           {brands.map((name) => {
             const chosen =
               item.icon?.type === "brand" && item.icon.name === name;
-            const glyph = brandIcon(name);
             return (
               <Button
                 key={name}
@@ -149,7 +148,7 @@ function Choices({
                 disabled={saving}
                 onClick={() => void choose({ type: "brand", name })}
               >
-                {glyph && <GlyphIcon icon={glyph} />}
+                <GlyphIcon icon={brandIcon(name)} />
                 {name}
                 {chosen && <CheckIcon />}
               </Button>
