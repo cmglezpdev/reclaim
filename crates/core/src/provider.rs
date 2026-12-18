@@ -84,6 +84,7 @@ fn regenerable_folder(
         last_change: None,
         group: None,
         verdict: None,
+        icon: None,
         size: None,
     }
 }

@@ -4,6 +4,13 @@
 # that holds one of them is a project of that kind. A name that starts with `*`
 # matches any entry that ends with the rest, so "*.csproj" matches "App.csproj",
 # and one that ends with `*` matches any entry that starts with the rest.
+# icons  Optional. Files that may be the project's icon, relative to its folder,
+#        such as "public/favicon.svg". Reclaim shows the first one that exists,
+#        trying the lists of each kind the project has, then [icons] paths.
+#
+# [icons] paths lists files that may be the icon of any project, tried after
+# the lists of its kinds. Each file must be an svg, png, ico, jpg, jpeg, webp or
+# gif image of at most 1 MB inside the folder. An icon the user picks wins.
 #
 # A [[junk]] names folders that a build or an install makes and can make again.
 # Each one becomes an item in Projects that Reclaim can delete. The search lists
@@ -42,42 +49,82 @@
 [[marker]]
 kind = "Node"
 names = ["package.json", "deno.json"]
+icons = [
+  "public/favicon.svg", "public/favicon.ico", "public/favicon.png", "public/logo.svg",
+  "app/icon.svg", "app/icon.png", "app/favicon.ico", "src/app/icon.svg",
+  "src/app/favicon.ico", "static/favicon.svg", "static/favicon.png",
+  "src/assets/logo.svg", "src-tauri/icons/128x128.png", "apps/web/public/favicon.svg",
+  "apps/web/public/favicon.ico", "apps/web/app/favicon.ico",
+]
 
 [[marker]]
 kind = ".NET"
 names = ["*.sln", "*.slnx", "*.csproj", "*.fsproj", "*.vbproj"]
+icons = [
+  "wwwroot/favicon.svg", "wwwroot/favicon.ico", "wwwroot/favicon.png",
+]
 
 [[marker]]
 kind = "Rust"
 names = ["Cargo.toml"]
+icons = [
+  "src-tauri/icons/128x128.png", "assets/icon.png", "assets/logo.svg",
+  "assets/logo.png",
+]
 
 [[marker]]
 kind = "Go"
 names = ["go.mod"]
+icons = [
+  "static/favicon.ico", "web/static/favicon.ico", "assets/logo.svg", "assets/logo.png",
+  "docs/logo.svg",
+]
 
 [[marker]]
 kind = "Python"
 names = ["pyproject.toml", "setup.py", "requirements.txt"]
+icons = [
+  "static/favicon.ico", "static/favicon.png", "docs/logo.svg", "docs/_static/logo.svg",
+  "docs/_static/logo.png",
+]
 
 [[marker]]
 kind = "Java"
 names = ["pom.xml", "build.gradle", "build.gradle.kts"]
+icons = [
+  "src/main/resources/static/favicon.ico", "src/main/resources/static/favicon.png",
+  "src/main/webapp/favicon.ico",
+]
 
 [[marker]]
 kind = "Swift"
 names = ["Package.swift", "*.xcodeproj", "*.xcworkspace"]
+icons = [
+  "Resources/AppIcon.png", "Resources/icon.png", "docs/logo.svg",
+]
 
 [[marker]]
 kind = "Dart"
 names = ["pubspec.yaml"]
+icons = [
+  "web/favicon.png", "web/icons/Icon-192.png", "assets/icon.png",
+  "assets/icon/icon.png", "assets/logo.png",
+]
 
 [[marker]]
 kind = "Ruby"
 names = ["Gemfile"]
+icons = [
+  "public/icon.svg", "public/icon.png", "public/favicon.ico",
+  "app/assets/images/logo.svg",
+]
 
 [[marker]]
 kind = "PHP"
 names = ["composer.json"]
+icons = [
+  "public/favicon.svg", "public/favicon.ico", "public/favicon.png", "public/logo.svg",
+]
 
 [[junk]]
 kind = "node-modules"
@@ -189,6 +236,13 @@ names = [
   "*.musiclibrary", "*.tvlibrary",
 ]
 paths.macos = ["~/Library", "~/.Trash"]
+
+[icons]
+paths = [
+  "favicon.svg", "favicon.ico", "icon.svg", "icon.png", "logo.svg", "logo.png",
+  ".github/logo.svg", ".github/logo.png", "docs/logo.svg", "assets/logo.svg",
+  "assets/logo.png", "assets/icon.png",
+]
 
 [worktrees]
 ignore_changes = [".watchman-cookie-*", ".pnpm-store", ".DS_Store"]

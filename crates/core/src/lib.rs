@@ -11,6 +11,7 @@ mod docker;
 mod forge;
 mod git;
 mod history;
+mod icon;
 mod item;
 mod measure;
 mod platform;
@@ -30,6 +31,7 @@ pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};
 pub use discover::Discovery;
 pub use docker::Docker;
+pub use icon::Icon;
 pub use item::{
     ActionKind, Bytes, Check, Fact, FactValue, Item, ItemId, Risk, Safety, Section, Timestamp,
     Verdict,

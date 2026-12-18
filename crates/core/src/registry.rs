@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, RwLock, TryLockError};
 use std::thread;
 
 use crate::action::Cleaning;
+use crate::icon::{self, Image};
 use crate::{
-    ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Item, ItemId, Platform, PlatformError,
-    Provider, SystemFolders,
+    ActionKind, AppCaches, CatalogCaches, Discovery, Docker, Icon, Item, ItemId, Platform,
+    PlatformError, Provider, SystemFolders,
 };
 use crate::{docker, platform};
 
@@ -24,6 +25,9 @@ pub struct Registry {
     /// What Docker held at the last search. [`Registry::removals`] asks
     /// Docker again.
     in_docker: RwLock<Vec<Item>>,
+    /// Held while the icons the user picked are read or changed, so that a
+    /// search never keeps icons from before a change.
+    choosing: Mutex<()>,
 }
 
 impl Registry {
@@ -40,6 +44,7 @@ impl Registry {
             searching: Mutex::new(()),
             docker: Docker::none(),
             in_docker: RwLock::new(Vec::new()),
+            choosing: Mutex::new(()),
         }
     }
 
@@ -73,7 +78,7 @@ impl Registry {
 
     /// Searches the home folder again for repos, worktrees and projects, and
     /// asks Docker what it holds at the same time. Keeps what both find for
-    /// [`Registry::items`].
+    /// [`Registry::items`], each folder with its icon.
     ///
     /// Slow: it reads every folder the search does not skip, asks `git`
     /// about each repo and worktree, and Docker adds up every volume. When a
@@ -89,7 +94,7 @@ impl Registry {
             }
         };
         let listed: Vec<PathBuf> = self.provided().into_iter().map(|item| item.path).collect();
-        let (found, in_docker) = thread::scope(|scope| {
+        let (mut found, in_docker) = thread::scope(|scope| {
             let in_docker = scope.spawn(|| self.docker.list(self.platform()));
             let found = self.discovery.discover(self.platform(), &listed);
             (
@@ -97,6 +102,14 @@ impl Registry {
                 in_docker.join().expect("listing Docker never panics"),
             )
         });
+        let _choosing = self
+            .choosing
+            .lock()
+            .expect("no one panics holding the lock");
+        let choices = icon::choices(self.platform.data_dir());
+        for item in found.iter_mut().filter(|item| icon::has_icon(&item.kind)) {
+            item.icon = self.icon(item, &choices);
+        }
         *self
             .discovered
             .write()
@@ -184,6 +197,78 @@ impl Registry {
         (is_provided || self.discovery.confirm(self.platform(), &item)).then_some(item)
     }
 
+    /// The images inside the folder of the project, repo or worktree with
+    /// this id that the user can pick as its icon, as paths relative to it,
+    /// likely icons first.
+    pub fn icon_candidates(&self, id: &ItemId) -> Result<Vec<String>, String> {
+        let item = self.with_icon(id).ok_or(GONE)?;
+        Ok(self.discovery.icons().candidates(&item.path))
+    }
+
+    /// Makes `file`, an image inside the folder of the project, repo or
+    /// worktree with this id, its icon, and keeps that choice in the data
+    /// folder for later searches. With `None`, forgets the choice. Returns
+    /// the item's icon now: the one picked, or else the one Reclaim finds.
+    pub fn set_icon(&self, id: &ItemId, file: Option<&str>) -> Result<Option<String>, String> {
+        let item = self.with_icon(id).ok_or(GONE)?;
+        if let Some(file) = file
+            && Image::inside(&item.path, file).is_none()
+        {
+            return Err(format!("{file} is not an image in {}.", item.name));
+        }
+        let _choosing = self
+            .choosing
+            .lock()
+            .expect("no one panics holding the lock");
+        let data = self.platform.data_dir();
+        icon::choose(data, &item.path, file)
+            .map_err(|error| format!("Reclaim could not keep the icon: {error}"))?;
+        let icon = self.icon(&item, &icon::choices(data));
+        for listed in self
+            .discovered
+            .write()
+            .expect("no one panics holding the lock")
+            .iter_mut()
+            .filter(|listed| listed.path == item.path && icon::has_icon(&listed.kind))
+        {
+            listed.icon = icon.clone();
+        }
+        Ok(icon)
+    }
+
+    /// The bytes of `file`, an image inside the folder of the project, repo
+    /// or worktree with this id. `None` if there is no such item now, or if
+    /// Reclaim may not show that file.
+    pub fn icon_file(&self, id: &ItemId, file: &str) -> Option<Icon> {
+        let item = self.with_icon(id)?;
+        Image::inside(&item.path, file)?.read()
+    }
+
+    /// The icon of a project, repo or worktree: the one the user picked, if
+    /// it is still an image Reclaim may show, or else the one it finds.
+    fn icon(&self, item: &Item, choices: &BTreeMap<PathBuf, String>) -> Option<String> {
+        choices
+            .get(&item.path)
+            .filter(|file| Image::inside(&item.path, file).is_some())
+            .cloned()
+            .or_else(|| self.discovery.icons().detect(item))
+    }
+
+    /// The project, repo or worktree with this id from the last search, if
+    /// its folder is still what the search found there.
+    fn with_icon(&self, id: &ItemId) -> Option<Item> {
+        let item = self
+            .discovered
+            .read()
+            .expect("no one panics holding the lock")
+            .iter()
+            .find(|item| &item.id == id && icon::has_icon(&item.kind))
+            .cloned()?;
+        self.discovery
+            .confirm(self.platform(), &item)
+            .then_some(item)
+    }
+
     /// What Docker held at the last search.
     fn in_docker_now(&self) -> Vec<Item> {
         self.in_docker
@@ -217,6 +302,9 @@ impl Registry {
             .collect()
     }
 }
+
+/// Why a command about an item fails when the item is gone.
+const GONE: &str = "This item no longer exists. Rescan and try again.";
 
 /// Sets each item's parent to the nearest item whose folder holds it.
 fn link_parents(items: &mut [Item]) {
@@ -370,6 +458,7 @@ mod tests {
                     last_change: None,
                     group: None,
                     verdict: None,
+                    icon: None,
                     size: None,
                 })
                 .collect()
@@ -543,5 +632,135 @@ mod tests {
         assert!(parents.iter().all(|(path, parent)| {
             !path.starts_with(registry.platform().cache_dir()) || parent.is_none()
         }));
+    }
+
+    /// A repo at `code/app` holding these files, and its id.
+    fn repo_with(platform: &FakePlatform, files: &[&str]) -> (PathBuf, ItemId) {
+        let repo = platform.root.join("code/app");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        for file in files {
+            let path = repo.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "image").unwrap();
+        }
+        let id = ItemId::new("git-repo", &repo);
+        (repo, id)
+    }
+
+    fn listed_icon(registry: &Registry, id: &ItemId) -> Option<String> {
+        let items = registry.items();
+        let item = items.iter().find(|item| &item.id == id).unwrap();
+        item.icon.clone()
+    }
+
+    #[test]
+    fn the_icon_of_a_project_comes_from_its_kind_before_the_common_files() {
+        let platform = FakePlatform::new();
+        let (_, node) = repo_with(
+            &platform,
+            &["package.json", "logo.svg", "public/favicon.svg"],
+        );
+        let plain = platform.root.join("code/plain");
+        fs::create_dir_all(plain.join(".git")).unwrap();
+        fs::write(plain.join("logo.png"), "image").unwrap();
+        let bare = platform.root.join("code/bare");
+        fs::create_dir_all(bare.join(".git")).unwrap();
+        let registry = discovering(platform);
+
+        registry.discover();
+
+        assert_eq!(
+            listed_icon(&registry, &node).as_deref(),
+            Some("public/favicon.svg")
+        );
+        let plain = ItemId::new("git-repo", &plain);
+        assert_eq!(listed_icon(&registry, &plain).as_deref(), Some("logo.png"));
+        assert_eq!(
+            listed_icon(&registry, &ItemId::new("git-repo", &bare)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_picked_icon_wins_and_stays_after_a_new_search() {
+        let platform = FakePlatform::new();
+        let (_, id) = repo_with(&platform, &["logo.svg", "docs/shot.png"]);
+        let registry = discovering(platform);
+        registry.discover();
+
+        let picked = registry.set_icon(&id, Some("docs/shot.png"));
+        let listed = listed_icon(&registry, &id);
+        registry.discover();
+
+        assert_eq!(picked, Ok(Some("docs/shot.png".to_owned())));
+        assert_eq!(listed.as_deref(), Some("docs/shot.png"));
+        assert_eq!(
+            listed_icon(&registry, &id).as_deref(),
+            Some("docs/shot.png")
+        );
+        assert_eq!(
+            registry.set_icon(&id, None),
+            Ok(Some("logo.svg".to_owned()))
+        );
+        registry.discover();
+        assert_eq!(listed_icon(&registry, &id).as_deref(), Some("logo.svg"));
+    }
+
+    #[test]
+    fn a_picked_icon_whose_file_is_gone_gives_way_to_the_one_found() {
+        let platform = FakePlatform::new();
+        let (repo, id) = repo_with(&platform, &["logo.svg", "docs/shot.png"]);
+        let registry = discovering(platform);
+        registry.discover();
+        registry.set_icon(&id, Some("docs/shot.png")).unwrap();
+
+        fs::remove_file(repo.join("docs/shot.png")).unwrap();
+        registry.discover();
+
+        assert_eq!(listed_icon(&registry, &id).as_deref(), Some("logo.svg"));
+    }
+
+    #[test]
+    fn refuses_to_pick_a_file_that_is_not_an_image_in_the_folder() {
+        let platform = FakePlatform::new();
+        let (repo, id) = repo_with(&platform, &["logo.svg", "notes.txt"]);
+        fs::write(repo.parent().unwrap().join("outside.png"), "image").unwrap();
+        let registry = discovering(platform);
+        registry.discover();
+
+        assert!(registry.set_icon(&id, Some("../outside.png")).is_err());
+        assert!(registry.set_icon(&id, Some("notes.txt")).is_err());
+        assert!(
+            registry
+                .set_icon(&ItemId::new("git-repo", Path::new("/nope")), None)
+                .is_err()
+        );
+        assert_eq!(listed_icon(&registry, &id).as_deref(), Some("logo.svg"));
+    }
+
+    #[test]
+    fn serves_icon_files_only_from_the_folders_of_projects_repos_and_worktrees() {
+        let platform = FakePlatform::new();
+        let (_, repo) = repo_with(&platform, &["logo.svg"]);
+        let cache = platform.cache.join("com.example.a");
+        fs::create_dir(&cache).unwrap();
+        fs::write(cache.join("logo.png"), "image").unwrap();
+        let registry = discovering(platform);
+        registry.discover();
+
+        let served = registry.icon_file(&repo, "logo.svg");
+
+        assert_eq!(
+            served.map(|icon| (icon.bytes, icon.content_type)),
+            Some((b"image".to_vec(), "image/svg+xml"))
+        );
+        assert_eq!(registry.icon_file(&repo, "../app/logo.svg"), None);
+        let cache = ItemId::new("app-cache", &cache);
+        assert_eq!(registry.icon_file(&cache, "logo.png"), None);
+        assert_eq!(registry.icon_candidates(&cache), Err(GONE.to_owned()));
+        assert_eq!(
+            registry.icon_candidates(&repo),
+            Ok(vec!["logo.svg".to_owned()])
+        );
     }
 }

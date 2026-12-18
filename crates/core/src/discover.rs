@@ -20,7 +20,7 @@ use crate::detect::{
 use crate::forge::{self, Forge};
 use crate::git::{self, Git};
 use crate::{Fact, FactValue, Item, ItemId, Platform, Timestamp};
-use crate::{removal, verdict, worktree};
+use crate::{icon, removal, verdict, worktree};
 
 /// The catalog of project markers and skipped folders that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/projects.toml");
@@ -34,6 +34,16 @@ struct CatalogFile {
     skip: Skip,
     #[serde(default)]
     worktrees: worktree::Catalog,
+    #[serde(default)]
+    icons: CommonIcons,
+}
+
+/// The `[icons]` table of `catalog/projects.toml`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CommonIcons {
+    /// Files that may be the icon of any project, relative to it.
+    paths: Vec<String>,
 }
 
 /// The `[skip]` table of `catalog/projects.toml`.
@@ -61,6 +71,7 @@ pub struct Discovery {
     /// What tools make again, such as `node_modules`, which the warning
     /// about the ignored files of a worktree leaves out.
     regenerated: Vec<Regenerated>,
+    icons: icon::Catalog,
 }
 
 /// A folder in which at least one detector recognized something.
@@ -109,6 +120,16 @@ impl Discovery {
             .filter_map(JunkEntry::regenerated)
             .chain([Regenerated::anywhere(&file.worktrees.ignore_changes)])
             .collect();
+        let icons = icon::Catalog::new(
+            &file.marker,
+            file.icons.paths,
+            file.skip
+                .names
+                .iter()
+                .chain(file.junk.iter().flat_map(JunkEntry::names))
+                .cloned()
+                .collect(),
+        );
         Ok(Self {
             detectors: vec![
                 Box::new(GitRepos),
@@ -119,7 +140,13 @@ impl Discovery {
             worktrees: file.worktrees,
             forges: forge::builtin(),
             regenerated,
+            icons,
         })
+    }
+
+    /// Where icons are looked for.
+    pub(crate) fn icons(&self) -> &icon::Catalog {
+        &self.icons
     }
 
     /// Every repo, worktree and project under the home folder, with its
@@ -474,7 +501,7 @@ fn resolve(mut found: Vec<Found>) -> Vec<Item> {
                 kinds.sort();
                 kinds.dedup();
                 item.facts.push(Fact {
-                    label: "Project types".to_owned(),
+                    label: icon::PROJECT_TYPES.to_owned(),
                     value: FactValue::Text(kinds.join(", ")),
                 });
             }

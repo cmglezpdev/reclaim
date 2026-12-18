@@ -114,8 +114,11 @@ pub struct ProjectMarkers {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Marker {
-    kind: String,
+    pub(crate) kind: String,
     names: Vec<NamePattern>,
+    /// Files that may be the icon of a project of this kind, relative to it.
+    #[serde(default)]
+    pub(crate) icons: Vec<String>,
 }
 
 impl ProjectMarkers {
@@ -205,6 +208,10 @@ impl Detector for BuildJunk {
 }
 
 impl JunkEntry {
+    pub(crate) fn names(&self) -> &[NamePattern] {
+        &self.names
+    }
+
     /// What it names, if a tool brings it all back. Junk that may hold
     /// something made by hand, such as a Python venv, is left out.
     pub(crate) fn regenerated(&self) -> Option<Regenerated> {
@@ -240,6 +247,7 @@ impl JunkEntry {
             group: None,
             verdict: None,
             size: None,
+            icon: None,
         }
     }
 }
@@ -303,6 +311,11 @@ impl Regenerated {
 pub(crate) struct NamePattern(String);
 
 impl NamePattern {
+    #[cfg(test)]
+    pub(crate) fn new(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+
     pub(crate) fn matches(&self, name: &OsStr) -> bool {
         let name = name.as_bytes();
         if let Some(end) = self.0.strip_prefix('*') {
@@ -334,6 +347,7 @@ pub(crate) fn folder_item(kind: &str, path: &Path, facts: Vec<Fact>) -> Item {
         group: None,
         verdict: None,
         size: None,
+        icon: None,
     }
 }
 
@@ -378,6 +392,7 @@ mod tests {
         let marker = |kind: &str, names: &[&str]| Marker {
             kind: kind.to_owned(),
             names: names.iter().map(|n| NamePattern(n.to_string())).collect(),
+            icons: Vec::new(),
         };
         ProjectMarkers::new(vec![
             marker("Node", &["package.json"]),
