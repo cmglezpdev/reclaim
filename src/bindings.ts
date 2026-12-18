@@ -136,6 +136,11 @@ export const tauriEvents = {
 export type ActionKind = 
 /**  Show the item in Finder. */
 { type: "reveal" } | { type: "delete" } | 
+/**
+ *  Delete the whole folder, the user's own work included. Offered one
+ *  item at a time, from the item's details, never by a bulk checkbox.
+ */
+{ type: "deleteProject" } | 
 /**  Run the tool's own clean command, which may clean only part of the folder. */
 { type: "runTool"; command: ToolCommand; 
 /**  How to ask the tool which folder the command cleans. */
