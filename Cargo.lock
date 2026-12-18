@@ -2733,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "reclaim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "percent-encoding",
  "reclaim-core",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "reclaim-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jiff",
  "jwalk",
