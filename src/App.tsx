@@ -1,12 +1,13 @@
-import { RefreshCwIcon } from "lucide-react";
+import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import logo from "@/assets/logo.svg";
 import type { Item, ItemId, Section } from "@/bindings";
-import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
 import { ItemDetails } from "@/components/item-details";
 import { Overview } from "@/components/overview";
 import { PlanDialog } from "@/components/plan-dialog";
 import { SectionView } from "@/components/section-view";
 import { SelectionTray } from "@/components/selection-tray";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -14,8 +15,10 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { UpdateButton } from "@/components/update-button";
+import { type View, ViewTabs } from "@/components/view-tabs";
 import { knownSize, useScan } from "@/hooks/use-scan";
 import { formatCount } from "@/lib/format";
 import { outermost, parentsOf } from "@/lib/items";
@@ -143,32 +146,35 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <SidebarProvider className="h-svh overflow-hidden">
-        <AppSidebar
-          view={view}
-          onViewChange={setView}
-          sectionSizes={sectionSizes}
-        />
-        <SidebarInset className="min-h-0 min-w-0">
-          <header className="flex items-center gap-4 border-b px-6 py-4">
-            <div>
-              <h1 className="font-heading text-xl font-semibold">
-                {viewTitles[view]}
+      <Tabs
+        value={view}
+        onValueChange={(value: View) => setView(value)}
+        className="h-svh gap-0 overflow-hidden"
+      >
+        <header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 border-b px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img src={logo} alt="" className="size-7 shrink-0" />
+            <div className="min-w-0">
+              <h1 className="font-heading text-base leading-tight font-semibold">
+                Reclaim
               </h1>
               {error ? (
-                <p className="text-sm text-destructive">
-                  The scan stopped: {error}
+                <p className="truncate text-xs text-destructive">
+                  The scan stopped
                 </p>
               ) : (
-                <p className="text-sm text-muted-foreground tabular-nums">
+                <p className="truncate text-xs text-muted-foreground tabular-nums">
                   {scanning
                     ? `Measuring… ${formatCount(measuredCount)} of ${formatCount(items.length)} items`
                     : `${formatCount(items.length)} items measured`}
                 </p>
               )}
             </div>
+          </div>
+          <ViewTabs sectionSizes={sectionSizes} />
+          <div className="flex items-center justify-end gap-2">
+            <UpdateButton />
             <Button
-              className="ml-auto"
               variant="outline"
               disabled={scanning}
               onClick={() => void rescan()}
@@ -178,17 +184,27 @@ export default function App() {
               />
               Rescan
             </Button>
-          </header>
-          <div className="min-h-0 flex-1 overflow-y-auto p-6">
-            {renderView()}
           </div>
-          <SelectionTray
-            count={selectedItems.length}
-            size={selectedSize}
-            onClear={() => setSelected(new Set())}
-            onReview={() => startReview(selectedItems.map((item) => item.id))}
-          />
-        </SidebarInset>
+        </header>
+        <TabsContent
+          value={view}
+          className="min-h-0 overflow-y-auto p-6 text-base"
+        >
+          {error && (
+            <Alert variant="destructive" className="mb-4">
+              <CircleAlertIcon />
+              <AlertTitle>The scan stopped</AlertTitle>
+              <AlertDescription>{error}</AlertDescription>
+            </Alert>
+          )}
+          {renderView()}
+        </TabsContent>
+        <SelectionTray
+          count={selectedItems.length}
+          size={selectedSize}
+          onClear={() => setSelected(new Set())}
+          onReview={() => startReview(selectedItems.map((item) => item.id))}
+        />
         <ItemDetails
           item={detailsItem}
           measurement={details ? measurements[details.id] : undefined}
@@ -228,7 +244,7 @@ export default function App() {
             }}
           />
         )}
-      </SidebarProvider>
+      </Tabs>
     </TooltipProvider>
   );
 }

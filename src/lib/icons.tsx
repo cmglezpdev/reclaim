@@ -489,7 +489,7 @@ function monogram(name: string): Glyph {
   return Monogram;
 }
 
-/** The Docker whale in the text color, for the sidebar. */
+/** The Docker whale in the text color, for the Docker tab. */
 export const DockerMonochrome = monochrome(siDocker);
 
 /** The languages that the `Languages` fact names, as stack.toml calls them. */
