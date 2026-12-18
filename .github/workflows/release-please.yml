@@ -21,7 +21,7 @@ jobs:
     steps:
       # Needs the repo setting that lets GitHub Actions create and approve pull requests.
       # Without it no version PR opens.
-      - uses: googleapis/release-please-action@v5.0.0
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         id: release
       # Events made with GITHUB_TOKEN start no workflows, but workflow_dispatch does.
       - name: Build and publish the release
