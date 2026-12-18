@@ -144,7 +144,8 @@ function inspect(dispatch: Dispatch<ScanAction>, isLatest: () => boolean) {
 /**
  * Lists every item, then measures it live and checks what the engine
  * checks in the background. On mount it shows the last scan the engine
- * kept, and scans again only without one or when it is stale; `rescan`
+ * kept, and scans again only without one or when it is from an earlier
+ * day, also when the window comes back into focus on a new day; `rescan`
  * scans again, and a newer scan replaces one still running.
  */
 export function useScan() {
@@ -193,6 +194,22 @@ export function useScan() {
       inspect(dispatch, nextScan(latestScan));
     })();
   }, [rescan]);
+
+  // Reclaim left open overnight scans again when the user comes back to it
+  // on a new day, as a launch would.
+  useEffect(() => {
+    if (state.scanning) return;
+    const onFocus = () => {
+      commands
+        .lastScan()
+        .then((last) => {
+          if (last?.stale) void rescan();
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [state.scanning, rescan]);
 
   /** Shows the icon the user picked for an item, as `commands.setIcon` returned it. */
   const changeIcon = useCallback((id: ItemId, icon: IconSource | null) => {
