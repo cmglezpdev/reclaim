@@ -197,6 +197,9 @@ function ResultCell({ result }: { result: StepResult }) {
       <Badge variant={skipped ? "outline" : "destructive"}>
         {skipped ? "Skipped" : "Failed"}
       </Badge>
+      {!skipped && result.freed > 0 && (
+        <span>Freed {formatBytes(result.freed)}</span>
+      )}
       <span className="text-xs text-muted-foreground">
         {skipped ? result.reason : result.error}
       </span>

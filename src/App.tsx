@@ -69,6 +69,7 @@ export default function App() {
   } = useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
+  const [cleans, setCleans] = useState(0);
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
     null,
   );
@@ -129,7 +130,7 @@ export default function App() {
         />
       );
     }
-    if (view === "history") return <HistoryView />;
+    if (view === "history") return <HistoryView key={cleans} />;
     const sectionItems = items.filter((item) => item.section === view);
     if (sectionItems.length === 0) {
       const empty =
@@ -279,6 +280,7 @@ export default function App() {
               );
             }}
             onCleaned={(gone) => {
+              setCleans((count) => count + 1);
               select(gone, false);
               void rescan();
             }}
