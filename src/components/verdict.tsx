@@ -2,13 +2,16 @@ import { CheckIcon, CircleHelpIcon, XIcon } from "lucide-react";
 import type { Safety, Verdict } from "@/bindings";
 import { Badge } from "@/components/ui/badge";
 
-const safetyBadge: Record<
-  Safety,
-  { label: string; variant: "default" | "secondary" | "outline" }
-> = {
-  safe: { label: "Safe to delete", variant: "default" },
-  unknown: { label: "Unknown", variant: "secondary" },
-  notSafe: { label: "Not safe", variant: "outline" },
+export const safetyLabels: Record<Safety, string> = {
+  safe: "Safe to delete",
+  unknown: "Unknown",
+  notSafe: "Not safe",
+};
+
+const safetyVariant: Record<Safety, "default" | "secondary" | "outline"> = {
+  safe: "default",
+  unknown: "secondary",
+  notSafe: "outline",
 };
 
 const checkIcon: Record<Safety, React.ReactNode> = {
@@ -18,8 +21,11 @@ const checkIcon: Record<Safety, React.ReactNode> = {
 };
 
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {
-  const badge = safetyBadge[verdict.safety];
-  return <Badge variant={badge.variant}>{badge.label}</Badge>;
+  return (
+    <Badge variant={safetyVariant[verdict.safety]}>
+      {safetyLabels[verdict.safety]}
+    </Badge>
+  );
 }
 
 export function VerdictChecks({ verdict }: { verdict: Verdict }) {

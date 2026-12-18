@@ -35,22 +35,14 @@ import {
 import { deletesWhole } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
-function sortBySize(items: Item[], measurements: Measurements) {
-  const rank = (item: Item) => {
-    const measurement = measurements[item.id];
-    return measurement?.status === "done" ? measurement.size : -1;
-  };
-  return [...items].sort((a, b) => rank(b) - rank(a));
-}
-
-function visibleRows(rows: TreeRow[], expanded: ReadonlySet<ItemId>) {
+function visibleRows(rows: TreeRow[], expanded: (id: ItemId) => boolean) {
   const visible: TreeRow[] = [];
   let hiddenBelow = Infinity;
   for (const row of rows) {
     if (row.depth > hiddenBelow) continue;
     hiddenBelow = Infinity;
     visible.push(row);
-    if (row.subtree.length > 1 && !expanded.has(row.item.id)) {
+    if (row.subtree.length > 1 && !expanded(row.item.id)) {
       hiddenBelow = row.depth;
     }
   }
@@ -61,6 +53,8 @@ export function ItemsTable({
   items,
   all,
   measurements,
+  compare,
+  context,
   selected,
   onSelect,
   onOpen,
@@ -68,13 +62,18 @@ export function ItemsTable({
   items: Item[];
   all: Item[];
   measurements: Measurements;
+  compare: (a: Item, b: Item) => number;
+  context: ReadonlySet<ItemId>;
   selected: ReadonlySet<ItemId>;
   onSelect: (ids: ItemId[], checked: boolean) => void;
   onOpen: (id: ItemId) => void;
 }) {
-  const [expanded, setExpanded] = useState<ReadonlySet<ItemId>>(new Set());
+  const [toggled, setToggled] = useState<ReadonlySet<ItemId>>(new Set());
+  // A row kept only because something inside it matches the filters starts
+  // open, so the match is in sight.
+  const expanded = (id: ItemId) => toggled.has(id) !== context.has(id);
   const parents = parentsOf(all);
-  const rows = tree(items, parents, (list) => sortBySize(list, measurements));
+  const rows = tree(items, parents, (list) => [...list].sort(compare));
   const biggest = Math.max(
     1,
     ...items.map((item) => knownSize(measurements[item.id])),
@@ -89,7 +88,7 @@ export function ItemsTable({
   const wholes = items.some(deletesWhole);
 
   function toggle(id: ItemId) {
-    setExpanded((current) => {
+    setToggled((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -196,7 +195,7 @@ export function ItemsTable({
                           variant="ghost"
                           size="icon-xs"
                           aria-label={`Show what is inside ${item.name}`}
-                          aria-expanded={expanded.has(item.id)}
+                          aria-expanded={expanded(item.id)}
                           onClick={(event) => {
                             event.stopPropagation();
                             toggle(item.id);
@@ -205,7 +204,7 @@ export function ItemsTable({
                           <ChevronRightIcon
                             className={cn(
                               "transition-transform",
-                              expanded.has(item.id) && "rotate-90",
+                              expanded(item.id) && "rotate-90",
                             )}
                           />
                         </Button>

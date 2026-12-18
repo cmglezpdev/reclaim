@@ -22,6 +22,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { UpdateButton } from "@/components/update-button";
 import { type View, ViewTabs } from "@/components/view-tabs";
 import { knownSize, useScan } from "@/hooks/use-scan";
+import { type Filters, noFilters } from "@/lib/filters";
 import { formatAge, formatCount } from "@/lib/format";
 import { outermost, parentsOf } from "@/lib/items";
 import { pick } from "@/lib/plan";
@@ -68,6 +69,7 @@ export default function App() {
   } = useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
+  const [filters, setFilters] = useState<Partial<Record<Section, Filters>>>({});
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
     null,
   );
@@ -149,9 +151,14 @@ export default function App() {
     return (
       <SectionView
         key={view}
+        section={view}
         items={sectionItems}
         all={items}
         measurements={measurements}
+        filters={filters[view] ?? noFilters}
+        onFiltersChange={(next) =>
+          setFilters((current) => ({ ...current, [view]: next }))
+        }
         selected={selected}
         onSelect={select}
         onOpen={open}
