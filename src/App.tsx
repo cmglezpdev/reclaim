@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { cn } from "cn";
 import logo from "@/assets/logo.svg";
 import type { Item, ItemId, Section } from "@/bindings";
+import { HistoryView } from "@/components/history-view";
 import { ItemDetails } from "@/components/item-details";
 import { Overview } from "@/components/overview";
 import { PlanDialog } from "@/components/plan-dialog";
@@ -128,6 +129,7 @@ export default function App() {
         />
       );
     }
+    if (view === "history") return <HistoryView />;
     const sectionItems = items.filter((item) => item.section === view);
     if (sectionItems.length === 0) {
       const empty =
