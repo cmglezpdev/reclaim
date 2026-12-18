@@ -61,9 +61,7 @@ export type FacetKey = (typeof facets)[number]["key"];
 export type Filters = {
   query: string;
   sort: Sort;
-  /** 0 means any time. */
   unchangedDays: number;
-  /** An empty or missing set filters nothing. */
   picked: Partial<Record<FacetKey, ReadonlySet<string>>>;
 };
 
@@ -155,10 +153,7 @@ function haystack(item: Item) {
     .toLowerCase();
 }
 
-/**
- * Returns the items to show: those that match, and their ancestors so a match
- * stays under its repo. `context` holds the ancestors that do not match on their own.
- */
+/** A match keeps its ancestors in sight, so a node_modules never shows without its repo. */
 export function applyFilters(
   items: Item[],
   all: Item[],
