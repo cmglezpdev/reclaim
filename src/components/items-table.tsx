@@ -1,6 +1,8 @@
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import type { Item, ItemId } from "@/bindings";
+import { FactInline } from "@/components/fact";
+import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
 import { SizeCell } from "@/components/size-cell";
 import { Button } from "@/components/ui/button";
@@ -16,7 +18,8 @@ import {
 } from "@/components/ui/table";
 import { VerdictBadge } from "@/components/verdict";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
-import { formatAge, formatBytes, formatDate, formatFact } from "@/lib/format";
+import { formatAge, formatBytes, formatDate } from "@/lib/format";
+import { kindIcon } from "@/lib/icons";
 import {
   cleanable,
   outermost,
@@ -164,13 +167,17 @@ export function ItemsTable({
                   ) : (
                     <span className="size-6 shrink-0" />
                   )}
-                  <span className="truncate" title={item.path}>
+                  <ItemIcon item={item} />
+                  <span className="ml-1 truncate" title={item.path}>
                     {name}
                   </span>
                 </div>
               </TableCell>
               <TableCell className="text-muted-foreground">
-                {item.kind}
+                <span className="inline-flex items-center gap-1.5">
+                  <GlyphIcon icon={kindIcon(item.kind)} />
+                  {item.kind}
+                </span>
               </TableCell>
               <TableCell>
                 <div className="flex flex-col gap-1.5">
@@ -203,8 +210,8 @@ export function ItemsTable({
                   {item.lastChange != null && formatAge(item.lastChange)}
                 </TableCell>
               )}
-              <TableCell className="max-w-64 truncate text-muted-foreground">
-                {fact && `${fact.label}: ${formatFact(fact)}`}
+              <TableCell className="max-w-64 text-muted-foreground">
+                {fact && <FactInline fact={fact} />}
               </TableCell>
             </TableRow>
           );

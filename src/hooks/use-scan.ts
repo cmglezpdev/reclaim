@@ -24,6 +24,7 @@ type ScanAction =
   | { type: "listed"; items: Item[] }
   | { type: "failed"; error: string }
   | { type: "inspected"; items: Item[] }
+  | { type: "iconChanged"; id: ItemId; icon: string | null }
   | ScanEvent;
 
 function reduce(state: ScanState, action: ScanAction): ScanState {
@@ -54,6 +55,13 @@ function reduce(state: ScanState, action: ScanAction): ScanState {
         items: state.items.map((item) => inspected.get(item.id) ?? item),
       };
     }
+    case "iconChanged":
+      return {
+        ...state,
+        items: state.items.map((item) =>
+          item.id === action.id ? { ...item, icon: action.icon } : item,
+        ),
+      };
     case "progress":
       return withMeasurement(state, action.id, {
         status: "measuring",
@@ -136,7 +144,12 @@ export function useScan() {
     void rescan();
   }, [rescan]);
 
-  return { ...state, rescan };
+  /** Shows the icon the user picked for an item, as `commands.setIcon` returned it. */
+  const changeIcon = useCallback((id: ItemId, icon: string | null) => {
+    dispatch({ type: "iconChanged", id, icon });
+  }, []);
+
+  return { ...state, rescan, changeIcon };
 }
 
 /** The size known so far, while measuring or once done. */
