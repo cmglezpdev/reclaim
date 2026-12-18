@@ -19,7 +19,7 @@ export const viewTitles: Record<View, string> = {
   docker: "Docker",
 };
 
-export const viewIcons: Record<View, Glyph> = {
+const viewIcons: Record<View, Glyph> = {
   overview: LayoutDashboardIcon,
   caches: DatabaseIcon,
   projects: FolderGit2Icon,

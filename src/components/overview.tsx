@@ -9,7 +9,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Card,
-  CardAction,
   CardContent,
   CardDescription,
   CardFooter,
@@ -31,7 +30,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { VerdictBadge } from "@/components/verdict";
-import { type View, viewIcons, viewTitles } from "@/components/view-tabs";
+import { type View, viewTitles } from "@/components/view-tabs";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatAge, formatBytes, formatCount, formatDate } from "@/lib/format";
 import { projectKinds } from "@/lib/icons";
@@ -40,23 +39,11 @@ import { cleanable, outermost, parentsOf, ready } from "@/lib/items";
 const sections: Section[] = ["caches", "projects", "worktrees", "docker"];
 
 // Whole class names, so Tailwind finds them.
-const sectionColors: Record<Section, { fill: string; tile: string }> = {
-  caches: {
-    fill: "bg-section-caches",
-    tile: "bg-section-caches/15 text-section-caches",
-  },
-  projects: {
-    fill: "bg-section-projects",
-    tile: "bg-section-projects/15 text-section-projects",
-  },
-  worktrees: {
-    fill: "bg-section-worktrees",
-    tile: "bg-section-worktrees/15 text-section-worktrees",
-  },
-  docker: {
-    fill: "bg-section-docker",
-    tile: "bg-section-docker/15 text-section-docker",
-  },
+const sectionFills: Record<Section, string> = {
+  caches: "bg-section-caches",
+  projects: "bg-section-projects",
+  worktrees: "bg-section-worktrees",
+  docker: "bg-section-docker",
 };
 
 function percent(part: number, whole: number) {
@@ -105,7 +92,6 @@ export function Overview({
     const list = items.filter((item) => item.section === section);
     return {
       section,
-      count: list.length,
       size: sizeOf(list),
       ready: sizeOf(list.filter(ready)),
     };
@@ -159,7 +145,7 @@ export function Overview({
               files
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-4">
+          <CardContent className="flex flex-col gap-3">
             <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-muted">
               {bySection.map(({ section, size }) =>
                 size > 0 ? (
@@ -167,7 +153,7 @@ export function Overview({
                     <TooltipTrigger
                       render={
                         <div
-                          className={sectionColors[section].fill}
+                          className={sectionFills[section]}
                           style={{ flexGrow: size }}
                         />
                       }
@@ -179,77 +165,66 @@ export function Overview({
                 ) : null,
               )}
             </div>
-            <ul className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
-              {bySection.map(({ section, size }) => (
-                <li key={section} className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      "size-2.5 shrink-0 rounded-sm",
-                      sectionColors[section].fill,
-                    )}
-                  />
-                  {viewTitles[section]}
-                  <span className="ml-auto whitespace-nowrap text-muted-foreground tabular-nums">
-                    {formatBytes(size)}
-                  </span>
-                  <span className="w-10 shrink-0 text-right text-muted-foreground tabular-nums">
-                    {Math.round(percent(size, total))}%
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </CardContent>
-        </Card>
-      </div>
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        {bySection.map(({ section, count, size, ready: readyInSection }) => {
-          const Icon = viewIcons[section];
-          return (
-            <Card key={section} size="sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2.5">
-                  <span
-                    className={cn(
-                      "grid size-7 place-items-center rounded-md",
-                      sectionColors[section].tile,
-                    )}
-                  >
-                    <Icon className="size-4" />
-                  </span>
-                  {viewTitles[section]}
-                </CardTitle>
-                <CardAction>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Show ${viewTitles[section]}`}
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Section</TableHead>
+                  <TableHead className="text-right">Size</TableHead>
+                  <TableHead className="text-right">Share</TableHead>
+                  <TableHead className="text-right">Ready to clean</TableHead>
+                  <TableHead className="w-8" />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {bySection.map(({ section, size, ready: readyInSection }) => (
+                  <TableRow
+                    key={section}
+                    className="cursor-default"
                     onClick={() => onView(section)}
                   >
-                    <ChevronRightIcon />
-                  </Button>
-                </CardAction>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-2">
-                <div>
-                  <p className="font-heading text-2xl font-semibold tabular-nums">
-                    {formatBytes(size)}
-                  </p>
-                  <p className="text-muted-foreground tabular-nums">
-                    {formatCount(count)} {count === 1 ? "item" : "items"}
-                  </p>
-                </div>
-                <Progress
-                  aria-label={`Ready to clean in ${viewTitles[section]}`}
-                  value={percent(readyInSection, size)}
-                />
-                <p className="tabular-nums">
-                  {formatBytes(readyInSection)}{" "}
-                  <span className="text-muted-foreground">ready to clean</span>
-                </p>
-              </CardContent>
-            </Card>
-          );
-        })}
+                    <TableCell>
+                      <span className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            "size-2.5 shrink-0 rounded-sm",
+                            sectionFills[section],
+                          )}
+                        />
+                        {viewTitles[section]}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <span className="tabular-nums">{formatBytes(size)}</span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <span className="text-muted-foreground tabular-nums">
+                        {Math.round(percent(size, total))}%
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <span className="tabular-nums">
+                        {formatBytes(readyInSection)}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Show ${viewTitles[section]}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onView(section);
+                        }}
+                      >
+                        <ChevronRightIcon />
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
       </div>
       <Card>
         <CardHeader>
@@ -305,7 +280,7 @@ export function Overview({
                       <span
                         className={cn(
                           "size-2 rounded-full",
-                          sectionColors[item.section].fill,
+                          sectionFills[item.section],
                         )}
                       />
                       {viewTitles[item.section]}
