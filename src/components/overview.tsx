@@ -1,7 +1,7 @@
-import { ChevronRightIcon, SparklesIcon } from "lucide-react";
+import { ChevronRightIcon, LayersIcon } from "lucide-react";
 import { cn } from "cn";
 import type { Item, ItemId, Section } from "@/bindings";
-import { ItemIcon } from "@/components/item-icon";
+import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { SelectBox } from "@/components/items-table";
 import { RiskBadge } from "@/components/risk-badge";
 import { SizeCell } from "@/components/size-cell";
@@ -24,35 +24,63 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { VerdictBadge } from "@/components/verdict";
 import { type View, viewTitles } from "@/components/view-tabs";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
 import { formatAge, formatBytes, formatCount, formatDate } from "@/lib/format";
-import { projectKinds } from "@/lib/icons";
+import { kindIcon, projectKinds } from "@/lib/icons";
 import { cleanable, outermost, parentsOf, ready } from "@/lib/items";
+import { kindLabel } from "@/lib/kinds";
 
-const sections: Section[] = ["caches", "projects", "worktrees", "docker"];
+/** The items of one kind, and what they add up to. */
+type KindGroup = { kind: string; items: Item[]; size: number };
 
-// Whole class names, so Tailwind finds them.
-const sectionFills: Record<Section, string> = {
-  caches: "bg-section-caches",
-  projects: "bg-section-projects",
-  worktrees: "bg-section-worktrees",
-  docker: "bg-section-docker",
-};
+/** `list` split by kind, biggest kind first. */
+function byKind(list: Item[], sizeOf: (item: Item) => number): KindGroup[] {
+  const groups = new Map<string, Item[]>();
+  for (const item of list) {
+    const items = groups.get(item.kind);
+    if (items) items.push(item);
+    else groups.set(item.kind, [item]);
+  }
+  return [...groups]
+    .map(([kind, items]) => ({
+      kind,
+      items,
+      size: items.reduce((sum, item) => sum + sizeOf(item), 0),
+    }))
+    .sort((a, b) => b.size - a.size);
+}
+
+/** How many of `items` each section holds, most first. */
+function sectionCounts(items: Item[]) {
+  const counts = new Map<Section, number>();
+  for (const item of items) {
+    counts.set(item.section, (counts.get(item.section) ?? 0) + 1);
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]);
+}
+
+/** Where `items` are, such as "12 in Worktrees · 3 in Projects". */
+function whereText(items: Item[]) {
+  return sectionCounts(items)
+    .map(
+      ([section, count]) => `${formatCount(count)} in ${viewTitles[section]}`,
+    )
+    .join(" · ");
+}
 
 function percent(part: number, whole: number) {
   return whole > 0 ? (part / whole) * 100 : 0;
 }
 
+/** Kinds past this many fold into one row. */
+const shownKinds = 8;
+
 /**
- * What the user can free now, where the space goes by section, and the
- * biggest items, each with a box to add it to the plan.
+ * How the measured space splits into what can go now, what needs a look and
+ * what stays; what can go and what needs a look, each by kind; and the
+ * biggest items.
  */
 export function Overview({
   items,
@@ -72,157 +100,221 @@ export function Overview({
   onView: (view: View) => void;
 }) {
   const parents = parentsOf(items);
-  const sizeOf = (list: Item[]) =>
-    outermost(list, parents).reduce(
-      (sum, item) => sum + knownSize(measurements[item.id]),
-      0,
-    );
-  const total = sizeOf(items);
-  const files = outermost(items, parents).reduce((sum, item) => {
+  const size = (item: Item) => knownSize(measurements[item.id]);
+  const counted = outermost(items, parents);
+  const total = counted.reduce((sum, item) => sum + size(item), 0);
+  const files = counted.reduce((sum, item) => {
     const measurement = measurements[item.id];
     return (
       sum +
       (measurement && measurement.status !== "pending" ? measurement.files : 0)
     );
   }, 0);
+
   const readyItems = outermost(items.filter(ready), parents);
   const readyIds = readyItems.map((item) => item.id);
-  const readySize = sizeOf(readyItems);
-  const bySection = sections.map((section) => {
-    const list = items.filter((item) => item.section === section);
-    return {
-      section,
-      size: sizeOf(list),
-      ready: sizeOf(list.filter(ready)),
-    };
-  });
-  const biggest = [...items]
-    .sort(
-      (a, b) => knownSize(measurements[b.id]) - knownSize(measurements[a.id]),
-    )
-    .slice(0, 8);
-  const top = Math.max(
-    1,
-    ...biggest.map((item) => knownSize(measurements[item.id])),
+  const readySize = readyItems.reduce((sum, item) => sum + size(item), 0);
+
+  // What needs a look, less the ready items inside it: a worktree's
+  // `target` folder already counts as ready.
+  const lookItems = outermost(
+    items.filter((item) => cleanable(item) && !ready(item)),
+    parents,
   );
+  const lookOwn = new Map(lookItems.map((item) => [item.id, size(item)]));
+  for (const item of readyItems) {
+    for (let id = item.parent; id; id = parents.get(id) ?? null) {
+      const own = lookOwn.get(id);
+      if (own !== undefined) {
+        lookOwn.set(id, Math.max(0, own - size(item)));
+        break;
+      }
+    }
+  }
+  const lookSize = [...lookOwn.values()].reduce((sum, own) => sum + own, 0);
+  const staysSize = Math.max(0, total - readySize - lookSize);
+
+  const readyKinds = byKind(readyItems, size);
+  const shown = readyKinds.slice(0, shownKinds);
+  const folded = readyKinds.slice(shownKinds);
+  const foldedSize = folded.reduce((sum, group) => sum + group.size, 0);
+  const peak = Math.max(1, readyKinds[0]?.size ?? 0);
+  const lookKinds = byKind(
+    lookItems,
+    (item) => lookOwn.get(item.id) ?? 0,
+  ).filter((group) => group.size > 0);
+
+  const parts = [
+    { label: "can go without a check", size: readySize, fill: "bg-safe" },
+    { label: "needs a look first", size: lookSize, fill: "bg-warning" },
+    {
+      label: "stays: your code and other files",
+      size: staysSize,
+      fill: "bg-muted-foreground/40",
+    },
+  ];
+
+  const biggest = [...items].sort((a, b) => size(b) - size(a)).slice(0, 8);
+  const top = Math.max(1, ...biggest.map(size));
   const judged = biggest.some((item) => item.verdict != null);
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            {formatBytes(total)} {scanning ? "measured so far" : "measured"}
+          </CardTitle>
+          <CardDescription>
+            In {formatCount(items.length)} items and {formatCount(files)} files
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3">
+          <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-muted">
+            {parts.map((part) =>
+              part.size > 0 ? (
+                <div
+                  key={part.label}
+                  className={part.fill}
+                  style={{ flexGrow: part.size }}
+                />
+              ) : null,
+            )}
+          </div>
+          <ul className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-muted-foreground">
+            {parts.map((part) => (
+              <li key={part.label} className="flex items-center gap-2">
+                <span
+                  className={cn("size-2.5 shrink-0 rounded-sm", part.fill)}
+                />
+                <span className="font-medium text-foreground tabular-nums">
+                  {formatBytes(part.size)}
+                </span>
+                {part.label}
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <Card>
           <CardHeader>
-            <CardDescription className="flex items-center gap-1.5">
-              <SparklesIcon className="size-4 text-safe" />
-              Ready to clean
+            <CardTitle>Can go without a check</CardTitle>
+            <CardDescription>
+              Build output, caches and Docker leftovers that their tools make
+              again. Tick a kind to add all of its items to the plan.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-1 flex-col gap-1">
-            <p className="font-heading text-5xl font-semibold tracking-tight tabular-nums">
-              {formatBytes(readySize)}
-            </p>
-            <p className="text-muted-foreground">
-              {readyItems.length === 0
-                ? "Nothing is ready yet. Open a section to review its items."
-                : `In ${formatCount(readyItems.length)} ${readyItems.length === 1 ? "item" : "items"} that are low risk, or that Reclaim checked as safe.`}
-            </p>
+          <CardContent>
+            {readyKinds.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Nothing can go without a check yet.
+              </p>
+            ) : (
+              <Table>
+                <TableBody>
+                  {shown.map((group) => (
+                    <KindRow
+                      key={group.kind}
+                      kind={group.kind}
+                      label={kindLabel(group.kind, group.items)}
+                      detail={whereText(group.items)}
+                      size={group.size}
+                      share={percent(group.size, peak)}
+                      ids={group.items.map((item) => item.id)}
+                      selected={selected}
+                      onSelect={onSelect}
+                    />
+                  ))}
+                  {folded.length > 0 && (
+                    <KindRow
+                      label={`${formatCount(folded.length)} smaller kinds`}
+                      detail={folded
+                        .map((group) => kindLabel(group.kind, group.items))
+                        .join(", ")}
+                      size={foldedSize}
+                      share={percent(foldedSize, peak)}
+                      ids={folded.flatMap((group) =>
+                        group.items.map((item) => item.id),
+                      )}
+                      selected={selected}
+                      onSelect={onSelect}
+                    />
+                  )}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
-          <CardFooter>
+          <CardFooter className="justify-between gap-4">
+            <span className="text-sm text-muted-foreground tabular-nums">
+              {formatCount(readyItems.length)}{" "}
+              {readyItems.length === 1 ? "item" : "items"} ·{" "}
+              {formatBytes(readySize)}
+            </span>
             <Button
               disabled={readyIds.every((id) => selected.has(id))}
               onClick={() => onSelect(readyIds, true)}
             >
-              Select all ready items
+              Select all
             </Button>
           </CardFooter>
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle>Where your space goes</CardTitle>
+            <CardTitle>Needs a look first</CardTitle>
             <CardDescription>
-              {formatBytes(total)} {scanning ? "measured so far" : "measured"}{" "}
-              in {formatCount(items.length)} items and {formatCount(files)}{" "}
-              files
+              Reclaim can clean these, but you could lose work. Open the section
+              to check each one.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-muted">
-              {bySection.map(({ section, size }) =>
-                size > 0 ? (
-                  <Tooltip key={section}>
-                    <TooltipTrigger
-                      render={
-                        <div
-                          className={sectionFills[section]}
-                          style={{ flexGrow: size }}
-                        />
-                      }
-                    />
-                    <TooltipContent>
-                      {viewTitles[section]} · {formatBytes(size)}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : null,
-              )}
-            </div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Section</TableHead>
-                  <TableHead className="text-right">Size</TableHead>
-                  <TableHead className="text-right">Share</TableHead>
-                  <TableHead className="text-right">Ready to clean</TableHead>
-                  <TableHead className="w-8" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {bySection.map(({ section, size, ready: readyInSection }) => (
-                  <TableRow
-                    key={section}
-                    className="cursor-default"
-                    onClick={() => onView(section)}
-                  >
-                    <TableCell>
-                      <span className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            "size-2.5 shrink-0 rounded-sm",
-                            sectionFills[section],
-                          )}
-                        />
-                        {viewTitles[section]}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <span className="tabular-nums">{formatBytes(size)}</span>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <span className="text-muted-foreground tabular-nums">
-                        {Math.round(percent(size, total))}%
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <span className="tabular-nums">
-                        {formatBytes(readyInSection)}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        aria-label={`Show ${viewTitles[section]}`}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onView(section);
-                        }}
+          <CardContent>
+            {lookKinds.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Nothing needs a look.
+              </p>
+            ) : (
+              <Table>
+                <TableBody>
+                  {lookKinds.map((group) => {
+                    const section = sectionCounts(group.items)[0]?.[0];
+                    if (!section) return null;
+                    return (
+                      <TableRow
+                        key={group.kind}
+                        className="cursor-default"
+                        onClick={() => onView(section)}
                       >
-                        <ChevronRightIcon />
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                        <TableCell className="w-full max-w-0">
+                          <KindName
+                            kind={group.kind}
+                            label={kindLabel(group.kind, group.items)}
+                            detail={whereText(group.items)}
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <span className="tabular-nums">
+                            {formatBytes(group.size)}
+                          </span>
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={`Show ${viewTitles[section]}`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onView(section);
+                            }}
+                          >
+                            <ChevronRightIcon />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -276,15 +368,7 @@ export function Overview({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Badge variant="outline">
-                      <span
-                        className={cn(
-                          "size-2 rounded-full",
-                          sectionFills[item.section],
-                        )}
-                      />
-                      {viewTitles[item.section]}
-                    </Badge>
+                    <Badge variant="outline">{viewTitles[item.section]}</Badge>
                   </TableCell>
                   <TableCell>
                     <RiskBadge risk={item.risk} />
@@ -309,7 +393,7 @@ export function Overview({
                       <SizeCell measurement={measurements[item.id]} />
                       <Progress
                         aria-label={`${item.name} next to the biggest item`}
-                        value={(knownSize(measurements[item.id]) / top) * 100}
+                        value={(size(item) / top) * 100}
                       />
                     </div>
                   </TableCell>
@@ -320,5 +404,76 @@ export function Overview({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+/** A kind's icon and name, with where its items are under it. */
+function KindName({
+  kind,
+  label,
+  detail,
+}: {
+  kind?: string;
+  label: string;
+  detail: string;
+}) {
+  return (
+    <div className="flex items-center gap-2.5">
+      <GlyphIcon icon={kind ? kindIcon(kind) : LayersIcon} />
+      <div className="min-w-0">
+        <p className="truncate font-medium">{label}</p>
+        <p className="truncate text-xs text-muted-foreground" title={detail}>
+          {detail}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** One kind that can go: a box for all of its items, where they are, and their size. */
+function KindRow({
+  kind,
+  label,
+  detail,
+  size,
+  share,
+  ids,
+  selected,
+  onSelect,
+}: {
+  kind?: string;
+  label: string;
+  detail: string;
+  size: number;
+  share: number;
+  ids: ItemId[];
+  selected: ReadonlySet<ItemId>;
+  onSelect: (ids: ItemId[], checked: boolean) => void;
+}) {
+  const all = ids.length > 0 && ids.every((id) => selected.has(id));
+  return (
+    <TableRow data-state={all ? "selected" : undefined}>
+      <TableCell className="w-8">
+        <SelectBox
+          label={`Select ${label}`}
+          ids={ids}
+          selected={selected}
+          onSelect={onSelect}
+        />
+      </TableCell>
+      <TableCell className="w-full max-w-0">
+        <KindName kind={kind} label={label} detail={detail} />
+      </TableCell>
+      <TableCell className="hidden lg:table-cell">
+        <Progress
+          aria-label={`${label} next to the biggest kind`}
+          value={share}
+          className="w-36"
+        />
+      </TableCell>
+      <TableCell className="text-right">
+        <span className="tabular-nums">{formatBytes(size)}</span>
+      </TableCell>
+    </TableRow>
   );
 }
