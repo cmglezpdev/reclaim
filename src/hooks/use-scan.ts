@@ -1,11 +1,19 @@
 import { Channel } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import {
+  type Dispatch,
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+} from "react";
 import {
   commands,
   type IconSource,
   type Item,
   type ItemId,
   type ScanEvent,
+  type Snapshot,
+  type Timestamp,
 } from "@/bindings";
 
 export type Measurement =
@@ -23,10 +31,12 @@ type ScanState = {
   listing: boolean;
   /** Why the last scan stopped early, or null. */
   error: string | null;
+  scannedAt: Timestamp | null;
 };
 
 type ScanAction =
   | { type: "requested" }
+  | { type: "restored"; snapshot: Snapshot }
   | { type: "listed"; items: Item[] }
   | { type: "failed"; error: string }
   | { type: "inspected"; items: Item[] }
@@ -37,8 +47,23 @@ function reduce(state: ScanState, action: ScanAction): ScanState {
   switch (action.type) {
     case "requested":
       return { ...state, scanning: true, listing: true, error: null };
+    case "restored":
+      return {
+        items: action.snapshot.items,
+        measurements: Object.fromEntries(
+          action.snapshot.sizes.map(({ id, size, files, unreadable }) => [
+            id,
+            { status: "done", size, files, unreadable },
+          ]),
+        ),
+        scanning: false,
+        listing: false,
+        error: null,
+        scannedAt: action.snapshot.takenAt,
+      };
     case "listed":
       return {
+        ...state,
         items: action.items,
         measurements: Object.fromEntries(
           action.items.map((item) => [item.id, { status: "pending" }]),
@@ -82,7 +107,11 @@ function reduce(state: ScanState, action: ScanAction): ScanState {
         unreadable: action.unreadable,
       });
     case "finished":
-      return { ...state, scanning: false };
+      return {
+        ...state,
+        scanning: false,
+        scannedAt: Math.floor(Date.now() / 1000),
+      };
   }
 }
 
@@ -97,11 +126,27 @@ function withMeasurement(
   };
 }
 
+function nextScan(latest: { current: number }) {
+  const thisScan = ++latest.current;
+  return () => latest.current === thisScan;
+}
+
+function inspect(dispatch: Dispatch<ScanAction>, isLatest: () => boolean) {
+  // A failed check leaves the items without verdicts.
+  commands
+    .inspectItems()
+    .then((inspected) => {
+      if (isLatest()) dispatch({ type: "inspected", items: inspected });
+    })
+    .catch(() => {});
+}
+
 /**
  * Lists every item, then measures it live and checks what the engine
- * checks in the background, such as whether a worktree is safe to delete.
- * Starts on mount; `rescan` runs it again, and a newer scan replaces one
- * still running.
+ * checks in the background. On mount it shows the last scan the engine
+ * kept, and scans again only without one or when it is from an earlier
+ * day, also when the window comes back into focus on a new day; `rescan`
+ * scans again, and a newer scan replaces one still running.
  */
 export function useScan() {
   const [state, dispatch] = useReducer(reduce, {
@@ -110,6 +155,7 @@ export function useScan() {
     scanning: true,
     listing: true,
     error: null,
+    scannedAt: null,
   });
 
   // Numbers each rescan. A scan that a newer one replaced may still send
@@ -118,20 +164,13 @@ export function useScan() {
 
   // Never rejects: a failure ends the scan and lands in `error`, so Rescan works again.
   const rescan = useCallback(async () => {
-    const thisScan = ++latestScan.current;
-    const isLatest = () => latestScan.current === thisScan;
+    const isLatest = nextScan(latestScan);
     dispatch({ type: "requested" });
     try {
       const items = await commands.listItems();
       if (!isLatest()) return;
       dispatch({ type: "listed", items });
-      // A failed check leaves the items without verdicts.
-      commands
-        .inspectItems()
-        .then((inspected) => {
-          if (isLatest()) dispatch({ type: "inspected", items: inspected });
-        })
-        .catch(() => {});
+      inspect(dispatch, isLatest);
       const channel = new Channel<ScanEvent>();
       channel.onmessage = (event) => {
         if (isLatest()) dispatch(event);
@@ -142,13 +181,48 @@ export function useScan() {
     }
   }, []);
 
-  // Refs survive React's development double mount, so the launch scan runs once.
+  // Refs survive React's development double mount, so the launch runs once.
   const launched = useRef(false);
   useEffect(() => {
     if (launched.current) return;
     launched.current = true;
-    void rescan();
+    void (async () => {
+      const last = await commands.lastScan().catch(() => null);
+      if (last?.snapshot)
+        dispatch({ type: "restored", snapshot: last.snapshot });
+      if (!last?.snapshot || last.stale) return rescan();
+      inspect(dispatch, nextScan(latestScan));
+    })();
   }, [rescan]);
+
+  // Reclaim left open overnight scans again when the user comes back to it
+  // on a new day, as a launch would. A check still waiting when a scan
+  // starts is dropped, so it never replaces that scan.
+  useEffect(() => {
+    if (state.scanning) return;
+    let waiting = true;
+    let asking = false;
+    const check = () => {
+      if (asking || document.visibilityState !== "visible") return;
+      asking = true;
+      commands
+        .scanDue()
+        .then((due) => {
+          if (waiting && due) void rescan();
+        })
+        .catch(() => {})
+        .finally(() => {
+          asking = false;
+        });
+    };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      waiting = false;
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [state.scanning, rescan]);
 
   /** Shows the icon the user picked for an item, as `commands.setIcon` returned it. */
   const changeIcon = useCallback((id: ItemId, icon: IconSource | null) => {

@@ -1,5 +1,5 @@
 import { RefreshCwIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Item, ItemId, Section } from "@/bindings";
 import { AppSidebar, type View, viewTitles } from "@/components/app-sidebar";
 import { ItemDetails } from "@/components/item-details";
@@ -17,7 +17,7 @@ import {
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { knownSize, useScan } from "@/hooks/use-scan";
-import { formatCount } from "@/lib/format";
+import { formatAge, formatCount } from "@/lib/format";
 import { outermost, parentsOf } from "@/lib/items";
 
 const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
@@ -40,9 +40,26 @@ const searching = {
   text: "Reclaim is looking for repos, worktrees and projects in your home folder, and asking Docker what it holds.",
 };
 
+function ScannedAge({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  return <>scanned {formatAge(at, now)}</>;
+}
+
 export default function App() {
-  const { items, measurements, scanning, listing, error, rescan, changeIcon } =
-    useScan();
+  const {
+    items,
+    measurements,
+    scanning,
+    listing,
+    error,
+    scannedAt,
+    rescan,
+    changeIcon,
+  } = useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
@@ -161,9 +178,16 @@ export default function App() {
                 </p>
               ) : (
                 <p className="text-sm text-muted-foreground tabular-nums">
-                  {scanning
-                    ? `Measuring… ${formatCount(measuredCount)} of ${formatCount(items.length)} items`
-                    : `${formatCount(items.length)} items measured`}
+                  {scanning ? (
+                    `Measuring… ${formatCount(measuredCount)} of ${formatCount(items.length)} items`
+                  ) : scannedAt === null ? (
+                    `${formatCount(items.length)} items measured`
+                  ) : (
+                    <>
+                      {formatCount(items.length)} items ·{" "}
+                      <ScannedAge at={scannedAt} />
+                    </>
+                  )}
                 </p>
               )}
             </div>

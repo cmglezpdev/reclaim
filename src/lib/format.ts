@@ -34,9 +34,15 @@ export function formatFact(fact: Fact) {
 
 const relative = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
 
-/** How long ago a moment was, such as "3 months ago". */
+/** How long ago a moment was, such as "just now", "3 hours ago" or "3 months ago". */
 export function formatAge(seconds: number, now = Date.now()) {
-  const days = Math.max(0, Math.floor((now / 1000 - seconds) / 86_400));
+  const elapsed = Math.max(0, now / 1000 - seconds);
+  if (elapsed < 60) return "just now";
+  if (elapsed < 3_600)
+    return relative.format(-Math.floor(elapsed / 60), "minute");
+  if (elapsed < 86_400)
+    return relative.format(-Math.floor(elapsed / 3_600), "hour");
+  const days = Math.floor(elapsed / 86_400);
   const months = Math.round(days / 30);
   if (days < 30) return relative.format(-days, "day");
   if (months < 12) return relative.format(-months, "month");
