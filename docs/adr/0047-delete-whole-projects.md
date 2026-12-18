@@ -1,4 +1,4 @@
-# 0047. Delete a whole project or repo, one at a time, from its details
+# 0047. Delete whole projects and repos, picked one by one in the table
 
 ## Status
 
@@ -18,8 +18,10 @@ A whole project is different from junk:
 ## Decision
 
 - `project` and `git-repo` items offer a new action, `ActionKind::DeleteProject`, next to `Reveal`. Worktree items do not.
-- The UI offers it only as a **Delete project** button in the item's details. It plans that one item. Checkboxes never select it, so a project's checkbox still selects only its junk.
+- The table offers it as a **Delete** checkbox on each project and repo row. That checkbox selects the project itself. The row's select checkbox still selects only the junk inside, and **Select all** never takes a project.
 - Planning it makes an ordinary `StepAction::Delete` step at `Risk::High`, so it runs through the same safe path as every other folder ([ADR 0007](0007-safe-action-path.md)).
+- A plan can delete several whole projects, and clean other items with them. Every other high-risk item is still planned alone.
+- The review plan groups the steps by project. Each project has a **Clean** | **Delete project** switch, and a project it deletes shows its notes in red.
 - The step's notes say that the folder skips the Trash, and count the repo's uncommitted changes, commits on no remote, and stashes.
 - A repo that linked worktrees use, or a folder that holds another repo or worktree, is left out with its reason.
 
@@ -27,7 +29,7 @@ A whole project is different from junk:
 
 The action (`crates/core/src/item.rs`, `crates/core/src/detect.rs`):
 
-- `ActionKind::DeleteProject` has no fields. It is separate from `Delete`, so the UI can tell it apart and keep checkboxes off it.
+- `ActionKind::DeleteProject` has no fields. It is separate from `Delete`, so the UI can tell it apart and keep the select checkboxes off it.
 - `folder_item` gives every project and repo item `[Reveal, DeleteProject]`. `worktree::item` starts from `folder_item` and then replaces the actions of a worktree item, so worktrees keep their own actions ([ADR 0026](0026-remove-worktrees-with-git.md)).
 - `cleaning` in `action.rs` turns `DeleteProject` into no step. Only `Registry::removals` plans it, so an item that it misses is left out with "Reclaim cannot clean it yet." and is never deleted by accident.
 
@@ -52,13 +54,27 @@ Running (`execute`, `run` and `recheck` in `action.rs`) adds nothing:
 - Then the checks every folder gets: not a shared folder, still a real folder at its real location, no disk mounted at it or inside it, `holds_repo` on a fresh measurement, and no open file inside it (`lsof`, [ADR 0008](0008-in-use-check-with-lsof.md)).
 - `delete` removes the folder with `fs::remove_dir_all`, and fixes read-only folders without following links. `statfs` measures what it freed ([ADR 0009](0009-freed-space-with-statvfs.md)), and the history records the step ([ADR 0010](0010-history-as-json-lines.md)).
 
-Bulk is ruled out by the risk, not by new code. A plan with a high-risk item and any other item fails with `PlanError::BulkHighRisk` (`risky_in_bulk`). A project together with its own `node_modules` fails the same way. The UI never sends that pair, because the button plans one item.
+Several projects in one plan (`risky_in_bulk` in `action.rs`):
 
-The UI (`src/`):
+- A plan with a high-risk item and any other item fails with `PlanError::BulkHighRisk`. A `Delete` step of a `project` or `git-repo` item is exempt, in `plan` and in `execute`. Worktrees, and every other high-risk item, keep the one-at-a-time rule.
+- The exemption is safe because the user picks each project with its own checkbox, never with **Select all** or a kind card, and the review shows each project apart with its own notes.
+- A project together with its own `node_modules` plans as one step. `plan` leaves the `node_modules` out with "It is inside app, which the plan deletes."
+- A project together with a high-risk worktree still fails, and names the worktree.
 
-- `cleanable` in `src/lib/items.ts` leaves out `deleteProject`, along with `reveal` and `start`. Checkboxes, the **Select all** box and the kind totals use it, so they never take a whole project.
-- `src/components/item-details.tsx` shows **Delete project**, a shadcn `Button` with the `destructive` variant, when the item offers `deleteProject`. It calls the same `onClean(item)` as **Clean**, which opens the plan dialog for that one item. The **Clean** button still checks only `delete`, `runTool`, `removeWorktree` and `docker`.
-- `src/components/plan-dialog.tsx` needs no change. The step is a `delete`, so the dialog says "Delete folder" and "Deleted folders skip the Trash, so the space comes back at once." It lists the notes under **Before you clean**.
+The table (`src/components/items-table.tsx`):
+
+- `cleanable` in `src/lib/items.ts` leaves out `deleteProject`, along with `reveal` and `start`. The select checkboxes, **Select all** and the kind cards use it, so they never take a whole project.
+- A **Delete** column shows when a row of the table offers `deleteProject`. On such a row it holds a shadcn `Checkbox`, red when checked, with the tooltip "Delete the whole project". It adds or takes the project's id in the same selection as every other checkbox, so **Review plan** plans it with the rest.
+
+The review plan (`src/components/plan-dialog.tsx`, `src/lib/plan.ts`):
+
+- `groupSteps` puts each step under the outermost item that offers `deleteProject` and whose folder holds it. A group is in Delete mode when the project's own step is in the plan. Steps in no project, such as caches, worktrees or Docker, come last, under **Outside projects**.
+- One table shows the groups. A group's header has the project's icon, name, the size of its steps, and a shadcn `ToggleGroup` with **Clean** and **Delete project**.
+- In Clean mode the rows are the junk, named by their path inside the project, such as `web/node_modules`. In Delete mode one row says "Delete whole folder", with the project's size and High risk, and the step's notes follow in red: the Trash note and the counts of uncommitted changes, unpushed commits and stashes.
+- Switching a group calls `switchTo`. Delete adds the project's id. Clean takes it away and adds every cleanable item inside the project, in its section. `App` applies the change to the selection, so the table shows it too, and to the dialog's ids. The dialog plans again in Rust ([ADR 0002](0002-ui-shows-rust-decides.md)) and keeps showing the old plan with a spinner on the switch until the new one comes. **Clean** waits meanwhile.
+- When the plan keeps a project it was asked to delete, such as a repo with worktrees, its group says why under the header.
+- Other notes, such as pnpm's note on `node_modules`, show behind an info icon on their row, once per group. The **Before you clean** banner is gone.
+- **Left out** lists the rest at the bottom, except what lies inside a project the plan deletes.
 
 Rust idioms in `project.rs`:
 
@@ -66,16 +82,26 @@ Rust idioms in `project.rs`:
 - `worktree::git_dir(repo).ok_or(unreadable)?` turns an `Option` into a `Result` with `unreadable` as the error, and `?` returns it. The function returns `Result<(), String>` and `unreadable` is a `&str`. `?` calls `From::from` on the error, and `String` implements `From<&str>`, so it converts by itself.
 - `matches!(kind, "project" | "git-repo")` is a `match` that returns `true` when a pattern fits and `false` otherwise.
 
+Rust idioms in `risky_in_bulk`:
+
+- `move |(item, cleaning)| { ... }` is a closure whose parameter pattern takes the `(Item, Cleaning)` tuple apart, so the body names each half. `move` makes the closure own `count`, so it can outlive the function that made it.
+- `cleaning.action == StepAction::Delete` compares two enum values with `==`, which works because `StepAction` derives `PartialEq`.
+
 ## Alternatives considered
 
 - **Move the folder to the Trash instead.** Rejected. Reclaim exists to free space at once, and space in the Trash is not free until the user empties it. `statfs` would measure 0 bytes freed for every such step, so the outcome would report nothing. Every other Reclaim step deletes without the Trash, and the plan says so.
-- **Offer it through the row checkbox, like junk.** Rejected. A project row's checkbox selects the junk inside it. If it also selected the project, the user who meant to clean `node_modules` would delete their work. The bulk rule would also reject any selection with more than one project. A separate button, in the details of one item, makes the intent explicit.
+- **Offer it through the row's select checkbox, like junk.** Rejected. That checkbox selects the junk inside. If it also selected the project, the user who meant to clean `node_modules` would delete their work. A second checkbox, in its own column, makes the intent explicit.
+- **A Delete project button in the item's details, one project per plan.** Replaced in the same PR. Users delete several old projects at once, and opening each one's details to delete it alone was slow. The button also gave two ways to do one thing.
+- **Keep the one-at-a-time rule for projects too.** Rejected. The rule keeps a risky item from hiding in a long list. The grouped review shows each project apart, with its notes, so a project cannot hide there.
+- **A flat review list, as before.** Rejected. Rows like `app/node_modules` from four projects read the same, and the notes sat in a banner apart from their rows.
 - **Reuse `ActionKind::Delete` for projects.** Rejected. The UI could not tell a whole project from junk, so checkboxes and the **Clean** button would offer it.
 - **Let git remove the repo, or delete its linked worktrees with it.** Rejected. Git has no command that deletes a repo, and the worktrees have their own facts and verdicts in Worktrees. Asking the user to remove them there first keeps each removal reviewed.
 
 ## Consequences
 
-- Reclaim now deletes the user's own work, which nothing can bring back. The safeguards are the single-item plan, the notes, the re-check of the notes before the step runs, and the checks that leave out repos with worktrees or with repos inside.
+- Reclaim now deletes the user's own work, which nothing can bring back. The safeguards are the separate Delete checkbox, the grouped review with each project's notes, the re-check of the notes before the step runs, and the checks that leave out repos with worktrees or with repos inside.
+- A plan can delete many projects at once. The user still checks each one by hand.
+- Switching a group to Clean adds every cleanable item inside the project, also those the user had not selected.
 - A repo whose git folder is kept elsewhere (`--separate-git-dir`) keeps that git folder. Only the work tree and its `.git` file are deleted, so its commits and stashes survive, and the notes overstate the loss.
 - A repo with a checked-out submodule is always left out, and one with a `.gitmodules` file always gets the "could not check" note.
 - Untracked files that git ignores, such as `.env`, get no note. They are part of "your own files" in the always-on note.

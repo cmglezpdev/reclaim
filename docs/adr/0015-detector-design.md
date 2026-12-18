@@ -38,7 +38,7 @@ pub trait Detector: Send + Sync {
   - An item at a folder's path becomes an owner.
   - When no item owns project kinds, they make a `project` item at the outermost folder that has markers. They used to become a `Project types` fact on the nearest owner; [ADR 0043](0043-languages-and-frameworks.md) replaced it with `Languages` and `Frameworks`.
   - Items found as entries take their section, group and last change from the nearest owner, so a worktree's `node_modules` is listed under the worktree.
-- `folder_item` builds the item for a repo or project: section `Projects`, `Risk::High`, and only `Reveal`. Reclaim never deletes a repo or a project. [ADR 0047](0047-delete-whole-projects.md) changes this: `folder_item` adds `DeleteProject`, and the user can delete one project or repo at a time from its details. A worktree item starts from `folder_item` and gets the Worktrees section, its repo as `group`, and its own actions (`worktree::item`).
+- `folder_item` builds the item for a repo or project: section `Projects`, `Risk::High`, and only `Reveal`. Reclaim never deletes a repo or a project. [ADR 0047](0047-delete-whole-projects.md) changes this: `folder_item` adds `DeleteProject`, and the user can delete projects and repos with their own Delete checkbox. A worktree item starts from `folder_item` and gets the Worktrees section, its repo as `group`, and its own actions (`worktree::item`).
 
 ## Alternatives considered
 

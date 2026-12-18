@@ -23,7 +23,7 @@ At plan time, Reclaim asks git for the ignored entries of each linked worktree i
 - Junk that may hold files made by hand is not `low` risk, so the note names it. A Python `.venv` is `medium`, because packages installed by hand are lost.
 - The note names the first 5 entries (`IGNORED_SHOWN`), then "and N more". With one entry it says "Git ignores .env, so it is deleted too, and nothing backs it up." With more it says "Git ignores .env, .mcp.json, so they are deleted too, and nothing backs them up."
 - When git gives no answer, the note says "Reclaim could not list the files git ignores in it. They are deleted too, and nothing backs them up."
-- The note goes into `PlanStep.notes`. `src/components/plan-dialog.tsx` lists every step's notes under **Before you clean**. `execute` compares the notes with the ones the user approved, so a new ignored file after the review skips the step (see [ADR 0028](0028-identity-token.md)).
+- The note goes into `PlanStep.notes`. `src/components/plan-dialog.tsx` shows every step's notes, behind an info icon on its row ([ADR 0047](0047-delete-whole-projects.md)). `execute` compares the notes with the ones the user approved, so a new ignored file after the review skips the step (see [ADR 0028](0028-identity-token.md)).
 
 ## Alternatives considered
 

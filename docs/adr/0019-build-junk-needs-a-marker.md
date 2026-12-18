@@ -29,7 +29,7 @@ The `BuildJunk` detector in `crates/core/src/detect.rs` lists a folder only when
 - The folder must be a real folder (`EntryKind::Folder`), and the marker a real file (`EntryKind::File`). Links never match.
 - Tool folders are skipped (`DirView.in_tool_folder`), except inside a worktree kept in one, such as under `~/.t3/worktrees` (PR #10).
 - Each folder becomes one item, and the first matching entry wins. A `target` next to both `Cargo.toml` and `pom.xml` is `cargo-target`.
-- The item's name is `project/folder`, such as `app/node_modules`. Its actions are `Reveal` and `Delete`, and its section is Projects. A `note` becomes a `Note` fact, and the plan dialog lists it under "Before you clean".
+- The item's name is `project/folder`, such as `app/node_modules`. Its actions are `Reveal` and `Delete`, and its section is Projects. A `note` becomes a `Note` fact, and the plan dialog shows it behind an info icon on the row ([ADR 0047](0047-delete-whole-projects.md)).
 - The search never enters a junk folder (see [ADR 0014](0014-search-the-home-folder.md)). The scan measures it.
 - Junk is recognized from the folder that holds it. So a `target`, `.venv` or `Pods` folder is still listed, although the search never enters folders with those `[skip] names`.
 - A junk item found inside a worktree or repo takes that owner's section and group, so a worktree's `node_modules` is listed with the worktree (see [ADR 0015](0015-detector-design.md)).
