@@ -184,7 +184,7 @@ function Choices({
                         className="size-12 object-contain"
                       />
                       <span className="w-full truncate text-xs font-normal">
-                        {file.slice(file.lastIndexOf("/") + 1)}
+                        {file.split("/").slice(-2).join("/")}
                       </span>
                     </TooltipTrigger>
                     <TooltipContent>{file}</TooltipContent>

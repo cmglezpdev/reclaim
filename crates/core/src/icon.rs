@@ -110,7 +110,11 @@ impl Catalog {
                 };
                 let relative = format!("{prefix}{text}");
                 if kind.is_dir() {
-                    if depth < CANDIDATE_DEPTH && !self.skip.iter().any(|skip| skip.matches(&name))
+                    // A folder with its own `.git` is a nested repo or worktree,
+                    // with its own icon and often a copy of the same images.
+                    if depth < CANDIDATE_DEPTH
+                        && !self.skip.iter().any(|skip| skip.matches(&name))
+                        && fs::symlink_metadata(entry.path().join(".git")).is_err()
                     {
                         queue.push_back((entry.path(), format!("{relative}/"), depth + 1));
                     }
@@ -346,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn candidates_skip_dependency_folders_and_list_likely_icons_first() {
+    fn candidates_skip_dependency_folders_and_nested_repos_and_list_likely_icons_first() {
         let (_temp, folder) = folder();
         for file in [
             "screenshot.png",
@@ -358,6 +362,10 @@ mod tests {
             "a/b/c/d/e/f/deep.png",
             "a/b/c/d/e/f/g/too-deep.png",
             "README.md",
+            ".claude/worktrees/fix/.git",
+            ".claude/worktrees/fix/public/favicon.ico",
+            "vendor-repo/.git/HEAD",
+            "vendor-repo/logo.svg",
         ] {
             write(&folder, file, b"bytes");
         }
