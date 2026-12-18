@@ -74,6 +74,19 @@ export const noFilters: Filters = {
   picked: {},
 };
 
+/** Date filters and sorts mean nothing on a tab whose items have no last change, such as Docker. */
+export function fit(filters: Filters, items: Item[]): Filters {
+  if (items.some((item) => item.lastChange != null)) return filters;
+  return {
+    ...filters,
+    unchangedDays: 0,
+    sort:
+      filters.sort === "newest" || filters.sort === "oldest"
+        ? "size"
+        : filters.sort,
+  };
+}
+
 export function clearFilters(filters: Filters): Filters {
   return { ...noFilters, sort: filters.sort };
 }
@@ -88,7 +101,8 @@ export function isFiltering(filters: Filters) {
 
 export type FacetOption = { value: string; label: string; count: number };
 
-export function facetOptions(items: Item[]) {
+/** A menu with a pick stays, its gone values at 0, so a rescan that empties it never leaves a filter the user cannot undo. */
+export function facetOptions(items: Item[], filters: Filters) {
   return facets.flatMap((facet) => {
     const byValue = new Map<string, Item[]>();
     for (const item of items) {
@@ -98,7 +112,9 @@ export function facetOptions(items: Item[]) {
         else byValue.set(value, [item]);
       }
     }
-    if (byValue.size < 2) return [];
+    const picked = filters.picked[facet.key] ?? new Set<string>();
+    if (byValue.size < 2 && picked.size === 0) return [];
+    for (const value of picked) if (!byValue.has(value)) byValue.set(value, []);
     const label = (value: string, list: Item[]) =>
       "option" in facet ? facet.option(value, list) : value;
     const options: FacetOption[] = [...byValue]

@@ -121,7 +121,7 @@ export function FilterBar({
           </Button>
         )}
       </div>
-      {facetOptions(items).map((facet) => (
+      {facetOptions(items, filters).map((facet) => (
         <FacetMenu
           key={facet.key}
           label={facet.label}
@@ -143,7 +143,7 @@ export function FilterBar({
             <SelectTrigger size="sm" aria-label="Unchanged for at least">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent alignItemWithTrigger={false}>
               {ages.map((age) => (
                 <SelectItem key={age.value} value={age.value}>
                   {age.label}
@@ -161,7 +161,7 @@ export function FilterBar({
         <SelectTrigger size="sm" aria-label="Sort">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent alignItemWithTrigger={false}>
           {sortOptions.map((sort) => (
             <SelectItem key={sort.value} value={sort.value}>
               {sort.label}

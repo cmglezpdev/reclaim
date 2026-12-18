@@ -23,6 +23,7 @@ import {
   applyFilters,
   clearFilters,
   type Filters,
+  fit,
   sorter,
 } from "@/lib/filters";
 import { formatBytes, formatCount } from "@/lib/format";
@@ -34,7 +35,7 @@ export function SectionView({
   items,
   all,
   measurements,
-  filters,
+  filters: saved,
   onFiltersChange,
   selected,
   onSelect,
@@ -50,6 +51,7 @@ export function SectionView({
   onSelect: (ids: ItemId[], checked: boolean) => void;
   onOpen: (id: ItemId) => void;
 }) {
+  const filters = fit(saved, items);
   const { shown, context } = applyFilters(items, all, filters);
   const parents = parentsOf(all);
   const order = sorter(filters.sort, measurements, parents);
