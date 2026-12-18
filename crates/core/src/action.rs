@@ -1204,6 +1204,7 @@ mod tests {
             last_change: None,
             group: None,
             verdict: None,
+            icon: None,
             size: None,
         }
     }
@@ -1352,6 +1353,7 @@ mod tests {
                 last_change: None,
                 group: None,
                 verdict: None,
+                icon: None,
                 size: None,
             };
             let registry = Registry::new(

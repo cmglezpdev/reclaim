@@ -36,7 +36,7 @@ pub trait Detector: Send + Sync {
 - `Discovery::parse` builds the detector list as `Vec<Box<dyn Detector>>` from the catalog. `Box<dyn Detector>` is a pointer to any type that implements `Detector`, so one list holds detectors of different types.
 - `resolve` in `discover.rs` is a pure function from what the search found to items. It sorts folders by path and keeps a stack of owners:
   - An item at a folder's path becomes an owner.
-  - Project kinds become a `Project types` fact on the nearest owner. When no item owns them, they make a `project` item at the outermost folder that has markers.
+  - When no item owns project kinds, they make a `project` item at the outermost folder that has markers. They used to become a `Project types` fact on the nearest owner; [ADR 0043](0043-languages-and-frameworks.md) replaced it with `Languages` and `Frameworks`.
   - Items found as entries take their section, group and last change from the nearest owner, so a worktree's `node_modules` is listed under the worktree.
 - `folder_item` builds the item for a repo or project: section `Projects`, `Risk::High`, and only `Reveal`. Reclaim never deletes a repo or a project. A worktree item starts from `folder_item` and gets the Worktrees section, its repo as `group`, and its own actions (`worktree::item`).
 

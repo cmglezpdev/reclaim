@@ -39,6 +39,17 @@ export const commands = {
 	/** Shows the item in Finder. */
 	revealItem: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<null>("reveal_item", { id }, options),
 	/**
+	 * The images inside the item's folder that the user can pick as its icon,
+	 * as paths relative to that folder, likely icons first.
+	 */
+	iconCandidates: (id: ItemId, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("icon_candidates", { id }, options),
+	/**
+	 * Makes `choice`, an image inside the item's folder or the logo of one of
+	 * its frameworks or languages, the item's icon, or goes back to the icon
+	 * Reclaim finds with `null`. Returns the new icon.
+	 */
+	setIcon: (id: ItemId, choice: IconSource | null, options?: InvokeOptions) => __TAURI_INVOKE<IconSource | null>("set_icon", { id, choice }, options),
+	/**
 	 * Starts the Docker engine of the item and waits until Docker answers.
 	 * 
 	 * Runs only when the user clicks Start: listing never starts an engine.
@@ -189,6 +200,16 @@ export type Fact = {
 
 export type FactValue = ({ text: string }) & { bytes?: never } | ({ bytes: Bytes }) & { text?: never };
 
+/**  What stands for a project, repo or worktree in the app. */
+export type IconSource = 
+/**  An image inside its folder, as a path relative to it. */
+{ type: "image"; file: string } | 
+/**
+ *  The logo of one of its frameworks or languages, by the name its
+ *  facts give, such as `Next.js` or `Terraform`.
+ */
+{ type: "brand"; name: string };
+
 /**  Something the app shows: a folder, a cache, a repo, a Docker image. */
 export type Item = {
 	id: ItemId,
@@ -235,6 +256,12 @@ export type Item = {
 	 *  items of this kind.
 	 */
 	verdict?: Verdict | null,
+	/**
+	 *  What stands for the item: an image inside its folder or the logo of
+	 *  one of its frameworks or languages, that the user picked or that
+	 *  Reclaim found. Only folders of projects, repos and worktrees have one.
+	 */
+	icon?: IconSource | null,
 };
 
 /**

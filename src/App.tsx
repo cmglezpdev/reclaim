@@ -50,8 +50,16 @@ function ScannedAge({ at }: { at: number }) {
 }
 
 export default function App() {
-  const { items, measurements, scanning, listing, error, scannedAt, rescan } =
-    useScan();
+  const {
+    items,
+    measurements,
+    scanning,
+    listing,
+    error,
+    scannedAt,
+    rescan,
+    changeIcon,
+  } = useScan();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [details, setDetails] = useState<{ id: ItemId; open: boolean } | null>(
@@ -227,6 +235,7 @@ export default function App() {
             );
             void rescan();
           }}
+          onIconChanged={changeIcon}
         />
         {review && (
           <PlanDialog

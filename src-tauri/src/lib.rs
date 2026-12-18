@@ -6,10 +6,12 @@ mod updates;
 use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use percent_encoding::percent_decode_str;
 use reclaim_core::{
-    ActionKind, Approved, Item, ItemId, LastScan, Outcome, Plan, PlanError, Registry, ScanEvent,
-    execute, plan,
+    ActionKind, Approved, Icon, IconSource, Item, ItemId, LastScan, Outcome, Plan, PlanError,
+    Registry, ScanEvent, execute, plan,
 };
+use tauri::http::{Response, StatusCode, Uri, header};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_specta::{Builder, collect_commands, collect_events};
@@ -88,6 +90,65 @@ fn reveal_item(registry: State<'_, Registry>, id: ItemId) -> Result<(), String> 
     tauri_plugin_opener::reveal_item_in_dir(&item.path).map_err(|error| error.to_string())
 }
 
+/// The images inside the item's folder that the user can pick as its icon,
+/// as paths relative to that folder, likely icons first.
+#[tauri::command(async)]
+fn icon_candidates(registry: State<'_, Registry>, id: ItemId) -> Result<Vec<String>, String> {
+    registry.icon_candidates(&id)
+}
+
+/// Makes `choice`, an image inside the item's folder or the logo of one of
+/// its frameworks or languages, the item's icon, or goes back to the icon
+/// Reclaim finds with `null`. Returns the new icon.
+#[tauri::command(async)]
+fn set_icon(
+    registry: State<'_, Registry>,
+    id: ItemId,
+    choice: Option<IconSource>,
+) -> Result<Option<IconSource>, String> {
+    registry.set_icon(&id, choice.as_ref())
+}
+
+/// The item id and the file in the address of an icon,
+/// `icon://localhost/<item id>?file=<file>`, each percent-encoded.
+fn icon_request(uri: &Uri) -> Option<(ItemId, String)> {
+    let decode = |text: &str| {
+        percent_decode_str(text)
+            .decode_utf8()
+            .ok()
+            .map(|text| text.into_owned())
+    };
+    let id = decode(uri.path().strip_prefix('/')?)?;
+    let file = uri
+        .query()?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("file="))?;
+    Some((ItemId::from(id), decode(file)?))
+}
+
+/// The icon's bytes, or an empty 404 when Reclaim may not show it.
+fn icon_response(icon: Option<Icon>) -> Response<Vec<u8>> {
+    let Some(icon) = icon else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Vec::new())
+            .expect("a status and no headers make a valid response");
+    };
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, icon.content_type)
+        .header(header::CACHE_CONTROL, "max-age=3600");
+    if icon.is_svg() {
+        // An SVG can hold scripts and links. It runs none of them.
+        response = response.header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; style-src 'unsafe-inline'",
+        );
+    }
+    response
+        .body(icon.bytes)
+        .expect("fixed headers make a valid response")
+}
+
 /// Starts the Docker engine of the item and waits until Docker answers.
 ///
 /// Runs only when the user clicks Start: listing never starts an engine.
@@ -152,6 +213,8 @@ pub fn run() {
             inspect_items,
             measure_items,
             reveal_item,
+            icon_candidates,
+            set_icon,
             start_engine,
             plan_actions,
             execute_plan,
@@ -204,6 +267,17 @@ pub fn run() {
         .manage(Cleanups::default())
         .manage(Updates::new())
         .invoke_handler(builder.invoke_handler())
+        // The page shows each icon from `icon://localhost/<item id>?file=<file>`,
+        // which `convertFileSrc(id, "icon")` builds. Reading a file can wait on
+        // the disk, so it runs off the main thread.
+        .register_asynchronous_uri_scheme_protocol("icon", |context, request, responder| {
+            let app = context.app_handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let icon = icon_request(request.uri())
+                    .and_then(|(id, file)| app.state::<Registry>().icon_file(&id, &file));
+                responder.respond(icon_response(icon));
+            });
+        })
         .setup(move |app| {
             #[cfg(all(debug_assertions, target_os = "macos"))]
             if background {
@@ -220,4 +294,48 @@ pub fn run() {
         })
         .run(context)
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_item_and_file_the_page_encoded_in_an_icon_address() {
+        // What `convertFileSrc("git-repo:/Users/me/My App", "icon")` and
+        // `encodeURIComponent("public/fav icon+1.svg")` make.
+        let uri: Uri =
+            "icon://localhost/git-repo%3A%2FUsers%2Fme%2FMy%20App?file=public%2Ffav%20icon%2B1.svg"
+                .parse()
+                .unwrap();
+
+        assert_eq!(
+            icon_request(&uri),
+            Some((
+                ItemId::from("git-repo:/Users/me/My App".to_owned()),
+                "public/fav icon+1.svg".to_owned()
+            ))
+        );
+        let no_file: Uri = "icon://localhost/git-repo%3A%2Fa".parse().unwrap();
+        assert_eq!(icon_request(&no_file), None);
+    }
+
+    #[test]
+    fn an_svg_icon_runs_nothing_and_a_missing_one_is_an_empty_404() {
+        let svg = icon_response(Some(Icon {
+            bytes: b"<svg/>".to_vec(),
+            content_type: "image/svg+xml",
+        }));
+        let missing = icon_response(None);
+
+        assert_eq!(svg.status(), StatusCode::OK);
+        assert_eq!(svg.headers()[header::CONTENT_TYPE], "image/svg+xml");
+        assert_eq!(
+            svg.headers()[header::CONTENT_SECURITY_POLICY],
+            "default-src 'none'; style-src 'unsafe-inline'"
+        );
+        assert_eq!(svg.body(), b"<svg/>");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(missing.body().is_empty());
+    }
 }

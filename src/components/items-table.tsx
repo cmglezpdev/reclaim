@@ -1,6 +1,8 @@
 import { ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import type { Item, ItemId } from "@/bindings";
+import { FactInline } from "@/components/fact";
+import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
 import { SizeCell } from "@/components/size-cell";
 import { Button } from "@/components/ui/button";
@@ -14,9 +16,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { VerdictBadge } from "@/components/verdict";
 import { knownSize, type Measurements } from "@/hooks/use-scan";
-import { formatAge, formatBytes, formatDate, formatFact } from "@/lib/format";
+import { formatAge, formatBytes, formatDate } from "@/lib/format";
+import { isStackFact, kindIcon, projectKinds } from "@/lib/icons";
 import {
   cleanable,
   outermost,
@@ -118,7 +126,8 @@ export function ItemsTable({
       <TableBody>
         {visibleRows(rows, expanded).map(({ item, parent, depth, subtree }) => {
           const measurement = measurements[item.id];
-          const fact = item.facts[0];
+          // A project's languages and frameworks already show as its icon.
+          const fact = item.facts.find((each) => !isStackFact(each));
           const inside = sizeOf(subtree.slice(1).filter(cleanable));
           const name = parent
             ? item.path.slice(parent.path.length + 1)
@@ -136,6 +145,11 @@ export function ItemsTable({
                   ids={subtree.filter(cleanable).map((each) => each.id)}
                   selected={selected}
                   onSelect={onSelect}
+                  empty={
+                    projectKinds.has(item.kind)
+                      ? "Nothing inside can be cleaned. Reclaim never deletes a project itself."
+                      : "Nothing here can be cleaned."
+                  }
                 />
               </TableCell>
               <TableCell className="max-w-80 font-medium">
@@ -164,13 +178,17 @@ export function ItemsTable({
                   ) : (
                     <span className="size-6 shrink-0" />
                   )}
-                  <span className="truncate" title={item.path}>
+                  <ItemIcon item={item} />
+                  <span className="ml-1 truncate" title={item.path}>
                     {name}
                   </span>
                 </div>
               </TableCell>
               <TableCell className="text-muted-foreground">
-                {item.kind}
+                <span className="inline-flex items-center gap-1.5">
+                  <GlyphIcon icon={kindIcon(item.kind)} />
+                  {item.kind}
+                </span>
               </TableCell>
               <TableCell>
                 <div className="flex flex-col gap-1.5">
@@ -203,8 +221,8 @@ export function ItemsTable({
                   {item.lastChange != null && formatAge(item.lastChange)}
                 </TableCell>
               )}
-              <TableCell className="max-w-64 truncate text-muted-foreground">
-                {fact && `${fact.label}: ${formatFact(fact)}`}
+              <TableCell className="max-w-64 text-muted-foreground">
+                {fact && <FactInline fact={fact} />}
               </TableCell>
             </TableRow>
           );
@@ -214,20 +232,25 @@ export function ItemsTable({
   );
 }
 
-/** A checkbox for a group of items: checked when all are selected. */
+/**
+ * A checkbox for a group of items: checked when all are selected. With
+ * nothing to select it is off, and `empty`, if given, says why on hover.
+ */
 export function SelectBox({
   label,
   ids,
   selected,
   onSelect,
+  empty,
 }: {
   label: string;
   ids: ItemId[];
   selected: ReadonlySet<ItemId>;
   onSelect: (ids: ItemId[], checked: boolean) => void;
+  empty?: string;
 }) {
   const count = ids.filter((id) => selected.has(id)).length;
-  return (
+  const box = (
     <Checkbox
       aria-label={label}
       disabled={ids.length === 0}
@@ -235,5 +258,15 @@ export function SelectBox({
       indeterminate={count > 0 && count < ids.length}
       onCheckedChange={(checked) => onSelect(ids, checked)}
     />
+  );
+  if (ids.length > 0 || !empty) return box;
+  // A disabled control gets no hover, so the tip hangs on a span around it.
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="inline-flex" />}>
+        {box}
+      </TooltipTrigger>
+      <TooltipContent>{empty}</TooltipContent>
+    </Tooltip>
   );
 }
