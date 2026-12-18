@@ -126,5 +126,7 @@
   }
   html {
     @apply font-sans;
+    /* Every size is in rem, so this scales the whole app; 16px read too small. */
+    font-size: 112.5%;
   }
 }

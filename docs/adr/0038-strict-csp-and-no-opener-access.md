@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #19.
 
+Updated by [ADR 0042](0042-zoom-with-tauri-hotkeys.md): the webview also gets `core:webview:allow-set-webview-zoom`.
+
 Updated by [ADR 0041](0041-project-icons.md), which adds `icon: http://icon.localhost` to `img-src` for project icons.
 
 ## Context
