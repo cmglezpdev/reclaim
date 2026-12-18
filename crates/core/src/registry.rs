@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, RwLock, TryLockError};
 use std::thread;
 
@@ -32,6 +33,9 @@ pub struct Registry {
     /// Docker again.
     in_docker: RwLock<Vec<Item>>,
     last_scan: RwLock<Option<Snapshot>>,
+    /// Counts searches and cleanups. A scan keeps what it measured only if
+    /// none of them started while it ran.
+    changes: AtomicU64,
     /// Held while the icons the user picked are read or changed, so that a
     /// search never keeps icons from before a change.
     choosing: Mutex<()>,
@@ -52,6 +56,7 @@ impl Registry {
             docker: Docker::none(),
             in_docker: RwLock::new(Vec::new()),
             last_scan: RwLock::new(None),
+            changes: AtomicU64::new(0),
             choosing: Mutex::new(()),
         }
     }
@@ -101,6 +106,7 @@ impl Registry {
                 return;
             }
         };
+        self.changes.fetch_add(1, Ordering::SeqCst);
         let listed: Vec<PathBuf> = self.provided().into_iter().map(|item| item.path).collect();
         let (mut found, in_docker) = thread::scope(|scope| {
             let in_docker = scope.spawn(|| self.docker.list(self.platform()));
@@ -180,6 +186,7 @@ impl Registry {
     /// before `on_event` hears `Finished`. One that stops early keeps
     /// nothing.
     pub fn scan(&self, on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
+        let changes = self.changes.load(Ordering::SeqCst);
         let items = self.items();
         let sizes = RefCell::new(Vec::new());
         crate::scan(&items, |event| {
@@ -200,21 +207,43 @@ impl Registry {
             }
             on_event(event)
         })?;
-        self.keep(Snapshot {
-            taken_at: snapshot::now(),
-            items,
-            sizes: sizes.into_inner(),
-        });
+        self.keep(
+            Snapshot {
+                taken_at: snapshot::now(),
+                items,
+                sizes: sizes.into_inner(),
+            },
+            changes,
+        );
         on_event(ScanEvent::Finished)
     }
 
-    fn keep(&self, snapshot: Snapshot) {
+    /// Keeps `snapshot` as the last scan, unless a search or a cleanup
+    /// started after its scan read `changes`: then what it measured may be gone.
+    fn keep(&self, snapshot: Snapshot, changes: u64) {
         let mut last_scan = self
             .last_scan
             .write()
             .expect("no one panics holding the lock");
+        if self.changes.load(Ordering::SeqCst) != changes {
+            return;
+        }
         let _ = snapshot::write(self.platform.data_dir(), &snapshot);
         *last_scan = Some(snapshot);
+    }
+
+    /// Drops the last scan, in memory and on disk, after a cleanup changed
+    /// the disk, and keeps a scan that is running from becoming the last one.
+    /// The next launch then scans, even if the rescan after the cleanup never
+    /// finishes.
+    pub(crate) fn forget_last_scan(&self) {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        let mut last_scan = self
+            .last_scan
+            .write()
+            .expect("no one panics holding the lock");
+        snapshot::remove(self.platform.data_dir());
+        *last_scan = None;
     }
 
     /// The worktrees of the last search, each with its verdict: whether
@@ -841,6 +870,28 @@ mod tests {
 
         assert_eq!(flow, ControlFlow::Break(()));
         assert_eq!(stopped.last_scan().map(|last| last.snapshot), None);
+        assert_eq!(again.last_scan().map(|last| last.snapshot), None);
+    }
+
+    #[test]
+    fn a_scan_that_a_search_overtook_keeps_nothing() {
+        let platform = FakePlatform::new();
+        fs::create_dir(platform.cache.join("com.example.a")).unwrap();
+        let next_launch = relaunched(&platform);
+        let registry = discovering(platform);
+        let searched = std::cell::Cell::new(false);
+
+        let flow = registry.scan(|_| {
+            if !searched.replace(true) {
+                registry.discover();
+            }
+            ControlFlow::Continue(())
+        });
+        let again = discovering(next_launch);
+        again.restore();
+
+        assert_eq!(flow, ControlFlow::Continue(()));
+        assert_eq!(registry.last_scan().map(|last| last.snapshot), None);
         assert_eq!(again.last_scan().map(|last| last.snapshot), None);
     }
 

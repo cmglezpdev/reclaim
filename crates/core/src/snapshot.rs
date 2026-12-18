@@ -81,6 +81,12 @@ pub(crate) fn read(dir: &Path) -> Option<Snapshot> {
     (stored.version == env!("CARGO_PKG_VERSION")).then_some(stored.snapshot)
 }
 
+/// Deletes the kept snapshot, if there is one. A file that cannot be
+/// deleted is read back on the next launch, so it is a stale cache at worst.
+pub(crate) fn remove(dir: &Path) {
+    let _ = fs::remove_file(dir.join(LAST_SCAN_FILE));
+}
+
 pub(crate) fn write(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let partial = dir.join(PARTIAL_FILE);
