@@ -70,7 +70,7 @@ Orphans:
 - Any other orphan step is a `Delete` with `Risk::High` and the note "Git no longer knows this folder, so Reclaim cannot back up what it holds. Everything in it is deleted, ignored files too."
 - After the home search, `worktree::find_moved_repos` reads `.git/worktrees/*/gitdir` in every repo that the search found. When one of these files names the orphan's `.git` file, the repo moved and still keeps the record. A worktree inside its repo moves with it, so a record that names the same place inside the old repo folder counts too. The orphan then gets a `Repair` fact: "Its repo seems to have moved to <repo>. To link them again, run: git -C '<repo>' worktree repair '<path>'". `removal::quote` puts each path in single quotes for the shell. The plan repeats the fact as a note. Reclaim never runs the command.
 
-The UI needs no worktree code to offer these actions. `cleanable` in `src/lib/items.ts` treats any action other than `reveal` and `start` as cleanable. `src/components/plan-dialog.tsx` names the steps "Remove worktree", "Back up, then remove worktree" and "Drop git's record".
+The UI needs no worktree code to offer these actions. `cleanable` in `src/lib/items.ts` treats any action other than `reveal`, `start` and `deleteProject` ([ADR 0047](0047-delete-whole-projects.md)) as cleanable. `src/components/plan-dialog.tsx` names the steps "Remove worktree", "Back up, then remove worktree" and "Drop git's record".
 
 ## Alternatives considered
 
