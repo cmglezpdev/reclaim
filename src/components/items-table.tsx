@@ -32,6 +32,7 @@ import {
   type TreeRow,
   tree,
 } from "@/lib/items";
+import { deletesWhole } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
 /** Measured items first, biggest first; the rest keep the engine's order. */
@@ -61,7 +62,8 @@ function visibleRows(rows: TreeRow[], expanded: ReadonlySet<ItemId>) {
 /**
  * The items as a tree: each item hangs under the item whose folder holds it,
  * such as a `node_modules` under its repo. A row's checkbox selects what can
- * be cleaned in the row and below it.
+ * be cleaned in the row and below it. A project's Delete checkbox selects the
+ * project itself, to delete it whole.
  */
 export function ItemsTable({
   items,
@@ -92,6 +94,7 @@ export function ItemsTable({
     );
   const dated = items.some((item) => item.lastChange != null);
   const judged = items.some((item) => item.verdict != null);
+  const wholes = items.some(deletesWhole);
 
   function toggle(id: ItemId) {
     setExpanded((current) => {
@@ -121,6 +124,7 @@ export function ItemsTable({
           {judged && <TableHead>Verdict</TableHead>}
           {dated && <TableHead>Last change</TableHead>}
           <TableHead>Key fact</TableHead>
+          {wholes && <TableHead className="w-16">Delete</TableHead>}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -147,7 +151,7 @@ export function ItemsTable({
                   onSelect={onSelect}
                   empty={
                     projectKinds.has(item.kind)
-                      ? "Nothing inside can be cleaned. Reclaim never deletes a project itself."
+                      ? "Nothing inside can be cleaned."
                       : "Nothing here can be cleaned."
                   }
                 />
@@ -224,6 +228,25 @@ export function ItemsTable({
               <TableCell className="max-w-64 text-muted-foreground">
                 {fact && <FactInline fact={fact} />}
               </TableCell>
+              {wholes && (
+                <TableCell onClick={(event) => event.stopPropagation()}>
+                  {deletesWhole(item) && (
+                    <Tooltip>
+                      <TooltipTrigger render={<span className="inline-flex" />}>
+                        <Checkbox
+                          className="data-checked:border-destructive data-checked:bg-destructive dark:data-checked:bg-destructive"
+                          aria-label={`Delete ${item.name}`}
+                          checked={selected.has(item.id)}
+                          onCheckedChange={(checked) =>
+                            onSelect([item.id], checked)
+                          }
+                        />
+                      </TooltipTrigger>
+                      <TooltipContent>Delete the whole project</TooltipContent>
+                    </Tooltip>
+                  )}
+                </TableCell>
+              )}
             </TableRow>
           );
         })}

@@ -24,8 +24,8 @@ export function outermost(list: Item[], parents: Parents) {
 
 /**
  * Whether a plan can take the item from a checkbox: it does more than show
- * it or start its engine. Deleting a whole project is asked for from its
- * details only, so a project's checkbox still takes only its junk.
+ * it or start its engine. Deleting a whole project has its own checkbox, so
+ * a project's select checkbox still takes only its junk.
  */
 export function cleanable(item: Item) {
   return item.actions.some(

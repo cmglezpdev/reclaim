@@ -4,7 +4,6 @@ import {
   InfoIcon,
   PlayIcon,
   SparklesIcon,
-  Trash2Icon,
 } from "lucide-react";
 import { useState } from "react";
 import { commands, type IconSource, type Item, type ItemId } from "@/bindings";
@@ -201,14 +200,6 @@ export function ItemDetails({
                 <Button onClick={() => onClean(item)}>
                   <SparklesIcon />
                   Clean
-                </Button>
-              )}
-              {item.actions.some(
-                (action) => action.type === "deleteProject",
-              ) && (
-                <Button variant="destructive" onClick={() => onClean(item)}>
-                  <Trash2Icon />
-                  Delete project
                 </Button>
               )}
               {unavailable && (
