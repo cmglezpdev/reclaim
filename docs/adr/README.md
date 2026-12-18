@@ -86,3 +86,4 @@ Limits, known gaps, and what later work must keep in mind.
 | [0039](0039-update-in-place-from-github-releases.md)  | Reclaim updates itself from a signed feed on the newest GitHub release, driven only from Rust                                     | Proposed | —                |
 | [0040](0040-install-with-a-curl-script.md)            | Install with a `curl \| sh` script, so the app opens without a Gatekeeper warning                                                 | Proposed | #22              |
 | [0042](0042-zoom-with-tauri-hotkeys.md)               | Text is bigger by default, and Cmd + / Cmd − / Cmd 0 zoom with Tauri's own hotkeys                                                | Proposed | —                |
+| [0044](0044-show-the-last-scan-on-launch.md)          | Keep the last complete scan on disk, show it on launch, and scan again only when it is a day old                                  | Proposed | —                |

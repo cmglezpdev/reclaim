@@ -6,6 +6,8 @@ Accepted. Landed in PR #8 (CMG-129). PR #9 extends the confirm step to the paren
 
 Updated by [ADR 0026](0026-remove-worktrees-with-git.md) in PR #13. `confirm` accepts a prunable worktree while git still lists it. Updated by [ADR 0032](0032-list-docker-once-per-search.md) in PR #15. Docker items are kept from the last search too, and `find` returns them without asking Docker.
 
+Updated by [ADR 0044](0044-show-the-last-scan-on-launch.md). The last complete scan is kept on disk, and `Registry::restore` puts its found items back on launch. The search runs on launch only when that scan is more than a day old, or missing.
+
 ## Context
 
 The home search takes one to two seconds. Commands such as `reveal_item`, `plan_actions` and `execute_plan` need to find an item by id, and they cannot afford a new search each time. But a remembered search can be stale. A repo may have been deleted, or a folder replaced by a symlink, since the search ran. A stale list must never authorize an action.

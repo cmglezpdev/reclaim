@@ -87,7 +87,7 @@ The core never runs a shell to run a program, except once to read the user's env
 
 ### Modules of `crates/core/src`
 
-`ls crates/core/src` lists these 19 entries.
+`ls crates/core/src` lists these 20 entries.
 
 | Module        | What it does                                                                                                                                                                       |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -101,6 +101,7 @@ The core never runs a shell to run a program, except once to read the user's env
 | `measure.rs`  | `measure`, `scan`, `measure_whole`, `Measurement`, `ScanEvent`, and `hidden` for files that macOS hides in protected folders.                                                      |
 | `action.rs`   | `plan`, `execute` and their types: `Plan`, `PlanStep`, `StepAction`, `LeftOut`, `PlanError`, `Approved`, `Outcome`, `StepOutcome`, `StepResult`, and the crate-private `Cleaning`. |
 | `history.rs`  | `History`, which appends one JSON line per step to `history.jsonl`.                                                                                                                |
+| `snapshot.rs` | `Snapshot`, `Measured`, `LastScan` and `STALE_AFTER`, and `read` and `write` of `last-scan.json`, the last complete scan ([ADR 0044](adr/0044-show-the-last-scan-on-launch.md)).   |
 | `detect.rs`   | The `Detector` trait, `DirView`, `Entry`, `EntryKind`, `Detection`, and the detectors `GitRepos`, `ProjectMarkers` and `BuildJunk`.                                                |
 | `discover.rs` | `Discovery`: the home search, `resolve`, `confirm`, and the entry points to inspection, worktree removal plans and uncommitted changes.                                            |
 | `git.rs`      | `Git`, which asks the user's `git` read-only questions with `ask` and changes a repo only with `run`, and the repo facts.                                                          |
@@ -109,7 +110,7 @@ The core never runs a shell to run a program, except once to read the user's env
 | `verdict.rs`  | `inspect`, which builds each worktree's `Verdict` on a pool of 8 threads.                                                                                                          |
 | `removal.rs`  | `plan`, which says how each worktree is removed or why it is kept, `identity`, the ignored-files note, `back_up`, `remove`, and `Backup`.                                          |
 | `docker.rs`   | `Docker`: the engine catalog, `list`, and `cleanings` for plans. The free function `start` starts an engine.                                                                       |
-| `registry.rs` | `Registry`, which wires everything, and the private `link_parents`.                                                                                                                |
+| `registry.rs` | `Registry`, which wires everything, keeps and restores the last scan, and the private `link_parents`.                                                                              |
 
 ### Core types
 
@@ -124,6 +125,7 @@ The core never runs a shell to run a program, except once to read the user's env
 | `ActionKind`                                             | enum                        | `Reveal`, `Delete`, `RunTool { command, locate }`, `Unavailable { reason }`, `RemoveWorktree`, `Docker`, `Start { command }`. What the UI may offer. A plan leaves out an item with `Unavailable`, with its reason.                                                                 |
 | `Verdict`, `Check`, `Safety`                             | struct, struct, enum        | Whether removing an item is safe, and why ([ADR 0024](adr/0024-safe-to-delete-verdict.md)). `Safety` is `Safe`, `Unknown` or `NotSafe`. A verdict's safety is the worst of its checks.                                                                                              |
 | `Measurement`                                            | struct                      | What a walk found: `size`, `files`, `unreadable`, `other_volumes`, and `repos`, the repos and worktrees inside the folder.                                                                                                                                                          |
+| `Snapshot`, `Measured`, `LastScan`                       | structs                     | The last complete scan: `taken_at`, `items` and one `Measured { id, size, files, unreadable }` per item. `LastScan` adds `stale`, true past 24 hours or when `taken_at` is in the future ([ADR 0044](adr/0044-show-the-last-scan-on-launch.md)).                                    |
 | `ScanEvent`                                              | enum                        | `Progress`, `Measured`, `Finished`. Streams sizes to the UI.                                                                                                                                                                                                                        |
 | `Locate`                                                 | struct                      | A command that prints where a tool keeps its cache, and an optional subfolder of that path.                                                                                                                                                                                         |
 | `Plan`, `PlanStep`, `StepAction`, `LeftOut`, `PlanError` | structs and enums           | What a cleanup would do ([ADR 0007](adr/0007-safe-action-path.md)). `StepAction` is `Delete`, `RunTool { command, executable, locate }`, `RemoveWorktree { repo, backup }`, `PruneWorktree { repo }` or `Docker { command, executable }`. `PlanStep` has an `identity` and `notes`. |
@@ -282,46 +284,47 @@ classDiagram
 
 ### Tauri commands
 
-All ten commands live in `src-tauri/src/lib.rs`. `rg -n '#\[tauri::command' src-tauri/src` lists them. The first seven call into the core and return its result. The last three call the updater in `src-tauri/src/updates/` ([ADR 0039](adr/0039-update-in-place-from-github-releases.md)). Tauri state holds the `Registry`, `LatestScan`, the number of the newest scan, `Cleanups`, the lock an update waits on while a cleanup runs, and `Updates`, the update state.
+All eleven commands live in `src-tauri/src/lib.rs`. `rg -n '#\[tauri::command' src-tauri/src` lists them. The first eight call into the core and return its result. The last three call the updater in `src-tauri/src/updates/` ([ADR 0039](adr/0039-update-in-place-from-github-releases.md)). Tauri state holds the `Registry`, `LatestScan`, the number of the newest scan, `Cleanups`, the lock an update waits on while a cleanup runs, and `Updates`, the update state.
 
-| Command                   | Core call                                                                                                                                             | Thread                          |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| `list_items`              | `Registry::discover`, which searches home and lists Docker on a second thread, or waits for a search that is already running. Then `Registry::items`. | async, off the main thread      |
-| `inspect_items`           | `Registry::inspect`                                                                                                                                   | async                           |
-| `measure_items(on_event)` | `scan` on `Registry::items`, events through `Channel<ScanEvent>`. Stops when a newer scan starts or the channel closes.                               | its own thread, returns at once |
-| `reveal_item(id)`         | `Registry::find`, then `tauri_plugin_opener::reveal_item_in_dir` if the item offers `Reveal`                                                          | main                            |
-| `start_engine(id)`        | `Registry::start`, which runs the item's `Start` command, waits for Docker, then waits for a search that is already running                           | async                           |
-| `plan_actions(ids)`       | `plan`, which asks `Registry::removals` about worktrees and Docker items                                                                              | async                           |
-| `execute_plan(steps)`     | `execute` with a `Vec<Approved>`, holding a read guard of `Cleanups` while it runs. `CleanupRefused` while an update installs                         | async                           |
-| `get_update`              | `updates::snapshot`: the `UpdateState` and the running version                                                                                        | async                           |
-| `check_for_update`        | `updates::check`, which checks the feed on Tauri's async runtime                                                                                      | async, returns at once          |
-| `install_update`          | `updates::install`, which downloads, waits for `Cleanups`, installs and restarts                                                                      | async, returns at once          |
+| Command                   | Core call                                                                                                                                                                                                          | Thread                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- |
+| `list_items`              | `Registry::discover`, which searches home and lists Docker on a second thread, or waits for a search that is already running. Then `Registry::items`.                                                              | async, off the main thread      |
+| `last_scan`               | `Registry::last_scan`: the snapshot that `Registry::restore` read on launch or the last scan since, and whether it is stale                                                                                        | async                           |
+| `inspect_items`           | `Registry::inspect`                                                                                                                                                                                                | async                           |
+| `measure_items(on_event)` | `Registry::scan`, which calls `scan` on `Registry::items` and keeps a scan that finishes before it sends `finished`. Events go through `Channel<ScanEvent>`. Stops when a newer scan starts or the channel closes. | its own thread, returns at once |
+| `reveal_item(id)`         | `Registry::find`, then `tauri_plugin_opener::reveal_item_in_dir` if the item offers `Reveal`                                                                                                                       | main                            |
+| `start_engine(id)`        | `Registry::start`, which runs the item's `Start` command, waits for Docker, then waits for a search that is already running                                                                                        | async                           |
+| `plan_actions(ids)`       | `plan`, which asks `Registry::removals` about worktrees and Docker items                                                                                                                                           | async                           |
+| `execute_plan(steps)`     | `execute` with a `Vec<Approved>`, holding a read guard of `Cleanups` while it runs. `CleanupRefused` while an update installs                                                                                      | async                           |
+| `get_update`              | `updates::snapshot`: the `UpdateState` and the running version                                                                                                                                                     | async                           |
+| `check_for_update`        | `updates::check`, which checks the feed on Tauri's async runtime                                                                                                                                                   | async, returns at once          |
+| `install_update`          | `updates::install`, which downloads, waits for `Cleanups`, installs and restarts                                                                                                                                   | async, returns at once          |
 
 One typed event goes from Rust to the page: `UpdateChanged`, with the new `UpdateState`, through `tauri-specta`'s `collect_events!`. The app checks for an update when it starts and when its window gains focus ten minutes after the last check.
 
 ### React side
 
-| File                                                            | What it does                                                                                                                                                                                                        |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.tsx`                                                  | Mounts `App` and follows the system's light or dark appearance.                                                                                                                                                     |
-| `src/bindings.ts`                                               | Generated by `tauri-specta`. The command wrappers and every type the UI sees.                                                                                                                                       |
-| `src/hooks/use-scan.ts`                                         | `useScan`: a reducer over items, measurements and an `error`. `rescan` lists items, starts the inspection, and streams sizes. It numbers each rescan and drops results and events from a scan a newer one replaced. |
-| `src/hooks/use-update.ts`                                       | `useUpdate`: follows `events.updateChanged`, then asks `getUpdate`, and offers `check` and `install`. Tracks whether a check the user asked for found Reclaim up to date.                                           |
-| `src/hooks/use-mobile.ts`                                       | `useIsMobile`, which the shadcn sidebar uses.                                                                                                                                                                       |
-| `src/lib/items.ts`                                              | Generic helpers on items: `parentsOf`, `outermost` for sums ([ADR 0018](adr/0018-item-nesting.md)), `cleanable` (any action but `reveal` and `start`), `tree` for nested rows, and `groups`.                        |
-| `src/lib/format.ts`                                             | Bytes, dates, ages, counts and facts as text.                                                                                                                                                                       |
-| `src/lib/update.ts`                                             | `updateButtonView`, `updateTooltip` and `downloadProgress`: what the update button shows in each state.                                                                                                             |
-| `src/lib/utils.ts`                                              | `cn`, which joins class names, for the shadcn components.                                                                                                                                                           |
-| `src/App.tsx`                                                   | The shell: sidebar, current view, selection, details sheet and plan dialog. The header shows **The scan stopped** with the error when a scan fails.                                                                 |
-| `src/components/app-sidebar.tsx`                                | Overview and one entry per section, with sizes, and the update button in the footer.                                                                                                                                |
-| `src/components/update-button.tsx`                              | The update icon: a tooltip with the last check, or a popover with release notes, download progress, **Update and restart** and **Try again**. Hidden when the copy cannot update itself.                            |
-| `src/components/overview.tsx`                                   | Totals across every item, and the biggest items.                                                                                                                                                                    |
-| `src/components/section-view.tsx`                               | One section: kind cards, the **Unchanged for at least** filter, and one tree per group.                                                                                                                             |
-| `src/components/items-table.tsx`                                | The tree of rows with kind, size, risk, verdict, last change and a key fact.                                                                                                                                        |
-| `src/components/item-details.tsx`                               | Every fact, the verdict's checks, **Show in Finder**, **Clean**, **Start** for a stopped Docker engine, and the reason of an `Unavailable` action under **Reclaim cannot clean this**.                              |
-| `src/components/selection-tray.tsx`                             | The selection count and size, **Clear**, and **Review plan**.                                                                                                                                                       |
-| `src/components/plan-dialog.tsx`                                | Plan, confirm and outcome, as a small state machine. It lists each step's notes under **Before you clean**, sends back each step's identity and notes, and shows each backup with its restore command.              |
-| `src/components/verdict.tsx`, `risk-badge.tsx`, `size-cell.tsx` | Small display pieces. `size-cell.tsx` shows **Unreadable** for a size Reclaim could not read.                                                                                                                       |
+| File                                                            | What it does                                                                                                                                                                                                                                                                                                                                     |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/main.tsx`                                                  | Mounts `App` and follows the system's light or dark appearance.                                                                                                                                                                                                                                                                                  |
+| `src/bindings.ts`                                               | Generated by `tauri-specta`. The command wrappers and every type the UI sees.                                                                                                                                                                                                                                                                    |
+| `src/hooks/use-scan.ts`                                         | `useScan`: a reducer over items, measurements, an `error` and `scannedAt`. On launch it shows the last scan, then rescans when it is stale or missing, or else only starts the inspection. `rescan` lists items, starts the inspection, and streams sizes. It numbers each rescan and drops results and events from a scan a newer one replaced. |
+| `src/hooks/use-update.ts`                                       | `useUpdate`: follows `events.updateChanged`, then asks `getUpdate`, and offers `check` and `install`. Tracks whether a check the user asked for found Reclaim up to date.                                                                                                                                                                        |
+| `src/hooks/use-mobile.ts`                                       | `useIsMobile`, which the shadcn sidebar uses.                                                                                                                                                                                                                                                                                                    |
+| `src/lib/items.ts`                                              | Generic helpers on items: `parentsOf`, `outermost` for sums ([ADR 0018](adr/0018-item-nesting.md)), `cleanable` (any action but `reveal` and `start`), `tree` for nested rows, and `groups`.                                                                                                                                                     |
+| `src/lib/format.ts`                                             | Bytes, dates, ages, counts and facts as text.                                                                                                                                                                                                                                                                                                    |
+| `src/lib/update.ts`                                             | `updateButtonView`, `updateTooltip` and `downloadProgress`: what the update button shows in each state.                                                                                                                                                                                                                                          |
+| `src/lib/utils.ts`                                              | `cn`, which joins class names, for the shadcn components.                                                                                                                                                                                                                                                                                        |
+| `src/App.tsx`                                                   | The shell: sidebar, current view, selection, details sheet and plan dialog. The header shows the item count and how long ago the scan ran, kept current by `ScannedAge`, or **The scan stopped** with the error when a scan fails.                                                                                                               |
+| `src/components/app-sidebar.tsx`                                | Overview and one entry per section, with sizes, and the update button in the footer.                                                                                                                                                                                                                                                             |
+| `src/components/update-button.tsx`                              | The update icon: a tooltip with the last check, or a popover with release notes, download progress, **Update and restart** and **Try again**. Hidden when the copy cannot update itself.                                                                                                                                                         |
+| `src/components/overview.tsx`                                   | Totals across every item, and the biggest items.                                                                                                                                                                                                                                                                                                 |
+| `src/components/section-view.tsx`                               | One section: kind cards, the **Unchanged for at least** filter, and one tree per group.                                                                                                                                                                                                                                                          |
+| `src/components/items-table.tsx`                                | The tree of rows with kind, size, risk, verdict, last change and a key fact.                                                                                                                                                                                                                                                                     |
+| `src/components/item-details.tsx`                               | Every fact, the verdict's checks, **Show in Finder**, **Clean**, **Start** for a stopped Docker engine, and the reason of an `Unavailable` action under **Reclaim cannot clean this**.                                                                                                                                                           |
+| `src/components/selection-tray.tsx`                             | The selection count and size, **Clear**, and **Review plan**.                                                                                                                                                                                                                                                                                    |
+| `src/components/plan-dialog.tsx`                                | Plan, confirm and outcome, as a small state machine. It lists each step's notes under **Before you clean**, sends back each step's identity and notes, and shows each backup with its restore command.                                                                                                                                           |
+| `src/components/verdict.tsx`, `risk-badge.tsx`, `size-cell.tsx` | Small display pieces. `size-cell.tsx` shows **Unreadable** for a size Reclaim could not read.                                                                                                                                                                                                                                                    |
 
 No React file branches on an item's kind. The current section view is `items.filter((item) => item.section === view)` in `src/App.tsx`.
 
@@ -336,6 +339,15 @@ sequenceDiagram
     participant Disc as Discovery
     participant Dock as Docker
     participant Sys as Disk and programs
+
+    Note over Cmd,Reg: run() calls restore(), which puts last-scan.json back into discovered and in_docker
+    UI->>Cmd: lastScan()
+    Cmd-->>UI: the snapshot and whether it is stale
+    alt A snapshot younger than a day
+        UI->>UI: show its items and sizes, then only inspectItems()
+    else Stale or missing
+        UI->>Cmd: listItems(), then inspect and measure as below
+    end
 
     UI->>Cmd: listItems()
     Cmd->>Reg: discover(), or wait for a search already running
@@ -373,7 +385,9 @@ sequenceDiagram
         Cmd->>Cmd: store this scan's number in LatestScan, start a thread, return
         Cmd-->>UI: ScanEvent measured for each item with a known size
         Cmd->>Sys: measure each other item with jwalk, one at a time
-        Cmd-->>UI: ScanEvent progress, measured, finished
+        Cmd-->>UI: ScanEvent progress, measured
+        Cmd->>Sys: write last-scan.json.tmp, rename it to last-scan.json
+        Cmd-->>UI: ScanEvent finished
     end
 
     opt A stopped engine, on Start
@@ -413,6 +427,10 @@ sequenceDiagram
 
 `measure_items` stores a new number in `LatestScan` and returns at once. Its thread calls `scan` with a callback that returns `ControlFlow::Break` when `LatestScan` holds a newer number or when the channel to the page is closed. `scan` and `measure` stop at the first `Break` and send nothing more, not even `Finished`. The walk checks between entries, so a folder that is slow to read delays the stop. One last event of an old scan can still reach the page, so `useScan` numbers its rescans too and drops what a replaced scan sends. See [ADR 0037](adr/0037-only-the-newest-scan-runs.md).
 
+### The last scan is kept
+
+`Registry::scan` collects each `Measured` event. When `scan` reaches the end, it writes the items and sizes to `last-scan.json` in `Platform::data_dir`, through a `.tmp` file and `rename`, and keeps them in memory, before it sends `Finished`. A scan that stops early keeps nothing. On launch, `Registry::restore` reads the file, if this version wrote it, and puts its found items and Docker items back, so `find` works on them before any search. The page shows them with their age, and scans again only when the snapshot is more than 24 hours old. Verdicts are not kept, so the page always asks for them again. See [ADR 0044](adr/0044-show-the-last-scan-on-launch.md).
+
 ### A plan is made again before it runs
 
 `execute_plan` never trusts a plan from the page. It takes only an `Approved { id, identity, notes }` for each step and plans again from the ids. An item that turned high risk since the review is left out, because a plan never cleans a high-risk item together with others.
@@ -429,7 +447,7 @@ Every other step checks the folder again: no shared folder, no other volume moun
 
 ### Freed space and history
 
-`statfs` reads the free space on the step's volume before and after the step, and the growth is what the step freed. The volume is the folder's parent, the repo for a worktree record without a folder, or the home folder for a Docker step. Each step that reaches the checks appends one JSON line to `history.jsonl` in `Platform::data_dir`, with the time, the step, its result and its backup. When the history file cannot be opened or written, every remaining step is skipped.
+`statfs` reads the free space on the step's volume before and after the step, and the growth is what the step freed. The volume is the folder's parent, the repo for a worktree record without a folder, or the home folder for a Docker step. Each step that reaches the checks appends one JSON line to `history.jsonl` in `Platform::data_dir`, the folder that also holds `last-scan.json`, with the time, the step, its result and its backup. When the history file cannot be opened or written, every remaining step is skipped.
 
 ## No inheritance: traits and composition
 
