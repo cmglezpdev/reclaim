@@ -123,6 +123,7 @@ function nextScan(latest: { current: number }) {
 }
 
 function inspect(dispatch: Dispatch<ScanAction>, isLatest: () => boolean) {
+  // A failed check leaves the items without verdicts.
   commands
     .inspectItems()
     .then((inspected) => {
