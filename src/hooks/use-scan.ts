@@ -27,9 +27,7 @@ type ScanState = {
   items: Item[];
   measurements: Measurements;
   scanning: boolean;
-  /** True until the engine has listed the items, which includes the search for projects. */
   listing: boolean;
-  /** Why the last scan stopped early, or null. */
   error: string | null;
   scannedAt: Timestamp | null;
 };
@@ -132,7 +130,6 @@ function nextScan(latest: { current: number }) {
 }
 
 function inspect(dispatch: Dispatch<ScanAction>, isLatest: () => boolean) {
-  // A failed check leaves the items without verdicts.
   commands
     .inspectItems()
     .then((inspected) => {
@@ -141,13 +138,6 @@ function inspect(dispatch: Dispatch<ScanAction>, isLatest: () => boolean) {
     .catch(() => {});
 }
 
-/**
- * Lists every item, then measures it live and checks what the engine
- * checks in the background. On mount it shows the last scan the engine
- * kept, and scans again only without one or when it is from an earlier
- * day, also when the window comes back into focus on a new day; `rescan`
- * scans again, and a newer scan replaces one still running.
- */
 export function useScan() {
   const [state, dispatch] = useReducer(reduce, {
     items: [],
@@ -158,11 +148,10 @@ export function useScan() {
     scannedAt: null,
   });
 
-  // Numbers each rescan. A scan that a newer one replaced may still send
-  // events for a moment; they are dropped so they cannot mix with the new ones.
+  // A scan that a newer one replaced may still send events for a moment;
+  // they are dropped so they cannot mix with the new ones.
   const latestScan = useRef(0);
 
-  // Never rejects: a failure ends the scan and lands in `error`, so Rescan works again.
   const rescan = useCallback(async () => {
     const isLatest = nextScan(latestScan);
     dispatch({ type: "requested" });
@@ -196,8 +185,7 @@ export function useScan() {
   }, [rescan]);
 
   // Reclaim left open overnight scans again when the user comes back to it
-  // on a new day, as a launch would. A check still waiting when a scan
-  // starts is dropped, so it never replaces that scan.
+  // on a new day, as a launch would.
   useEffect(() => {
     if (state.scanning) return;
     let waiting = true;
@@ -224,7 +212,6 @@ export function useScan() {
     };
   }, [state.scanning, rescan]);
 
-  /** Shows the icon the user picked for an item, as `commands.setIcon` returned it. */
   const changeIcon = useCallback((id: ItemId, icon: IconSource | null) => {
     dispatch({ type: "iconChanged", id, icon });
   }, []);
@@ -232,7 +219,6 @@ export function useScan() {
   return { ...state, rescan, changeIcon };
 }
 
-/** The size known so far, while measuring or once done. */
 export function knownSize(measurement: Measurement | undefined) {
   return measurement && measurement.status !== "pending" ? measurement.size : 0;
 }

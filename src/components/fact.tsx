@@ -5,7 +5,6 @@ import { factIcon, type Glyph } from "@/lib/icons";
 
 type Part = { text: string; icon: Glyph | undefined };
 
-/** A fact as icons and words: which icon stands for its label, and its value in parts. */
 function shown(fact: Fact) {
   const style = factIcon(fact);
   const value = formatFact(fact);
@@ -13,21 +12,15 @@ function shown(fact: Fact) {
     (text) => ({ text, icon: style?.part?.(text) }),
   );
   return {
-    /** The icon for the label, and whether it replaces the label's words. */
     label: style && {
       icon: style.valueIcon?.(value) ?? style.icon,
       iconOnly: style.iconOnly,
     },
     parts,
-    /** Every part has a brand, so the parts say what the label says. */
     named: parts.every((part) => part.icon),
   };
 }
 
-/**
- * The value's parts: brands as icons, the rest as text. On one line the
- * brands' words show on hover and the text is cut to fit.
- */
 function Parts({ parts, oneLine }: { parts: Part[]; oneLine: boolean }) {
   const runs: ({ text: string; icon: Glyph } | string)[] = [];
   for (const part of parts) {
@@ -56,7 +49,6 @@ function Parts({ parts, oneLine }: { parts: Part[]; oneLine: boolean }) {
   });
 }
 
-/** A fact's label: its icon, with its words unless the icon says them. */
 export function FactLabel({ fact }: { fact: Fact }) {
   const { label } = shown(fact);
   if (!label) return fact.label;
@@ -69,7 +61,6 @@ export function FactLabel({ fact }: { fact: Fact }) {
   );
 }
 
-/** A fact's value, with the brands it names, such as a repo's languages. */
 export function FactValue({ fact }: { fact: Fact }) {
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
@@ -78,10 +69,6 @@ export function FactValue({ fact }: { fact: Fact }) {
   );
 }
 
-/**
- * A fact on one line, for the table: brands alone when they say it all,
- * such as a repo's languages; else the label before the value.
- */
 export function FactInline({ fact }: { fact: Fact }) {
   const { label, parts, named } = shown(fact);
   return (

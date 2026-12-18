@@ -16,19 +16,14 @@ use crate::{
     ActionKind, Bytes, Fact, FactValue, Item, ItemId, Platform, Risk, Section, ToolCommand,
 };
 
-/// The engines that ship inside the binary.
 const BUILTIN: &str = include_str!("../catalog/docker.toml");
 
-/// The longest `docker` may take to answer a quick question.
 const ASK_TIME_LIMIT: Duration = Duration::from_secs(10);
-/// The longest `docker system df` may take: it adds up every volume.
+/// `docker system df` adds up every volume, so it may take longer.
 const LIST_TIME_LIMIT: Duration = Duration::from_secs(60);
-/// The longest an engine's start command may run.
 const START_TIME_LIMIT: Duration = Duration::from_secs(120);
-/// How long Reclaim waits for Docker to answer after it started the engine.
 const ANSWER_WAIT: Duration = Duration::from_secs(90);
 
-/// What Docker prints for a repository or tag an image does not have.
 const NONE: &str = "<none>";
 const NO_DOCKER: &str = "Reclaim did not find docker in your PATH.";
 const FREED_IN_VM: &str = "Docker frees it inside its VM disk. Your Mac gets the space back \
@@ -40,28 +35,20 @@ struct CatalogFile {
     engine: Vec<Engine>,
 }
 
-/// One `[[engine]]` of the catalog. `catalog/docker.toml` documents each field.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Engine {
     name: String,
     socket: String,
-    /// The VM's disk file by platform id, such as `macos`.
     #[serde(default)]
     disk: HashMap<String, String>,
     start: ToolCommand,
 }
 
-/// Docker engines that keep their data in a VM disk on this computer, and
-/// what the current one holds.
-///
-/// It asks the `docker` command, which takes seconds, so the registry lists
-/// it once per search instead of on every lookup.
 pub struct Docker {
     engines: Vec<Engine>,
 }
 
-/// The kinds of the things Docker holds, which [`Docker::cleanings`] plans.
 const OBJECT_KINDS: &[&str] = &[
     "docker-image",
     "docker-dangling-image",
@@ -70,34 +57,24 @@ const OBJECT_KINDS: &[&str] = &[
     "docker-build-cache",
 ];
 
-/// The engine a plan removes from, as Docker named it just now.
 struct Now {
-    /// Where `docker` is.
     docker: PathBuf,
-    /// The engine's socket, which every command names.
     host: String,
-    /// The engine's name in the catalog.
     engine: String,
 }
 
-/// One thing Docker holds that Reclaim can show and may remove.
 struct Object {
     item: Item,
-    /// What follows `docker --host <engine>` in the command that removes it.
     args: Vec<String>,
-    /// Its name, if it is a volume: a volume made again under the same name
-    /// is told apart by when Docker made it.
+    /// A volume made again under the same name is told apart by when Docker made it.
     volume: Option<String>,
-    /// Why it cannot be removed now, if it cannot.
     blocker: Option<&'static str>,
-    /// What it is now, so a step skips it when it changed since the review.
+    /// A step skips it when it changed since the review.
     identity: Option<String>,
-    /// What the user should know before it goes.
     notes: Vec<String>,
 }
 
-/// What `docker system df --verbose --format json` prints. Docker writes
-/// every value as text, sizes too, such as `1.289GB`.
+/// Docker writes every value as text, sizes too, such as `1.289GB`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct DiskUsage {
@@ -109,14 +86,11 @@ struct DiskUsage {
     volumes: Vec<Volume>,
     #[serde(default, deserialize_with = "list")]
     build_cache: Vec<CacheRecord>,
-    /// Every name of every image, from `docker image ls`: `system df` gives
-    /// each image only its first tag.
+    /// `system df` gives each image only its first tag.
     #[serde(skip)]
     names: Vec<ImageName>,
 }
 
-/// One line of `docker image ls --format json`: one tag of an image, or its
-/// repository alone when it was pulled by digest.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct ImageName {
@@ -133,10 +107,8 @@ struct Image {
     id: String,
     repository: String,
     tag: String,
-    /// How many containers use it, stopped ones too.
     containers: String,
     size: String,
-    /// What only this image holds: what removing it frees.
     unique_size: String,
     created_since: String,
 }
@@ -150,7 +122,6 @@ struct Container {
     image: String,
     state: String,
     status: String,
-    /// What the container wrote on top of its image.
     size: String,
     labels: String,
 }
@@ -159,7 +130,6 @@ struct Container {
 #[serde(rename_all = "PascalCase")]
 struct Volume {
     name: String,
-    /// How many containers use it, stopped ones too.
     links: String,
     size: String,
     labels: String,
@@ -174,7 +144,7 @@ struct CacheRecord {
     shared: String,
 }
 
-/// Reads a list that Docker may write as `null` when it is empty.
+/// Docker may write an empty list as `null`.
 fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Vec<T>, D::Error> {
@@ -182,12 +152,10 @@ fn list<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
 }
 
 impl Docker {
-    /// The engines built into Reclaim.
     pub fn builtin() -> Self {
         Self::parse(BUILTIN).expect("a test checks the built-in engines")
     }
 
-    /// No engines, so it lists nothing and never runs `docker`.
     pub fn none() -> Self {
         Self {
             engines: Vec::new(),
@@ -201,9 +169,6 @@ impl Docker {
         })
     }
 
-    /// The VM disk of each engine found on this computer, and what the
-    /// current engine holds when it answers.
-    ///
     /// Never starts an engine: it only asks `docker`, which fails at once
     /// when its engine is stopped.
     pub(crate) fn list(&self, platform: &dyn Platform) -> Vec<Item> {
@@ -257,8 +222,6 @@ impl Docker {
         items
     }
 
-    /// How to remove each Docker item among `items` right now, from what
-    /// Docker says now, or why Reclaim keeps it. Other items are not in the map.
     pub(crate) fn cleanings(
         &self,
         platform: &dyn Platform,
@@ -293,7 +256,6 @@ impl Docker {
             .collect()
     }
 
-    /// What the current engine holds now.
     fn objects_now(&self, platform: &dyn Platform) -> Result<(Now, Vec<Object>), String> {
         let docker = command(&["docker"]).find(platform).ok_or(NO_DOCKER)?;
         let (engine, host) = self
@@ -313,8 +275,6 @@ impl Docker {
         Ok((now, objects(usage, &disk)))
     }
 
-    /// The engine that the current `docker` context talks to, if Reclaim
-    /// knows it, with the context's host, such as `unix:///…/docker.sock`.
     fn current(&self, docker: &Path, platform: &dyn Platform) -> Option<(&Engine, String)> {
         let printed = command(&[
             "docker",
@@ -348,8 +308,7 @@ impl Docker {
 }
 
 impl Docker {
-    /// The command that starts the engine whose VM disk is at `disk`, from
-    /// the built-in engine catalog, never from an item.
+    /// From the built-in engine catalog, never from an item.
     pub(crate) fn start_command(
         &self,
         platform: &dyn Platform,
@@ -368,7 +327,6 @@ impl Engine {
     }
 }
 
-/// Starts an engine with `start`, then waits until Docker answers.
 pub(crate) fn start(platform: &dyn Platform, start: &ToolCommand) -> Result<(), String> {
     let executable = start
         .find(platform)
@@ -388,19 +346,15 @@ pub(crate) fn start(platform: &dyn Platform, start: &ToolCommand) -> Result<(), 
     Ok(())
 }
 
-/// Whether the engine of the current context answers.
 fn answers(docker: &Path, platform: &dyn Platform) -> bool {
     command(&["docker", "version", "--format", "{{.Server.Version}}"])
         .run(docker, platform, ASK_TIME_LIMIT)
         .is_ok()
 }
 
-/// Whether an engine answers, and what it holds when it does.
 enum Status {
     Running(DiskUsage),
-    /// It is the current engine and does not answer; Docker said why.
     Stopped(String),
-    /// It answers, but Reclaim could not list what it holds, for this reason.
     Unreadable(String),
     NotCurrent,
     NoDocker,
@@ -414,7 +368,6 @@ fn usage(docker: &Path, host: &str, platform: &dyn Platform) -> Result<DiskUsage
     )?;
     let mut usage: DiskUsage = serde_json::from_slice(&printed)
         .map_err(|error| format!("Reclaim could not read what Docker said: {error}"))?;
-    // Without them each image keeps the one name `system df` gives it.
     usage.names = on_host(host, &["image", "ls", "--no-trunc", "--format", "json"])
         .run(docker, platform, ASK_TIME_LIMIT)
         .map(|printed| {
@@ -475,7 +428,6 @@ fn vm_disk(engine: &Engine, disk: &Path, size: Option<Bytes>, status: &Status) -
     }
 }
 
-/// Everything in `usage` as objects whose bytes are in the VM disk at `disk`.
 fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
     let names = usage.names;
     let images = usage.images.into_iter().map(|image| {
@@ -489,7 +441,6 @@ fn objects(usage: DiskUsage, disk: &Path) -> Vec<Object> {
             .into_iter()
             .chain(names.iter().map(|name| name.repository.as_str()))
             .find(|repository| *repository != NONE);
-        // No repository names it: a build left it behind.
         let dangling = repository.is_none();
         // Pulled by digest, or its tag moved to a newer image: it has a
         // repository but no tag to name it by.
@@ -676,8 +627,8 @@ impl Object {
         }
     }
 
-    /// How to remove it from the engine at `now`: its command names that
-    /// engine's socket, so switching the Docker context cannot redirect it.
+    /// The command names the engine's socket, so switching the Docker context
+    /// cannot redirect it.
     fn cleaning(&self, now: &Now, platform: &dyn Platform) -> Result<Cleaning, String> {
         if let Some(blocker) = self.blocker {
             return Err(blocker.to_owned());
@@ -710,9 +661,7 @@ impl Object {
     }
 }
 
-/// The words that remove the image with this id and these tags. Removing
-/// one of several tags only untags the image, so every tag goes; with one
-/// tag or none, the id names it.
+/// Removing one of several tags only untags the image, so every tag goes.
 fn remove_image<'a>(id: &'a str, tags: &'a [String]) -> Vec<&'a str> {
     let mut words = vec!["image", "rm"];
     match tags {
@@ -722,7 +671,6 @@ fn remove_image<'a>(id: &'a str, tags: &'a [String]) -> Vec<&'a str> {
     words
 }
 
-/// Only an object no container uses, as far as Docker can tell, may go.
 fn unused(users: &str) -> Option<&'static str> {
     match users.parse::<u64>() {
         Ok(0) => None,
@@ -745,28 +693,23 @@ fn project(labels: &str) -> Option<Fact> {
     label(labels, "com.docker.compose.project").map(|name| text("Compose project", name))
 }
 
-/// The value of `key` in Docker's `key=value,key=value` labels.
 fn label<'a>(labels: &'a str, key: &str) -> Option<&'a str> {
     labels
         .split(',')
         .find_map(|pair| pair.strip_prefix(key)?.strip_prefix('='))
 }
 
-/// A Docker id without its `sha256:` prefix, cut to 12 characters as Docker shows it.
 fn short(id: &str) -> &str {
     let id = id.strip_prefix("sha256:").unwrap_or(id);
     &id[..id.len().min(12)]
 }
 
-/// A size as Docker prints it, such as `1.289GB` or `774B`, in bytes. Docker rounds to 4 digits and uses decimal
-/// units. A size Docker could not tell counts as nothing.
+/// Docker rounds sizes to 4 digits and uses decimal units.
 fn size_of(text: &str) -> Bytes {
     parse_size(text).unwrap_or_default()
 }
 
 fn parse_size(text: &str) -> Option<Bytes> {
-    // Longest units first, so `kB` is not read as `B`. The number may have
-    // an exponent, as Go's `%g` prints `1e+03` for 999.7 at 3 digits.
     let (power, number) = [
         (1, "kB"),
         (2, "MB"),
@@ -796,8 +739,6 @@ fn bytes(label: &str, size: &str) -> Fact {
     }
 }
 
-/// `docker` with `args`, talking to the engine at `host` whatever the
-/// current context is.
 fn on_host(host: &str, args: &[&str]) -> ToolCommand {
     command(&[&["docker", "--host", host][..], args].concat())
 }
@@ -837,10 +778,6 @@ mod tests {
         start = ["open", "-a", "Docker"]
     "#;
 
-    /// A `docker` that answers from files in the fake home: `df.json` is
-    /// what Docker holds, `stopped` makes the engine not answer, `host`
-    /// replaces the context's socket, and every other command is written to
-    /// `ran` instead of running.
     const FAKE_DOCKER: &str = r#"
         if [ "$1" = "--host" ]; then shift 2; fi
         case "$1 $2" in
@@ -896,8 +833,6 @@ mod tests {
         ]
     }"#;
 
-    /// A fake Mac with OrbStack, its 300-byte VM disk sparse to 50 MB, and
-    /// the fake `docker` and `orb`.
     fn mac(df: &str) -> FakePlatform {
         let platform = FakePlatform::new();
         fs::create_dir_all(platform.root.join("vm")).unwrap();
@@ -931,7 +866,6 @@ mod tests {
         ItemId::named(kind, key)
     }
 
-    /// An item's kind, name, size, group and whether it can be removed.
     type Row<'a> = (&'a str, &'a str, Option<Bytes>, Option<&'a str>, bool);
 
     #[test]
@@ -1313,7 +1247,6 @@ mod tests {
         assert_eq!(pinned.risk, Risk::Medium);
     }
 
-    /// The plan for `ids`, approved as the user saw it.
     fn approve(plan: &crate::Plan) -> Vec<Approved> {
         plan.steps
             .iter()
@@ -1417,7 +1350,6 @@ mod tests {
         )
         .unwrap();
 
-        // The container runs again and writes while the prune runs.
         fs::write(
             home.join("after-prune"),
             DF.replace(r#""Size": "155MB""#, r#""Size": "2.1GB""#),

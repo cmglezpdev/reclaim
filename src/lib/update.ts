@@ -1,7 +1,6 @@
 import type { UpdateState } from "@/bindings";
 import { formatBytes } from "@/lib/format";
 
-/** What the update button looks like and does in each state. */
 export function updateButtonView(state: UpdateState) {
   return {
     hidden: state.kind === "unsupported",
@@ -12,7 +11,6 @@ export function updateButtonView(state: UpdateState) {
         : "release" in state
           ? ("update" as const)
           : null,
-    // Rust ignores a check while a release is known, so it is not lost.
     canCheck:
       state.kind === "idle" ||
       (state.kind === "error" && state.retry.kind === "check"),
@@ -20,10 +18,6 @@ export function updateButtonView(state: UpdateState) {
   };
 }
 
-/**
- * The tooltip of the button when there is no popover. `confirmed` is true
- * right after a check the user asked for found nothing.
- */
 export function updateTooltip(
   state: UpdateState,
   version: string,
@@ -45,7 +39,6 @@ export function updateTooltip(
   return `Check for updates · Checked ${ago}`;
 }
 
-/** The bar and label of a download, or no bar when its size is unknown. */
 export function downloadProgress(
   received: number,
   total: number | null | undefined,

@@ -3,10 +3,6 @@ import { Spinner } from "@/components/ui/spinner";
 import type { Measurement } from "@/hooks/use-scan";
 import { formatBytes } from "@/lib/format";
 
-/**
- * A size as far as it is known: a placeholder, a live count or the final
- * size, or "Unreadable" when Reclaim could read nothing of it.
- */
 export function SizeCell({
   measurement,
 }: {

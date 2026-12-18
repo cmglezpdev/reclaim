@@ -11,10 +11,6 @@ use specta::Type;
 
 use crate::{Platform, process};
 
-/// A command-line tool and its arguments, such as `npm cache clean --force`.
-///
-/// It names the program, never a path: Reclaim finds it in the user's `PATH`.
-/// Commands run directly, never through a shell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 pub struct ToolCommand(Vec<String>);
 
@@ -50,10 +46,8 @@ impl ToolCommand {
         &self.0[0]
     }
 
-    /// The program's executable in the user's `PATH`, if it is installed.
-    ///
-    /// Only absolute folders count: a relative one, such as `.` or
-    /// `node_modules/.bin`, would point into whatever folder Reclaim started in.
+    /// A relative `PATH` folder, such as `.` or `node_modules/.bin`, would point
+    /// into whatever folder Reclaim started in.
     pub(crate) fn find(&self, platform: &dyn Platform) -> Option<PathBuf> {
         let path = platform.user_env().get(std::ffi::OsStr::new("PATH"))?;
         env::split_paths(path)
@@ -62,11 +56,6 @@ impl ToolCommand {
             .find(|candidate| is_executable(candidate))
     }
 
-    /// Runs `executable` with this command's arguments and the user's
-    /// environment, from `/` so no project's settings apply. Corepack and Go
-    /// may not download a tool to run it.
-    ///
-    /// Returns what it printed, or why it failed.
     pub(crate) fn run(
         &self,
         executable: &Path,
@@ -87,8 +76,7 @@ impl ToolCommand {
     }
 }
 
-/// A command for `executable` with the user's environment, run from `/` so no
-/// project's settings apply.
+/// Runs from `/` so no project's settings apply.
 pub(crate) fn user_command(executable: &Path, platform: &dyn Platform) -> Command {
     let mut command = Command::new(executable);
     command
@@ -107,7 +95,6 @@ fn is_executable(path: &Path) -> bool {
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
-/// The last `max` bytes of `text`, cut at a character boundary.
 pub(crate) fn tail(text: &str, max: usize) -> &str {
     let mut start = text.len().saturating_sub(max);
     while !text.is_char_boundary(start) {

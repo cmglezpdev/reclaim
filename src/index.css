@@ -66,8 +66,7 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  /* The dataviz skill's status colors, for what can go and what needs a
-     look. They pair with a label everywhere, never color alone. */
+  /* Status colors pair with a label everywhere, never color alone. */
   --safe: #0aac23;
   --warning: #fbb315;
   --radius: 0.625rem;

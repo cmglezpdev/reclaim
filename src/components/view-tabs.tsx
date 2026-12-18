@@ -29,7 +29,6 @@ const viewIcons: Record<View, Glyph> = {
 
 const views: View[] = ["overview", "caches", "projects", "worktrees", "docker"];
 
-/** One tab per view, each section with its size once the window is wide. */
 export function ViewTabs({
   sectionSizes,
 }: {

@@ -179,10 +179,8 @@ import {
 import type { Fact, Item } from "@/bindings";
 import { cn } from "@/lib/utils";
 
-/** An icon: a lucide icon, or a brand from simple-icons drawn by `brand`. */
 export type Glyph = ComponentType<{ className?: string }>;
 
-/** WCAG relative luminance of a `RRGGBB` color. */
 function luminance(hex: string) {
   const [r, g, b] = [0, 2, 4].map((at) => {
     const channel = parseInt(hex.slice(at, at + 2), 16) / 255;
@@ -193,10 +191,8 @@ function luminance(hex: string) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-// The luminance of `--background` in each theme (oklch 1 and oklch 0.145).
 const lightBackground = 1;
 const darkBackground = 0.145 ** 3;
-// Below this contrast a brand color is hard to see, so the icon takes the text color.
 const minContrast = 2;
 
 function contrast(a: number, b: number) {
@@ -204,9 +200,8 @@ function contrast(a: number, b: number) {
 }
 
 /**
- * Draws a simple-icons brand in its color. In a theme where that color
- * would not stand out from the background, such as GitHub's near-black in
- * dark mode, it takes the color of the text around it instead.
+ * A brand color that would not stand out from the background, such as
+ * GitHub's near-black in dark mode, takes the text color instead.
  */
 export function brand(icon: SimpleIcon): Glyph {
   const color = luminance(icon.hex);
@@ -234,7 +229,6 @@ export function brand(icon: SimpleIcon): Glyph {
   return Brand;
 }
 
-/** A brand drawn in the text color, to sit among monochrome lucide icons. */
 export function monochrome(icon: SimpleIcon): Glyph {
   function Brand({ className }: { className?: string }) {
     return (
@@ -383,10 +377,6 @@ const brands = {
   zig: brand(siZig),
 };
 
-/**
- * C#'s hexagon. simple-icons has no C# logo, so it is drawn here, in the
- * lighter of C#'s purples so it shows on both themes.
- */
 function CSharpIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -406,7 +396,6 @@ function CSharpIcon({ className }: { className?: string }) {
   );
 }
 
-/** Plasmo's purple diamond in a white one. simple-icons has no Plasmo logo. */
 function PlasmoIcon({ className }: { className?: string }) {
   return (
     <svg
@@ -440,11 +429,6 @@ function PlasmoIcon({ className }: { className?: string }) {
 
 const monograms = new Map<string, Glyph>();
 
-/**
- * A brand that has no logo, as the first letters of its words in a rounded
- * square: `BT` for Bubble Tea. One glyph per name, made once, so React
- * keeps it between renders.
- */
 function monogram(name: string): Glyph {
   const known = monograms.get(name);
   if (known) return known;
@@ -489,10 +473,8 @@ function monogram(name: string): Glyph {
   return Monogram;
 }
 
-/** The Docker whale in the text color, for the Docker tab. */
 export const DockerMonochrome = monochrome(siDocker);
 
-/** The languages that the `Languages` fact names, as stack.toml calls them. */
 const languageIcons: Record<string, Glyph> = {
   TypeScript: brands.typescript,
   JavaScript: brands.javascript,
@@ -532,7 +514,6 @@ const languageIcons: Record<string, Glyph> = {
   Astro: brands.astro,
 };
 
-/** The frameworks and runtimes that the `Frameworks` fact names, as stack.toml calls them. */
 const frameworkIcons: Record<string, Glyph> = {
   "Next.js": brands.next,
   Nuxt: brands.nuxt,
@@ -564,7 +545,6 @@ const frameworkIcons: Record<string, Glyph> = {
   Preact: brands.preact,
   Vite: brands.vite,
   Leptos: brands.leptos,
-  // Axum is made by Tokio and has no logo of its own.
   Axum: brands.tokio,
   Bevy: brands.bevy,
   "Actix Web": brands.actix,
@@ -593,22 +573,16 @@ const frameworkIcons: Record<string, Glyph> = {
   ".NET": brands.dotnet,
 };
 
-/**
- * The logo of a framework or language, by the name the engine gives it;
- * its first letters when the app has no logo for it.
- */
 export function brandIcon(name: string): Glyph {
   return frameworkIcons[name] ?? languageIcons[name] ?? monogram(name);
 }
 
 const stackLabels: ReadonlySet<string> = new Set(["Languages", "Frameworks"]);
 
-/** Whether a fact names a project's languages or frameworks. */
 export function isStackFact(fact: Fact) {
   return stackLabels.has(fact.label);
 }
 
-/** The kinds whose folder holds a project, so it can have its own icon. */
 export const projectKinds: ReadonlySet<string> = new Set([
   "git-repo",
   "project",
@@ -616,9 +590,7 @@ export const projectKinds: ReadonlySet<string> = new Set([
   "orphan-worktree",
 ]);
 
-/** Each item kind's icon: cache ids, junk kinds, worktree and Docker kinds. */
 const kindIcons: Record<string, Glyph> = {
-  // caches.toml
   npm: brands.npm,
   "pnpm-store": brands.pnpm,
   "pnpm-metadata": brands.pnpm,
@@ -635,7 +607,6 @@ const kindIcons: Record<string, Glyph> = {
   "cargo-git": brands.rust,
   "app-cache": AppWindowIcon,
   "temp-files": FileClockIcon,
-  // projects.toml
   "git-repo": FolderGit2Icon,
   project: FolderCodeIcon,
   "node-modules": brands.node,
@@ -652,11 +623,9 @@ const kindIcons: Record<string, Glyph> = {
   "python-tool-cache": brands.python,
   cocoapods: brands.cocoapods,
   "dart-tool": brands.dart,
-  // Worktrees
   "git-worktree": GitBranchIcon,
   "orphan-worktree": FolderXIcon,
   "prunable-worktree": ScissorsIcon,
-  // Docker
   "docker-vm-disk": HardDriveIcon,
   "docker-image": brands.docker,
   "docker-dangling-image": LayersIcon,
@@ -665,12 +634,10 @@ const kindIcons: Record<string, Glyph> = {
   "docker-build-cache": HammerIcon,
 };
 
-/** The icon of a kind of item, such as `git-repo`. */
 export function kindIcon(kind: string): Glyph {
   return kindIcons[kind] ?? FolderIcon;
 }
 
-/** Build folders whose name tells which tool made them. */
 const folderIcons: Record<string, Glyph> = {
   ".next": brands.next,
   ".svelte-kit": brands.svelte,
@@ -689,10 +656,6 @@ const folderIcons: Record<string, Glyph> = {
   ".ruff_cache": brands.ruff,
 };
 
-/**
- * Docker images by repository, the last part of the name first: `postgres`
- * for `postgres:16`, `mssql` for `mcr.microsoft.com/mssql/server`.
- */
 const imageIcons: Record<string, Glyph> = {
   postgres: brands.postgres,
   postgis: brands.postgres,
@@ -744,7 +707,6 @@ const imageIcons: Record<string, Glyph> = {
   mssql: DatabaseIcon,
 };
 
-/** The icon of a Docker image reference, such as `ghcr.io/org/app:1.2@sha256:…`. */
 export function imageIcon(reference: string): Glyph | undefined {
   const name = reference.split(/[\s@]/)[0].toLowerCase();
   const parts = name.split("/");
@@ -770,7 +732,6 @@ function lastSegment(path: string) {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
-/** Kinds whose items say more than their kind does, such as the image a container runs. */
 const itemIcons: Record<string, (item: Item) => Glyph | undefined> = {
   "web-build": (item) => folderIcons[lastSegment(item.path)],
   "nuxt-build": (item) => folderIcons[lastSegment(item.path)],
@@ -782,35 +743,21 @@ const itemIcons: Record<string, (item: Item) => Glyph | undefined> = {
   "docker-vm-disk": (item) => engineIcons[factText(item, "Engine") ?? ""],
 };
 
-/** The icon that stands for an item: its tool, image or engine, else its kind's. */
 export function itemIcon(item: Item): Glyph {
   return itemIcons[item.kind]?.(item) ?? kindIcon(item.kind);
 }
 
-/**
- * The frameworks of a project, main one first, then its languages, most
- * files first: the brands that can stand for it.
- */
 export function itemBrands(item: Item): string[] {
   return ["Frameworks", "Languages"].flatMap(
     (label) => factText(item, label)?.split(", ") ?? [],
   );
 }
 
-/** How the UI shows one fact label. */
 export type FactIcon = {
-  /** Stands for the label. */
   icon: Glyph;
-  /** Stands for the label in place of `icon` when the value names a brand, as an image does. */
   valueIcon?: (value: string) => Glyph | undefined;
-  /** The icon says what the label says, so the label's words go. */
   iconOnly: boolean;
-  /**
-   * A brand that names a part of the value, such as `React` in
-   * Frameworks. A part with one shows as its icon alone.
-   */
   part?: (part: string) => Glyph | undefined;
-  /** The value is a comma-separated list; each item is a part. */
   list?: boolean;
 };
 
@@ -838,7 +785,6 @@ const toolIcons: Record<string, Glyph> = {
   Cargo: brands.rust,
 };
 
-/** Forges by the host of a remote, matched on the end of the host. */
 const forgeIcons: [string, Glyph][] = [
   ["github.com", brands.github],
   ["gitlab.com", brands.gitlab],
@@ -850,7 +796,6 @@ const forgeIcons: [string, Glyph][] = [
 
 function remoteIcon(host: string): Glyph | undefined {
   if (host === "a local folder") return FolderIcon;
-  // The value can also be a sentence, such as "None, its history is only on this computer".
   if (!/^[a-z0-9.-]+\.[a-z]+$/i.test(host)) return undefined;
   return (
     forgeIcons.find(
@@ -859,7 +804,6 @@ function remoteIcon(host: string): Glyph | undefined {
   );
 }
 
-/** Each fact label the engine emits and how it shows. */
 const factIcons: Record<string, FactIcon> = {
   Branch: { icon: GitBranchIcon, iconOnly: true },
   Repo: { icon: FolderGit2Icon, iconOnly: true },
@@ -900,7 +844,6 @@ const factIcons: Record<string, FactIcon> = {
   "Size with shared layers": { icon: LayersIcon, iconOnly: false },
 };
 
-/** How a fact shows; a label the table does not know keeps its words. */
 export function factIcon(fact: Fact): FactIcon | undefined {
   return factIcons[fact.label];
 }

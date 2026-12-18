@@ -1,6 +1,3 @@
-//! What a project is made of: the languages its files are written in and
-//! the frameworks it uses, as `catalog/stack.toml` describes them.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -13,22 +10,16 @@ use crate::detect::NamePattern;
 use crate::git::{Answer, Git};
 use crate::{Fact, FactValue};
 
-/// The label of the fact that lists an item's languages, most files first.
 pub(crate) const LANGUAGES: &str = "Languages";
 
-/// The label of the fact that lists an item's frameworks, main one first.
 pub(crate) const FRAMEWORKS: &str = "Frameworks";
 
-/// The catalog of languages and frameworks that ships inside the binary.
 const BUILTIN: &str = include_str!("../catalog/stack.toml");
 
-/// How many files a walk of a folder outside git looks at, at most.
 const MAX_FILES: usize = 100_000;
 
-/// How many package manifests Reclaim reads in one project, at most.
 const MAX_MANIFESTS: usize = 200;
 
-/// The largest package manifest Reclaim reads.
 const MAX_MANIFEST_BYTES: u64 = 512 * 1024;
 
 #[derive(Debug, Default, Deserialize)]
@@ -44,7 +35,6 @@ struct StackFile {
     icons: CommonIcons,
 }
 
-/// The files that are not the project's own code.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Skip {
@@ -87,11 +77,9 @@ struct CommonIcons {
     paths: Vec<String>,
 }
 
-/// The languages and frameworks Reclaim knows.
 #[derive(Debug, Default)]
 pub(crate) struct Stack {
     file: StackFile,
-    /// The index of the language of each extension, such as `ts`.
     by_extension: HashMap<String, usize>,
 }
 
@@ -116,8 +104,6 @@ impl Stack {
         Ok(Self { file, by_extension })
     }
 
-    /// The files that may be the icon of a project with each framework or
-    /// language, by its name.
     pub(crate) fn icons(&self) -> impl Iterator<Item = (&str, &[String])> {
         let frameworks = self
             .file
@@ -132,14 +118,10 @@ impl Stack {
         frameworks.chain(languages)
     }
 
-    /// The files that may be the icon of any project.
     pub(crate) fn common_icons(&self) -> &[String] {
         &self.file.icons.paths
     }
 
-    /// The Languages and Frameworks facts of the folder at `path`, from the
-    /// files committed there, or from a walk outside git that never enters
-    /// a folder `skip` names or a repo inside it.
     pub(crate) fn facts(&self, git: Option<&Git>, path: &Path, skip: &[NamePattern]) -> Vec<Fact> {
         let files = tracked(git, path).unwrap_or_else(|| walk(path, skip));
         let (languages, frameworks) = self.describe(path, &files);
@@ -153,9 +135,6 @@ impl Stack {
             .collect()
     }
 
-    /// The languages of `files`, paths relative to `folder`, most files first,
-    /// and the frameworks they use, in the catalog's order, then the
-    /// runtimes none of whose frameworks they use.
     fn describe(&self, folder: &Path, files: &[String]) -> (Vec<String>, Vec<String>) {
         let mut counts = vec![0usize; self.file.language.len()];
         let mut found = vec![false; self.file.framework.len()];
@@ -219,7 +198,6 @@ impl Stack {
         let languages = languages
             .iter()
             .enumerate()
-            // Languages with at least 1% of the files, and always the first.
             .filter(|(at, (count, _))| *at == 0 || count * 100 >= total)
             .map(|(_, (_, name))| (*name).to_owned())
             .collect();
@@ -253,9 +231,6 @@ impl Stack {
     }
 }
 
-/// The files committed in the checkout at `path`, as paths relative to it.
-/// `None` outside a checkout, without git, or before the first commit.
-///
 /// New files count once they are committed: listing the files git would
 /// add too walks the whole folder, which takes seconds in a large repo.
 fn tracked(git: Option<&Git>, path: &Path) -> Option<Vec<String>> {
@@ -270,8 +245,6 @@ fn tracked(git: Option<&Git>, path: &Path) -> Option<Vec<String>> {
     (!files.is_empty()).then_some(files)
 }
 
-/// The files inside `folder`, as paths relative to it, never inside a
-/// folder `skip` names or a repo inside it, and never through a link.
 fn walk(folder: &Path, skip: &[NamePattern]) -> Vec<String> {
     let mut files = Vec::new();
     let mut queue = VecDeque::from([(folder.to_owned(), String::new())]);
@@ -305,17 +278,14 @@ fn walk(folder: &Path, skip: &[NamePattern]) -> Vec<String> {
     files
 }
 
-/// A file that lists the packages a project depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Manifest {
-    /// `package.json` and `composer.json`.
     Json,
     Cargo,
     Pyproject,
     Requirements,
     GoMod,
     Gemfile,
-    /// `*.csproj`, `*.fsproj` and `*.vbproj`.
     MsBuild,
     Pom,
     Gradle,
@@ -346,8 +316,6 @@ impl Manifest {
     }
 }
 
-/// The names of the packages the manifest at `path` depends on, in
-/// lowercase. Empty when it cannot be read or is too big.
 fn packages(path: &Path) -> Vec<String> {
     let Some(manifest) = path.file_name().and_then(Manifest::of) else {
         return Vec::new();
@@ -394,7 +362,6 @@ fn packages(path: &Path) -> Vec<String> {
     names.into_iter().map(|name| name.to_lowercase()).collect()
 }
 
-/// The keys of the dependency tables of a `package.json` or `composer.json`.
 fn json_packages(text: &str) -> Vec<String> {
     let Ok(serde_json::Value::Object(root)) = serde_json::from_str(text) else {
         return Vec::new();
@@ -413,7 +380,6 @@ fn json_packages(text: &str) -> Vec<String> {
     .collect()
 }
 
-/// The keys of the dependency tables of a `Cargo.toml`, the workspace's too.
 fn cargo_packages(text: &str) -> Vec<String> {
     let Ok(root) = toml::from_str::<toml::Table>(text) else {
         return Vec::new();
@@ -429,8 +395,6 @@ fn cargo_packages(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The packages of a `pyproject.toml`: PEP 621's lists and dependency
-/// groups, and Poetry's tables.
 fn pyproject_packages(text: &str) -> Vec<String> {
     let Ok(root) = toml::from_str::<toml::Table>(text) else {
         return Vec::new();
@@ -485,7 +449,6 @@ fn pyproject_packages(text: &str) -> Vec<String> {
     names
 }
 
-/// The module paths a `go.mod` requires.
 fn go_packages(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let mut in_block = false;
@@ -505,7 +468,6 @@ fn go_packages(text: &str) -> Vec<String> {
     names
 }
 
-/// The package a requirement names, such as `django` in `Django>=5; python_version>"3"`.
 fn requirement(line: &str) -> Option<String> {
     let line = line.trim();
     if line.starts_with('#') || line.starts_with('-') {
@@ -517,7 +479,6 @@ fn requirement(line: &str) -> Option<String> {
     (end > 0).then(|| line[..end].replace('_', "-"))
 }
 
-/// The text between `"` or `'` quotes, in order.
 fn quoted(text: &str) -> impl Iterator<Item = String> + '_ {
     let mut rest = text;
     std::iter::from_fn(move || {
@@ -530,7 +491,6 @@ fn quoted(text: &str) -> impl Iterator<Item = String> + '_ {
     })
 }
 
-/// The text after each `start`, up to the next `"` or `<`.
 fn after<'t>(text: &'t str, start: &'t str) -> impl Iterator<Item = String> + 't {
     text.match_indices(start).filter_map(move |(at, _)| {
         let rest = &text[at + start.len()..];

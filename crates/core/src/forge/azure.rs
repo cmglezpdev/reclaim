@@ -2,10 +2,8 @@ use serde::Deserialize;
 
 use super::{Cli, Forge, PrState, PullRequest, Remote, Repo, pick};
 
-/// Azure DevOps, asked through `az` and its `azure-devops` extension.
 pub(crate) struct AzureDevOps;
 
-/// Keeps `az` from installing extensions on its own or printing warnings.
 const QUIET: &[(&str, &str)] = &[
     ("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "no"),
     ("AZURE_CORE_ONLY_SHOW_ERRORS", "true"),
@@ -24,9 +22,7 @@ impl Forge for AzureDevOps {
         "az login"
     }
 
-    /// Reads the repo as organization, project and name from each kind of
-    /// Azure DevOps URL. A repo named like its project may leave the
-    /// project out.
+    /// A repo named like its project may leave the project out of its URL.
     fn repo(&self, remote: &Remote) -> Option<Repo> {
         let path: Vec<&str> = remote.path.iter().map(String::as_str).collect();
         let (org, project, name) = match (remote.host.as_str(), path.as_slice()) {
@@ -50,8 +46,6 @@ impl Forge for AzureDevOps {
         Some(Repo([org, project, name].map(str::to_owned).to_vec()))
     }
 
-    /// Signed in with `az login`, or with a personal access token in
-    /// `AZURE_DEVOPS_EXT_PAT`.
     fn signed_in(&self, cli: &Cli) -> bool {
         cli.has_env("AZURE_DEVOPS_EXT_PAT")
             || cli
@@ -87,7 +81,6 @@ impl Forge for AzureDevOps {
     }
 }
 
-/// One pull request in `az repos pr list` output.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
@@ -95,7 +88,6 @@ struct Listed {
     status: Status,
     /// Missing on some pull requests, such as very old ones.
     last_merge_source_commit: Option<Commit>,
-    /// Set when the branch is in a fork.
     fork_source: Option<serde_json::Value>,
 }
 
@@ -116,8 +108,6 @@ struct Commit {
     commit_id: String,
 }
 
-/// The pull request that decides the branch among those `az` listed,
-/// leaving out those from forks and those whose status says nothing.
 fn parse(json: &[u8]) -> Result<Option<PullRequest>, String> {
     let listed: Vec<Listed> = serde_json::from_slice(json)
         .map_err(|error| format!("Reclaim cannot read what it printed: {error}"))?;

@@ -34,7 +34,6 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - name: Read the app version
         id: version
-        # Only the version in [workspace.package], which release-please bumps.
         run: |
           version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -98,8 +97,6 @@ jobs:
           fi
           lipo -archs "$app/Contents/MacOS/reclaim" | grep -Fw arm64 | grep -Fw x86_64
           codesign --verify --deep --strict "$app"
-      # latest.json is the update feed. Installed copies read it from the newest
-      # release, with the notes they show before they update.
       - name: Write the update feed
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -111,8 +108,7 @@ jobs:
             exit 1
           fi
           # Tauri only warns when the signing key does not match the app's public
-          # key, and installed copies would refuse the update. A tag checks the
-          # signature with the key in tauri.conf.json, other runs with the throwaway key.
+          # key, and installed copies would refuse the update.
           if [ "${GITHUB_REF#refs/tags/}" != "$GITHUB_REF" ]; then
             pubkey=$(jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json)
           else

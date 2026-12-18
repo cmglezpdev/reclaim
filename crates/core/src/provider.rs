@@ -3,14 +3,11 @@ use std::path::Path;
 
 use crate::{ActionKind, Fact, FactValue, Item, ItemId, Platform, Risk, Section};
 
-/// Lists items by asking a tool or the system instead of walking folders.
 pub trait Provider: Send + Sync {
-    /// Short name of the provider, such as `system-folders`.
     fn id(&self) -> &'static str;
     fn items(&self, platform: &dyn Platform) -> Vec<Item>;
 }
 
-/// The system folders that hold temporary files.
 pub struct SystemFolders;
 
 impl Provider for SystemFolders {
@@ -29,7 +26,6 @@ impl Provider for SystemFolders {
     }
 }
 
-/// One item per app folder inside the user's cache folder.
 pub struct AppCaches;
 
 impl Provider for AppCaches {

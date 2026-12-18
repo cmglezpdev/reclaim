@@ -1,6 +1,3 @@
-//! Forges: where a repo's remote lives, and how to ask it about the pull
-//! request of a branch.
-
 mod azure;
 mod github;
 
@@ -14,25 +11,14 @@ pub(crate) use github::GitHub;
 use crate::tool::{tail, user_command};
 use crate::{Platform, ToolCommand, process};
 
-/// The longest one question to a forge's tool may take before Reclaim stops it.
 const TIME_LIMIT: Duration = Duration::from_secs(20);
 
-/// A forge, such as GitHub, that Reclaim asks through its command-line tool.
-///
-/// GitLab, Bitbucket or Gitea would each be one more implementation.
 pub(crate) trait Forge: Send + Sync {
-    /// Its name, such as `GitHub`.
     fn name(&self) -> &'static str;
-    /// The program of its tool, such as `gh`.
     fn program(&self) -> &'static str;
-    /// The command that signs its tool in, such as `gh auth login`.
     fn sign_in(&self) -> &'static str;
-    /// The repo a remote points to, if the remote is on this forge.
     fn repo(&self, remote: &Remote) -> Option<Repo>;
-    /// Whether the tool has a session it can ask with.
     fn signed_in(&self, cli: &Cli) -> bool;
-    /// The pull request whose head is `branch` in `repo`, if there is one.
-    /// Branches of other people's forks with the same name do not count.
     fn pull_request(
         &self,
         cli: &Cli,
@@ -40,7 +26,6 @@ pub(crate) trait Forge: Send + Sync {
         branch: &str,
     ) -> Result<Option<PullRequest>, String>;
 
-    /// Whether Reclaim can ask this forge: its tool is installed and signed in.
     fn availability<'a>(&self, platform: &'a dyn Platform) -> Availability<'a> {
         let Some(cli) = Cli::find(self.program(), platform) else {
             return Availability::NotInstalled;
@@ -53,19 +38,16 @@ pub(crate) trait Forge: Send + Sync {
     }
 }
 
-/// The forges Reclaim knows.
 pub(crate) fn builtin() -> Vec<Box<dyn Forge>> {
     vec![Box::new(GitHub), Box::new(AzureDevOps)]
 }
 
-/// Whether Reclaim can ask a forge, and the tool to ask it with if it can.
 pub(crate) enum Availability<'a> {
     Ready(Cli<'a>),
     NotInstalled,
     SignedOut,
 }
 
-/// A forge's command-line tool, found in the user's `PATH`.
 pub(crate) struct Cli<'a> {
     executable: PathBuf,
     platform: &'a dyn Platform,
@@ -80,9 +62,6 @@ impl<'a> Cli<'a> {
         })
     }
 
-    /// Runs the tool with `args` and the extra `env`, and returns what it
-    /// printed, or why it failed. It gets no input, so it cannot ask the
-    /// user anything, and it is stopped after [`TIME_LIMIT`].
     pub(crate) fn run(&self, args: &[&str], env: &[(&str, &str)]) -> Result<Vec<u8>, String> {
         let mut command = user_command(&self.executable, self.platform);
         command.args(args).envs(env.iter().copied());
@@ -99,14 +78,11 @@ impl<'a> Cli<'a> {
         ))
     }
 
-    /// Whether the user's environment sets `name`.
     pub(crate) fn has_env(&self, name: &str) -> bool {
         self.platform.user_env().contains_key(OsStr::new(name))
     }
 }
 
-/// Where a repo lives on its forge, such as `["me", "app"]` on GitHub. Each
-/// forge reads its own repos.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Repo(pub Vec<String>);
 
@@ -114,7 +90,6 @@ pub(crate) struct Repo(pub Vec<String>);
 pub(crate) enum PrState {
     Open,
     Merged,
-    /// Closed without merging.
     Closed,
 }
 
@@ -122,35 +97,24 @@ pub(crate) enum PrState {
 pub(crate) struct PullRequest {
     pub number: u64,
     pub state: PrState,
-    /// The last commit of its branch, which is what was merged, if the
-    /// forge says.
     pub head: Option<String>,
 }
 
-/// The pull request that decides what happened to a branch: an open one if
-/// there is any, since work on the branch goes on, or else the newest.
+/// An open pull request decides, since work on the branch goes on, or else the newest.
 pub(crate) fn pick(found: impl IntoIterator<Item = PullRequest>) -> Option<PullRequest> {
     found
         .into_iter()
         .max_by_key(|pr| (pr.state == PrState::Open, pr.number))
 }
 
-/// A remote URL taken apart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Remote {
-    /// The host, lowercase, such as `github.com`.
     pub host: String,
-    /// The names in the path, decoded, without a last `.git`, such as
-    /// `["me", "app"]`.
     pub path: Vec<String>,
-    /// Whether git reaches it over SSH, where the host may be a name the
-    /// user's SSH settings give to another host.
     pub ssh: bool,
 }
 
 impl Remote {
-    /// Takes apart `scheme://user@host:port/path` and `user@host:path`.
-    /// `None` for a folder on this computer.
     pub(crate) fn parse(url: &str) -> Option<Self> {
         let (authority, path, ssh) = match url.split_once("://") {
             Some(("file", _)) => return None,
@@ -188,8 +152,6 @@ impl Remote {
     }
 }
 
-/// `name` with each `%XX` turned into the byte it stands for, such as `%20`
-/// into a space.
 fn decode(name: &str) -> String {
     let bytes = name.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
@@ -213,12 +175,8 @@ fn decode(name: &str) -> String {
     String::from_utf8_lossy(&decoded).into_owned()
 }
 
-/// The forge that `url` is on, and the repo there.
-///
-/// An SSH remote may name its host with a name from the user's SSH settings,
-/// such as `work-github`, so when no forge knows the host, `ssh -G` says
-/// which host the name stands for. It reads the settings and connects to
-/// nothing. Fails with why Reclaim cannot ask any forge.
+/// An SSH remote may name its host by an alias from the user's SSH settings, such as
+/// `work-github`. `ssh -G` reads the settings to resolve it and connects to nothing.
 pub(crate) fn locate(
     forges: &[Box<dyn Forge>],
     platform: &dyn Platform,
@@ -253,7 +211,6 @@ pub(crate) fn locate(
     find(&remote).ok_or(unknown)
 }
 
-/// The real host in `ssh -G` output, from its `hostname` line.
 fn ssh_host(settings: &str) -> Option<String> {
     settings
         .lines()

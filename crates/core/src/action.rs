@@ -22,22 +22,16 @@ use crate::{
     Risk, ToolCommand,
 };
 
-/// The longest a tool's clean command may run before Reclaim stops it.
 const CLEAN_TIME_LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// What cleaning some items would do. Making a plan touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     pub steps: Vec<PlanStep>,
-    /// Items the plan leaves out, and why.
     pub left_out: Vec<LeftOut>,
-    /// What the steps hold now, so the most the plan can free. A step inside
-    /// another step's folder counts once, in the outer step.
     pub total: Bytes,
 }
 
-/// One item and what the plan does to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStep {
@@ -48,15 +42,10 @@ pub struct PlanStep {
     pub action: StepAction,
     pub size: Bytes,
     pub risk: Risk,
-    /// What the item was when the plan was made, such as the branch and
-    /// commit of a worktree. Running the plan skips the step when it changed.
     pub identity: Option<String>,
-    /// What the user should know before the step runs, such as which files
-    /// are lost for good.
     pub notes: Vec<String>,
 }
 
-/// How a step frees space.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "type",
@@ -64,42 +53,32 @@ pub struct PlanStep {
     rename_all_fields = "camelCase"
 )]
 pub enum StepAction {
-    /// Delete the folder for good, without the Trash.
     Delete,
-    /// Run the tool's clean command. It may leave part of the folder.
     RunTool {
         command: ToolCommand,
-        /// Where the plan found the program.
         executable: PathBuf,
-        /// How to ask the tool, right before the command runs, whether the
-        /// folder is still its cache.
         locate: Locate,
     },
-    /// Remove a worktree and the repo's record of it with
-    /// `git worktree remove`. With `backup`, save what it holds in the repo
-    /// first, then remove it even with changes.
-    RemoveWorktree { repo: PathBuf, backup: bool },
-    /// Drop the repo's record of a worktree whose folder is gone, with
-    /// `git worktree remove`, which drops only this record where
+    RemoveWorktree {
+        repo: PathBuf,
+        backup: bool,
+    },
+    /// Uses `git worktree remove`, which drops only this record, where
     /// `git worktree prune` would drop every stale one.
-    PruneWorktree { repo: PathBuf },
-    /// Run a `docker` command that removes something inside Docker's VM.
-    /// Docker refuses to remove what a container still uses.
+    PruneWorktree {
+        repo: PathBuf,
+    },
     Docker {
         command: ToolCommand,
-        /// Where the plan found `docker`.
         executable: PathBuf,
     },
 }
 
-/// How the plan cleans one item, before it measures it.
 pub(crate) struct Cleaning {
     pub action: StepAction,
     pub risk: Risk,
     pub identity: Option<String>,
     pub notes: Vec<String>,
-    /// What the item holds now, when its source says so. Otherwise the plan
-    /// measures its folder.
     pub size: Option<Bytes>,
 }
 
@@ -110,7 +89,6 @@ pub struct LeftOut {
     pub reason: String,
 }
 
-/// Why no plan could be made for the items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "type",
@@ -118,13 +96,9 @@ pub struct LeftOut {
     rename_all_fields = "camelCase"
 )]
 pub enum PlanError {
-    /// High-risk items are cleaned one at a time, never in bulk. Whole
-    /// projects are the exception.
     BulkHighRisk { names: Vec<String> },
 }
 
-/// A step of a plan the user approved: its item, and what the plan said
-/// the item was and what the user should know about it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Approved {
@@ -143,14 +117,11 @@ impl From<ItemId> for Approved {
     }
 }
 
-/// What running a plan did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
     pub steps: Vec<StepOutcome>,
-    /// What the steps that ran held just before they ran.
     pub estimated: Bytes,
-    /// The growth in free disk space while the steps ran.
     pub freed: Bytes,
 }
 
@@ -159,7 +130,6 @@ pub struct Outcome {
 pub struct StepOutcome {
     pub id: ItemId,
     pub result: StepResult,
-    /// Where the step saved what the item held before it removed it.
     pub backup: Option<Backup>,
 }
 
@@ -170,24 +140,11 @@ pub struct StepOutcome {
     rename_all_fields = "camelCase"
 )]
 pub enum StepResult {
-    /// `freed` is measured from free disk space, not from the plan.
     Done { freed: Bytes },
-    /// Nothing was touched.
     Skipped { reason: String },
-    /// The step stopped partway after freeing `freed`.
     Failed { error: String, freed: Bytes },
 }
 
-/// Plans cleaning the items with these ids, measuring each one now.
-///
-/// Repeated ids count once. Items that are gone, cannot be cleaned, or whose
-/// folder Reclaim may no longer delete are left out, and so is a folder with
-/// the user's files or one other apps share, such as the home folder or
-/// `~/Downloads`, or one that holds such a folder. So are items inside the
-/// folder of another item the plan deletes, so no folder counts twice.
-/// Worktrees get a verdict again, and Docker is asked again about what it
-/// holds. Fails when the plan would clean a high-risk item together with any
-/// other item, unless that item is a whole project.
 pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
     let (items, mut left_out) = select(registry, ids);
     let high_risk: Vec<String> = items
@@ -248,17 +205,13 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
 }
 
 impl StepAction {
-    /// Whether the step deletes its whole folder, so nothing inside it is
-    /// left to clean.
     fn deletes_folder(&self) -> bool {
         matches!(self, Self::Delete | Self::RemoveWorktree { .. })
     }
 }
 
-/// An item and how it would be cleaned.
 type Cleanable = (Item, Cleaning);
 
-/// The items a plan for these ids would clean, by path, and those it leaves out.
 fn select(registry: &Registry, ids: &[ItemId]) -> (Vec<Cleanable>, Vec<LeftOut>) {
     let mut seen = HashSet::new();
     let mut items = Vec::new();
@@ -288,15 +241,13 @@ fn select(registry: &Registry, ids: &[ItemId]) -> (Vec<Cleanable>, Vec<LeftOut>)
         }
     }
 
-    // Outer folders first: a step inside an earlier one finds it gone.
     found.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
 
     (found, left_out)
 }
 
-/// Whether the item is high risk and cleaned among `count` items, which a
-/// plan never does. A whole project is the exception: the user picks each
-/// one on its own, and the review shows each with its own notes.
+/// A whole project is the exception: the user picks each one on its own,
+/// and the review shows each with its own notes.
 fn risky_in_bulk(count: usize) -> impl Fn(&Cleanable) -> bool {
     move |(item, cleaning)| {
         let whole_project = project::is_whole(&item.kind) && cleaning.action == StepAction::Delete;
@@ -304,11 +255,6 @@ fn risky_in_bulk(count: usize) -> impl Fn(&Cleanable) -> bool {
     }
 }
 
-/// How the item would be cleaned, or why it cannot be. Worktrees, whole
-/// projects and Docker are planned apart, by [`Registry::removals`].
-///
-/// A clean command whose tool is gone since the item was listed is never
-/// replaced by a delete.
 fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
     let action = item
         .actions
@@ -343,8 +289,6 @@ fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
     })
 }
 
-/// What cleaning the item would free: what its source says it holds, or
-/// else what its folder holds now.
 fn measure_for(cleaning: &Cleaning, path: &Path) -> Measurement {
     match cleaning.size {
         Some(size) => Measurement {
@@ -369,25 +313,8 @@ fn step(item: Item, cleaning: Cleaning, size: Bytes) -> PlanStep {
     }
 }
 
-/// Selects the approved items again from their ids and cleans them one at a
-/// time.
-///
-/// Right before each step it checks that the item is still what the user
-/// approved, measures the folder, checks again that it is the same folder,
-/// that it neither is nor holds a folder with the user's files, one other
-/// apps share or another volume, and that no process has a file open inside
-/// it, and skips the step otherwise. When it cannot tell what is open, it
-/// skips that step and every one after it. Every step that gets as far as
-/// these checks is recorded in the history.
-///
-/// A step that runs a tool's clean command gets the same checks, since the
-/// command removes files inside that same folder. Then the tool is asked
-/// again where its cache is, and the step is skipped unless it names that
-/// folder, since the user may have moved the cache after Reclaim listed it.
-///
-/// A worktree gets them too, and is skipped when its branch or commit
-/// changed since the plan. A step that only drops a worktree's record runs
-/// only while its folder is still gone.
+/// A tool is asked again where its cache is, since the user may have moved
+/// the cache after Reclaim listed it.
 pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
     let ids: Vec<ItemId> = approved.iter().map(|step| step.id.clone()).collect();
     let (items, mut left_out) = select(registry, &ids);
@@ -418,7 +345,6 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
         ..Outcome::default()
     };
 
-    // Holds why every remaining step is skipped, once one is.
     let mut history = History::open(platform.data_dir())
         .map_err(|error| format!("Could not open the history file: {error}"));
     for (item, cleaning) in items {
@@ -473,9 +399,6 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
     outcome
 }
 
-/// Checks the step again and runs it. Returns what it did and the backup it
-/// made, if any. `seen` is the step the user approved.
-///
 /// Fails, touching nothing, when it cannot tell what is open: the next steps
 /// could not be checked either.
 fn run(
@@ -550,11 +473,7 @@ fn run(
     Ok((result, backup))
 }
 
-/// Why the step must not run now, if it must not: its item is no longer what
-/// the user approved, its folder may not be cleaned, or it is in use. Docker
-/// checks for itself whether a container uses what it removes.
-///
-/// Fails when it cannot tell what is open.
+/// Docker checks for itself whether a container uses what it removes.
 fn recheck(
     registry: &Registry,
     git: Option<&Git>,
@@ -582,7 +501,6 @@ fn recheck(
         return Ok(Some(reason));
     }
     if let StepAction::PruneWorktree { .. } = step.action {
-        // Its folder is gone, so nothing in it can be open.
         return Ok(None);
     }
     if measurement.other_volumes > 0 {
@@ -622,7 +540,7 @@ fn recheck(
             return Ok(Some(changed_since(seen, now.as_deref())));
         }
         // Without a backup, git removes it even with changes, so it must
-        // still have none but what the catalog ignores, such as .DS_Store.
+        // still have none.
         if !backup && registry.changes(&step.path) != Some(0) {
             return Ok(Some(
                 "It may have uncommitted changes since you reviewed the plan, and it has no \
@@ -634,9 +552,8 @@ fn recheck(
     Ok(None)
 }
 
-/// Why a Docker step must not run, from what Docker says right now: an
-/// earlier step, such as a long prune, may have given a container time to
-/// run again or a volume time to be made again.
+/// An earlier step, such as a long prune, may have given a container time
+/// to run again or a volume time to be made again.
 fn docker_changed(registry: &Registry, step: &PlanStep) -> Option<String> {
     let now = registry.find(&step.id).and_then(|item| {
         registry
@@ -665,9 +582,9 @@ fn changed_since(seen: Option<&str>, now: Option<&str>) -> String {
     )
 }
 
-/// Deletes the folder at `path` and everything in it. When it or a folder
-/// inside is read-only, as Go makes the folders of its module cache, it lets
-/// the owner read, write in and enter each of them and tries once more.
+/// Go makes the folders of its module cache read-only, so on a permission
+/// error the owner gets to read, write in and enter each one, and it tries
+/// once more.
 fn delete(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
@@ -682,22 +599,18 @@ fn delete(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Opens only a real folder, never a link to one.
 const NO_FOLLOW_DIR: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 
-/// Adds owner read, write and execute permission to an open folder. What
-/// cannot be changed is left as it is.
 fn allow_owner_writes(folder: impl AsFd) {
     if let Ok(stat) = rustix::fs::fstat(&folder) {
         let _ = rustix::fs::fchmod(&folder, Mode::from_raw_mode(stat.st_mode) | Mode::RWXU);
     }
 }
 
-/// Adds owner read, write and execute permission to every folder inside
-/// `folder`, opening each from its parent and never through a link, so nothing
+/// Opens each folder from its parent and never through a link, so nothing
 /// outside `folder` changes.
 fn allow_owner_writes_inside(folder: impl AsFd) {
     let Ok(entries) = Dir::read_from(&folder) else {
@@ -716,7 +629,6 @@ fn allow_owner_writes_inside(folder: impl AsFd) {
     }
 }
 
-/// Why Reclaim may not clean the folder at `path` now, if it may not.
 fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
     if holds_shared_folder(path, platform) {
         return Some(
@@ -731,9 +643,6 @@ fn off_limits(path: &Path, platform: &dyn Platform) -> Option<&'static str> {
     })
 }
 
-/// Why a worktree or a whole project must stay when its folder holds another
-/// repo or worktree, which neither git nor a backup would keep. A repo's own
-/// `.git` does not count.
 fn holds_repo(kind: &str, action: &StepAction, measurement: &Measurement) -> Option<String> {
     let checked = matches!(action, StepAction::RemoveWorktree { .. })
         || worktree::State::of(kind) == Some(worktree::State::Orphan)
@@ -745,20 +654,14 @@ fn holds_repo(kind: &str, action: &StepAction, measurement: &Measurement) -> Opt
     })
 }
 
-/// Why Reclaim may not clean the item at `path` with `action` now, if it may
-/// not. Dropping a worktree's record touches no folder, so it is checked
-/// only for one that may still hold files.
 fn off_limits_for(action: &StepAction, path: &Path, platform: &dyn Platform) -> Option<String> {
     match action {
         StepAction::PruneWorktree { .. } => removal::folder_left(path),
-        // It removes something inside Docker's VM, never a folder.
         StepAction::Docker { .. } => None,
         _ => off_limits(path, platform).map(str::to_owned),
     }
 }
 
-/// Folders that hold the user's files or the system's, or that other apps
-/// share. `~` is the home folder.
 const SHARED_FOLDERS: &[&str] = &[
     "/",
     "/Applications",
@@ -793,9 +696,6 @@ const SHARED_FOLDERS: &[&str] = &[
     "~/Public",
 ];
 
-/// Whether `path` is one of [`SHARED_FOLDERS`], the cache, temp or
-/// `$XDG_CACHE_HOME` folder, or a folder that holds one, at its own or its
-/// real location.
 pub(crate) fn holds_shared_folder(path: &Path, platform: &dyn Platform) -> bool {
     let home = platform.home_dir();
     let xdg_cache = platform
@@ -818,8 +718,6 @@ pub(crate) fn holds_shared_folder(path: &Path, platform: &dyn Platform) -> bool 
         .any(|shared| shared.starts_with(path))
 }
 
-/// Whether `path` is where another disk or volume is mounted, so it sits on a
-/// different volume than its parent folder. Also true when either cannot be read.
 fn mounted_at(path: &Path) -> bool {
     let device = |path: &Path| {
         fs::symlink_metadata(path)
@@ -830,7 +728,6 @@ fn mounted_at(path: &Path) -> bool {
     own.is_none() || path.parent().and_then(device) != own
 }
 
-/// Why the folder at `path` is no longer the one that was planned, if it is not.
 fn changed(path: &Path) -> Option<&'static str> {
     let Ok(metadata) = fs::symlink_metadata(path) else {
         return Some("It no longer exists.");
@@ -874,7 +771,6 @@ mod tests {
         )
     }
 
-    /// A platform with one app cache folder holding `len` bytes.
     fn platform_with_cache(len: usize) -> (FakePlatform, PathBuf, ItemId) {
         let platform = FakePlatform::new();
         let folder = platform.cache.join("com.example.app");
@@ -1107,7 +1003,6 @@ mod tests {
         assert!(folder.exists());
     }
 
-    /// A platform with two app cache folders, `a` and `b`, of 10 bytes each.
     fn platform_with_two_caches() -> (FakePlatform, [PathBuf; 2], [ItemId; 2]) {
         let platform = FakePlatform::new();
         let folders = ["a", "b"].map(|name| platform.cache.join(name));
@@ -1218,7 +1113,6 @@ mod tests {
         assert!(entry["at"].as_u64().unwrap() > 0);
     }
 
-    /// Lists the items it was given, to plan items no real provider makes yet.
     struct Fixed(Vec<Item>);
 
     impl Provider for Fixed {
@@ -1231,7 +1125,6 @@ mod tests {
         }
     }
 
-    /// A deletable item for a new, empty folder `name` inside `dir`.
     fn deletable(dir: &Path, name: &str, risk: Risk) -> Item {
         let path = dir.join(name);
         fs::create_dir(&path).unwrap();
@@ -1443,8 +1336,6 @@ mod tests {
         ));
     }
 
-    /// A repo whose `node_modules` holds a 500-byte native addon, after a
-    /// search of the home folder, with the files in `open` open.
     fn repo_with_node_modules(open: &[&str]) -> (Registry, PathBuf, ItemId) {
         let mut platform = FakePlatform::new();
         let app = platform.root.join("app");
@@ -1489,8 +1380,6 @@ mod tests {
         }
     }
 
-    /// A tool cache whose clean command is `cleaner --all`, holding a 400-byte
-    /// blob and a 100-byte file the command keeps.
     fn platform_with_tool_cache() -> (FakePlatform, PathBuf, ItemId) {
         let platform = FakePlatform::new();
         let folder = platform.root.join("tool-cache");
@@ -1500,8 +1389,6 @@ mod tests {
         (platform, folder, id)
     }
 
-    /// Installs `cleaner`, which says its cache is `~/tool-cache` when asked
-    /// `where` and runs `script` otherwise.
     fn install_cleaner(platform: &FakePlatform, script: &str) {
         platform.install_tool(
             "cleaner",
@@ -1513,7 +1400,6 @@ mod tests {
         tool_registry_and(platform, Vec::new())
     }
 
-    /// [`tool_registry`] that also lists `items`.
     fn tool_registry_and(platform: FakePlatform, items: Vec<Item>) -> Registry {
         let catalog = CatalogCaches::parse(
             r#"

@@ -13,27 +13,18 @@ use super::{OpenFile, Platform};
 use crate::Bytes;
 use crate::measure::measure_whole;
 
-/// The size of the fake disk.
 const CAPACITY: u64 = 1_000_000_000;
 
-/// A platform whose folders live in a fresh temporary folder.
-///
-/// Its disk holds only that folder, so free space drops by exactly what the
-/// folder holds.
 pub struct FakePlatform {
     _home: TempDir,
     pub root: PathBuf,
     pub cache: PathBuf,
     pub temp: PathBuf,
     pub data: PathBuf,
-    /// The only folder in the fake `PATH`.
     pub bin: PathBuf,
     pub env: HashMap<OsString, OsString>,
-    /// What each call to `open_files` reports, in turn, the last one again
-    /// once they run out; `None` makes that call fail.
     pub open_files: Vec<Option<Vec<OpenFile>>>,
     open_files_calls: AtomicUsize,
-    /// What `working_folders` reports; `None` makes it fail.
     pub working_folders: Option<Vec<OpenFile>>,
 }
 
@@ -65,8 +56,6 @@ impl FakePlatform {
         }
     }
 
-    /// A platform whose `PATH` holds the real `git`, after the tools that
-    /// [`FakePlatform::install_tool`] puts in it.
     pub fn with_git() -> Self {
         let mut platform = Self::new();
         let real = std::env::var_os("PATH").unwrap();
@@ -78,7 +67,6 @@ impl FakePlatform {
         platform
     }
 
-    /// Puts a shell script named `name` in the fake `PATH`.
     pub fn install_tool(&self, name: &str, script: &str) {
         let path = self.bin.join(name);
         fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -129,7 +117,6 @@ impl Platform for FakePlatform {
     }
 }
 
-/// Runs the real `git` in `dir` as a test user, with fixed commit dates.
 pub fn git(dir: &Path, args: &[&str]) {
     let status = Command::new("git")
         .arg("-C")

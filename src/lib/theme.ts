@@ -1,7 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type LucideIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 
-/** The theme choices, in menu order. */
 export const themes = {
   light: { label: "Light", icon: SunIcon },
   dark: { label: "Dark", icon: MoonIcon },
@@ -12,7 +11,6 @@ export type Theme = keyof typeof themes;
 
 const storageKey = "reclaim.theme";
 
-/** The saved choice. A missing or unknown value reads as `"system"`. */
 export function storedTheme(): Theme {
   const value = localStorage.getItem(storageKey);
   return value !== null && Object.keys(themes).includes(value)
@@ -20,10 +18,7 @@ export function storedTheme(): Theme {
     : "system";
 }
 
-/**
- * Sets the app's appearance on macOS. The webview's `prefers-color-scheme`
- * follows it, so the listener in `main.tsx` toggles `.dark`.
- */
+/** The webview's `prefers-color-scheme` follows the macOS appearance, so the listener in `main.tsx` toggles `.dark`. */
 export function applyTheme(theme: Theme) {
   return getCurrentWindow().setTheme(theme === "system" ? null : theme);
 }

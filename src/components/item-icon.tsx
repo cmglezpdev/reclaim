@@ -16,7 +16,6 @@ import {
 } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 
-/** Where the app serves `file`, an image inside the item's folder. */
 export function iconUrl(id: ItemId, file: string) {
   return `${convertFileSrc(id, "icon")}?file=${encodeURIComponent(file)}`;
 }
@@ -26,10 +25,6 @@ const sizes = {
   lg: { box: "size-10", glyph: "size-6" },
 };
 
-/**
- * What stands for an item: the image or brand Rust chose for a project,
- * repo or worktree, else the icon of its tool, image or kind.
- */
 export function ItemIcon({
   item,
   size = "sm",
@@ -51,8 +46,6 @@ export function ItemIcon({
     );
   }
   const { icon } = item;
-  // The chosen brand, else the main framework or language, also shows while
-  // an image loads or when it fails to; an item with neither shows its kind.
   const brand = icon?.type === "brand" ? icon.name : itemBrands(item)[0];
   const fallback = brand ? brandIcon(brand) : kindIcon(item.kind);
   return (
@@ -82,7 +75,6 @@ export function ItemIcon({
   );
 }
 
-/** Draws an icon that a table in `@/lib/icons` picked, text-sized unless told otherwise. */
 export function GlyphIcon({
   icon: Icon,
   className,
@@ -93,7 +85,6 @@ export function GlyphIcon({
   return <Icon className={cn("size-4 shrink-0", className)} />;
 }
 
-/** An icon that stands for words: the words show on hover and to screen readers. */
 export function IconTip({
   icon,
   label,

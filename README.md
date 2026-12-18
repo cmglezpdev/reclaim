@@ -20,8 +20,8 @@ Run this in Terminal:
 curl -fsSL https://raw.githubusercontent.com/cmglezpdev/reclaim/main/install.sh | sh
 ```
 
-The script downloads the latest release, installs it in `/Applications`, and opens it. It runs on Apple silicon and
-Intel Macs. To install an older version, set `RECLAIM_VERSION`, such as `RECLAIM_VERSION=0.1.0`. To install somewhere
+The script downloads the latest release, installs it in `/Applications`, and opens it. When it cannot write there,
+it installs in `~/Applications`. It runs on Apple silicon and Intel Macs. To install an older version, set `RECLAIM_VERSION`, such as `RECLAIM_VERSION=0.1.0`. To install somewhere
 else, set `RECLAIM_INSTALL_DIR`. Quit Reclaim before you run it over an installed copy.
 
 Reclaim is not notarized by Apple. The script downloads with `curl`, which does not quarantine the file, so the app
@@ -37,8 +37,7 @@ After that, Reclaim updates itself from the button next to **Rescan**.
 - The UI shows and asks. The Rust core measures, decides and deletes.
 - UI components come from [shadcn/ui](https://ui.shadcn.com) (preset Nova). Add new ones with
   `pnpm dlx shadcn@latest add <name>`.
-- [docs/architecture.md](docs/architecture.md) explains how the pieces fit, and [docs/adr](docs/adr/README.md) records
-  why each decision was made.
+- [docs/adr](docs/adr/README.md) records the business rules and architecture choices that the code cannot explain.
 
 ## Layout
 
@@ -50,9 +49,8 @@ After that, Reclaim updates itself from the button next to **Rescan**.
 
 ## Develop
 
-Requires [rustup](https://rustup.rs), Node and pnpm. The repo pins their versions. `rust-toolchain.toml` pins Rust
-1.100.1, `.node-version` pins Node 26.14.0, and `packageManager` in `package.json` pins pnpm 12.25.1. Install the pinned
-Rust once:
+Requires [rustup](https://rustup.rs), Node and pnpm. The repo pins their versions in `rust-toolchain.toml`,
+`.node-version` and `package.json`. Install the pinned Rust once:
 
 ```sh
 rustup toolchain install
@@ -94,26 +92,8 @@ To list every item and plan cleaning each one, without touching anything:
 cargo run --release -p reclaim-core --example plan
 ```
 
-Checks for the frontend:
-
-```sh
-pnpm lint          # Oxlint
-pnpm format        # Prettier, writes changes
-pnpm format:check  # Prettier, fails on unformatted files
-```
-
-Checks for the Rust code:
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
-
-CI runs both sets of checks and `pnpm build` on every pull request and on each push to `main`. The `check` job passes
-only when all of them pass, and `main` requires it. A pull request that changes the build inputs, such as `Cargo.lock`,
-`pnpm-lock.yaml`, `crates/` or `src-tauri/`, also runs the `Release` workflow, which builds the disk image without
-publishing it.
+CI runs the checks in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every pull request, and `main`
+requires them. Run the same commands before you push.
 
 ## Releases
 
@@ -124,6 +104,3 @@ version and `fix` bumps the patch version.
 
 Merge the version PR to release. release-please then tags the release and starts the `Release` workflow, which builds a
 universal macOS disk image, attaches it to the GitHub release, and publishes it.
-
-The app is ad-hoc signed and not notarized. The first time you open it, macOS blocks it. Allow it in
-**System Settings > Privacy & Security**.

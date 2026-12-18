@@ -1,8 +1,5 @@
-// Checks that an update's signature verifies with the public key the app trusts.
-// Usage: node scripts/verify-update-signature.mjs <public key> <file> <signature file>
-// Both keys and signatures are Tauri's base64 of a minisign file. Tauri only
-// warns when it signs with a key that does not match the app's public key, and
-// every installed copy would then refuse the update, so a release checks here.
+// Tauri only warns when it signs with a key that does not match the app's
+// public key, and every installed copy would then refuse the update.
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
 

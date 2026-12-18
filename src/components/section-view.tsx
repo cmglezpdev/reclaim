@@ -30,10 +30,6 @@ const ages = [
   { label: "1 year", value: 365 },
 ];
 
-/**
- * The items of one section: what each kind adds up to, a filter for items
- * nobody changed lately, and the items as a tree, one tree per group.
- */
 export function SectionView({
   items,
   all,
@@ -134,8 +130,6 @@ export function SectionView({
         </div>
       )}
       {groups(shown).map(([group, list]) => {
-        // A group is the folder of a repo, or a kind of thing inside Docker.
-        // A repo's group shows the repo's icon when it is listed.
         const repo = all.find(
           (item) => item.path === group && projectKinds.has(item.kind),
         );

@@ -1,9 +1,6 @@
 import type { Item } from "@/bindings";
 
-/**
- * Kinds that many items share, in words. A kind that one tool owns, such as
- * `pnpm-store`, needs no entry: its one item already has a name.
- */
+/** A kind that one tool owns, such as `pnpm-store`, needs no entry: its one item already has a name. */
 const kindLabels: Record<string, string> = {
   "node-modules": "node_modules",
   "pnpm-store-in-project": "pnpm stores in projects",
@@ -29,7 +26,6 @@ const kindLabels: Record<string, string> = {
   "docker-container": "Docker containers",
 };
 
-/** The name of a group of items of one kind. */
 export function kindLabel(kind: string, items: Item[]) {
   const label = kindLabels[kind];
   if (label) return label;

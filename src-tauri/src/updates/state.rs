@@ -1,14 +1,6 @@
-//! What the updater is doing, as a state machine the page shows.
-//!
-//! The shell in `mod.rs` turns what happens (a check finished, a download
-//! failed, a cleanup ended) into an [`UpdateEvent`], and [`UpdateState::transition`]
-//! says what the state becomes. Nothing here does I/O, so the tests drive it
-//! directly.
-
 use serde::Serialize;
 use specta::Type;
 
-/// A newer version on the update feed, and what changed in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
@@ -16,7 +8,6 @@ pub struct Release {
     pub notes: Vec<NoteSection>,
 }
 
-/// One `### Title` of the release notes and its `* item` lines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteSection {
@@ -24,18 +15,13 @@ pub struct NoteSection {
     pub items: Vec<String>,
 }
 
-/// Why this copy of Reclaim cannot update itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum UnsupportedReason {
-    /// A debug build, run with `pnpm tauri dev`.
     Development,
-    /// macOS runs the app from a place the update cannot replace: a quarantined
-    /// copy that macOS moved to a random read-only folder, or the disk image.
     ReadOnlyLocation,
 }
 
-/// What a failed step can try again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "kind",
@@ -47,7 +33,6 @@ pub enum Retry {
     Download { release: Release },
 }
 
-/// Everything the update button can show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "kind",
@@ -55,12 +40,9 @@ pub enum Retry {
     rename_all_fields = "camelCase"
 )]
 pub enum UpdateState {
-    /// Never changes: no event applies.
     Unsupported {
         reason: UnsupportedReason,
     },
-    /// No update known. `checked_at` is when the last check ended, in
-    /// milliseconds since 1970 UTC, or `None` before the first one.
     Idle {
         checked_at: Option<u64>,
     },
@@ -68,17 +50,14 @@ pub enum UpdateState {
     Available {
         release: Release,
     },
-    /// `total` is `None` when the server does not say how big the update is.
     Downloading {
         release: Release,
         received: u64,
         total: Option<u64>,
     },
-    /// Downloaded, and a cleanup is running. Restarting waits for it to end.
     Waiting {
         release: Release,
     },
-    /// Replacing the app, then restarting it.
     Installing {
         release: Release,
     },
@@ -88,41 +67,19 @@ pub enum UpdateState {
     },
 }
 
-/// Something that happened to the updater.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateEvent {
-    /// The user, the start of the app or the window gaining focus asked for a check.
     Check,
-    /// The feed has no newer version. `checked_at` is in milliseconds since 1970 UTC.
-    NotAvailable {
-        checked_at: u64,
-    },
-    Available {
-        release: Release,
-    },
-    /// The user asked to download and install the release.
+    NotAvailable { checked_at: u64 },
+    Available { release: Release },
     Install,
-    /// `received` bytes of the download so far, out of `total` when known.
-    Progress {
-        received: u64,
-        total: Option<u64>,
-    },
-    /// The download is complete and its signature checked. `busy` is true when
-    /// a cleanup is running.
-    Downloaded {
-        busy: bool,
-    },
-    /// The cleanup that held the restart back ended.
+    Progress { received: u64, total: Option<u64> },
+    Downloaded { busy: bool },
     CleanupFinished,
-    /// The check, the download or the install failed, with a short message.
-    Failed {
-        message: String,
-    },
+    Failed { message: String },
 }
 
 impl UpdateState {
-    /// The state after `event`, or `None` when the event does not apply now,
-    /// such as a second check while one is running.
     pub fn transition(&self, event: UpdateEvent) -> Option<UpdateState> {
         use UpdateEvent as Event;
         use UpdateState as State;
@@ -196,9 +153,6 @@ impl UpdateState {
     }
 }
 
-/// Reads the `### Title` headings and their `* item` lines from release
-/// notes, the format `scripts/release-notes.mjs` writes. Other lines are left
-/// out, and so are items before the first heading.
 pub fn parse_release_notes(text: &str) -> Vec<NoteSection> {
     let mut notes: Vec<NoteSection> = Vec::new();
     for line in text.lines() {
@@ -239,7 +193,6 @@ mod tests {
         }
     }
 
-    /// Runs the events in order from `state`, skipping the ones that do not apply.
     fn run(state: UpdateState, events: Vec<UpdateEvent>) -> UpdateState {
         events.into_iter().fold(state, |state, event| {
             state.transition(event).unwrap_or(state)

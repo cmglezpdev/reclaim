@@ -1,8 +1,3 @@
-// Prints latest.json, the update feed that every installed copy of Reclaim
-// reads from the newest GitHub release.
-// Usage: node scripts/updater-manifest.mjs <version> <url> <sig-file> <notes-file>
-// <url> is where the release serves the universal .app.tar.gz, and
-// <sig-file> is the .sig that `tauri build` wrote next to it.
 import { readFileSync } from "node:fs";
 
 const [version, url, sigFile, notesFile] = process.argv.slice(2);

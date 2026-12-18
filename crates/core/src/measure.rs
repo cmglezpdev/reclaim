@@ -13,25 +13,17 @@ use specta::Type;
 
 use crate::{Bytes, Item, ItemId};
 
-/// The least time between two progress reports for one folder.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
-/// What measuring a folder found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Measurement {
-    /// Apparent size: the sum of file lengths, not the blocks they use.
     pub size: Bytes,
     pub files: u64,
-    /// Entries that could not be read, usually for lack of permission.
     pub unreadable: u64,
-    /// Folders inside that belong to another volume, such as a disk mounted
-    /// there. The walk does not enter them.
     pub other_volumes: u64,
-    /// Repos and worktrees inside: each `.git` below the folder's own.
     pub repos: u64,
 }
 
-/// What a scan reports while it measures items.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(
     tag = "type",
@@ -39,26 +31,20 @@ pub struct Measurement {
     rename_all_fields = "camelCase"
 )]
 pub enum ScanEvent {
-    /// The item is being measured and has this much so far.
-    Progress { id: ItemId, size: Bytes, files: u64 },
+    Progress {
+        id: ItemId,
+        size: Bytes,
+        files: u64,
+    },
     Measured {
         id: ItemId,
         size: Bytes,
         files: u64,
         unreadable: u64,
     },
-    /// Every item has been measured.
     Finished,
 }
 
-/// Measures each item in turn and ends with [`ScanEvent::Finished`]. Items
-/// whose source knows their size come first, with that size, not walked.
-///
-/// Items run one at a time because [`measure`] already reads folders in parallel.
-/// Items inside another run first, and the outer one adds their sizes instead
-/// of reading them again.
-/// When `on_event` returns [`ControlFlow::Break`], the scan stops at once and
-/// sends nothing more, not even `Finished`.
 pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> ControlFlow<()> {
     for item in items {
         if let Some(size) = item.size {
@@ -72,14 +58,12 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> 
     }
     let mut order: Vec<&Item> = items.iter().filter(|item| item.size.is_none()).collect();
     order.sort_by_key(|item| Reverse(item.path.components().count()));
-    // The measured folders that no other measured folder holds.
     let mut outermost: Vec<(PathBuf, Measurement)> = Vec::new();
     for item in order {
         let (inner, rest) = outermost
             .drain(..)
             .partition(|(path, _)| *path != item.path && path.starts_with(&item.path));
         outermost = rest;
-        // `?` on a `ControlFlow` returns the `Break` at once and unwraps a `Continue`.
         let (measurement, hard_links) =
             measure_every(&item.path, &inner, PROGRESS_INTERVAL, |size, files| {
                 on_event(ScanEvent::Progress {
@@ -94,8 +78,6 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> 
             files: measurement.files,
             unreadable: measurement.unreadable,
         })?;
-        // A file with several links counts once in an outer walk, which
-        // needs to see this folder's links again.
         if !hard_links {
             outermost.push((item.path.clone(), measurement));
         }
@@ -103,15 +85,6 @@ pub fn scan(items: &[Item], on_event: impl Fn(ScanEvent) -> ControlFlow<()>) -> 
     on_event(ScanEvent::Finished)
 }
 
-/// Adds up the files under `root`, reading folders in parallel.
-///
-/// Never follows symlinks and never enters another volume. A file with several
-/// hard links counts once. A missing `root` holds nothing, unless it is
-/// [`hidden`], then it is unreadable. Entries it cannot read count as
-/// unreadable and the walk goes on. Calls `on_progress` with the running size
-/// and file count at most every [`PROGRESS_INTERVAL`], whatever the walk is
-/// reading; when it returns [`ControlFlow::Break`], the walk stops and
-/// `measure` returns that `Break`.
 pub fn measure(
     root: &Path,
     on_progress: impl Fn(Bytes, u64) -> ControlFlow<()>,
@@ -120,7 +93,6 @@ pub fn measure(
     ControlFlow::Continue(measurement)
 }
 
-/// [`measure`] to the end, with no progress reports.
 pub(crate) fn measure_whole(root: &Path) -> Measurement {
     match measure(root, |_, _| ControlFlow::Continue(())) {
         ControlFlow::Continue(measurement) => measurement,
@@ -128,9 +100,6 @@ pub(crate) fn measure_whole(root: &Path) -> Measurement {
     }
 }
 
-/// [`measure`] with its own interval, so tests can report on every entry,
-/// adding the folders in `inner`, measured already, instead of reading them.
-/// Also says whether it read a file with more than one link.
 fn measure_every(
     root: &Path,
     inner: &[(PathBuf, Measurement)],
@@ -158,7 +127,6 @@ fn measure_every(
     };
     let root_device = root_metadata.dev();
 
-    // Each entry carries its metadata, read on the walker's worker threads.
     let walk = WalkDirGeneric::<((), Option<Metadata>)>::new(root)
         .skip_hidden(false)
         .follow_links(false)
@@ -184,10 +152,7 @@ fn measure_every(
     let mut seen_links = HashSet::new();
     let mut last_report = Instant::now();
     for entry in walk {
-        // Checked before each entry of any kind, so a walk through folders or
-        // unreadable entries alone still reports, and can still be stopped.
         if last_report.elapsed() >= interval {
-            // Returning drops `walk`, which stops its worker threads.
             on_progress(total.size, total.files)?;
             last_report = Instant::now();
         }
@@ -206,7 +171,6 @@ fn measure_every(
             total.repos += 1;
         }
         let Some(metadata) = &entry.client_state else {
-            // The entry vanished or could not be read after it was listed.
             total.unreadable += 1;
             continue;
         };
@@ -225,9 +189,8 @@ fn measure_every(
     ControlFlow::Continue((total, !seen_links.is_empty()))
 }
 
-/// Whether `path` may exist where Reclaim cannot see it. macOS says "not
-/// found" for a file in another app's protected folder, such as a group
-/// container, but refuses to list the folder that holds it.
+/// macOS says "not found" for a file in another app's protected folder, such
+/// as a group container, but refuses to list the folder that holds it.
 pub(crate) fn hidden(path: &Path) -> bool {
     path.parent().is_some_and(|parent| {
         fs::read_dir(parent).is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
@@ -250,7 +213,6 @@ mod tests {
         fs::write(path, vec![0u8; len]).unwrap();
     }
 
-    /// Progress events depend on timing, so the scan tests skip them.
     fn is_progress(event: &ScanEvent) -> bool {
         matches!(event, ScanEvent::Progress { .. })
     }
@@ -319,7 +281,6 @@ mod tests {
 
         let measurement = measure_whole(root.path());
 
-        // A symlink's own length is the length of the path it stores.
         let link_lengths = big_file.as_os_str().len() + outside.path().as_os_str().len();
         assert_eq!(
             (measurement.size, measurement.files),
@@ -464,7 +425,6 @@ mod tests {
         ];
         let events = RefCell::new(Vec::new());
 
-        // Stop right after the first item is measured.
         let flow = scan(&items, |event| {
             if is_progress(&event) {
                 return ControlFlow::Continue(());
@@ -491,7 +451,6 @@ mod tests {
         write_bytes(&root.path().join("b/file"), 20);
         let reports = RefCell::new(Vec::new());
 
-        // With no interval, every entry reports. Stop once one file is counted.
         let flow = measure_every(root.path(), &[], Duration::ZERO, |_, files| {
             reports.borrow_mut().push(files);
             if files > 0 {
@@ -503,7 +462,6 @@ mod tests {
 
         assert_eq!(flow, ControlFlow::Break(()));
         let reports = reports.into_inner();
-        // Some entries were walked first, and nothing came after the stop.
         assert!(reports.len() > 1);
         assert_eq!(reports.last(), Some(&1));
     }

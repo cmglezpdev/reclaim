@@ -7,27 +7,21 @@ use std::time::{Duration, Instant};
 
 use rustix::process::{Pid, Signal, kill_process_group, setsid};
 
-/// How long a stopped command gets to exit after `SIGTERM` before `SIGKILL`.
 const GRACE: Duration = Duration::from_secs(5);
 
-/// How long each output pipe may stay open after the command exits.
 const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
-/// What a command left behind when it exited on its own.
 pub(crate) struct Finished {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
 
-/// A child process in its own session, and so its own process group.
-/// Dropping it kills the group and reaps the child, so no early return leaves
-/// the child, or what it started, running.
 pub(crate) struct Reaped(Child);
 
 impl Reaped {
-    /// Starts `command` in a new session, with no controlling terminal, so a
-    /// shell that reads or sets up the terminal never stops waiting for it.
+    /// A new session has no controlling terminal, so a shell that reads or sets
+    /// up the terminal never stops waiting for it.
     #[expect(
         clippy::disallowed_methods,
         reason = "the one place that starts a program"
@@ -41,8 +35,6 @@ impl Reaped {
         command.spawn().map(Self)
     }
 
-    /// Sends `signal` to the child's process group. A group that is already
-    /// gone cannot be signaled, and that is fine.
     fn signal(&self, signal: Signal) {
         let _ = kill_process_group(Pid::from_child(&self.0), signal);
     }
@@ -55,14 +47,6 @@ impl Drop for Reaped {
     }
 }
 
-/// Runs `command` with no input and stops it if it runs longer than `limit`.
-///
-/// The command runs in its own process group. Whatever it started and left
-/// running in that group is killed once it exits. Fails with `TimedOut` when
-/// it had to be stopped: it gets `SIGTERM` first, then `SIGKILL` if it is
-/// still running after a grace period. Also fails with `TimedOut` when
-/// something it started outside its group still holds its output open two
-/// seconds after it exited; that output is lost.
 pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Finished> {
     let mut child = Reaped::spawn(
         command
@@ -97,9 +81,8 @@ pub(crate) fn run(command: &mut Command, limit: Duration) -> io::Result<Finished
     })
 }
 
-/// Reads a pipe to its end on its own thread, so a full pipe never blocks the
-/// child. The thread sends what it read once the pipe closes; nobody waits
-/// for a pipe that never closes.
+/// Something the command started may hold the pipe open forever, so nobody
+/// joins this thread.
 fn read_all(mut pipe: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>>> {
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || {
@@ -109,7 +92,6 @@ fn read_all(mut pipe: impl Read + Send + 'static) -> Receiver<io::Result<Vec<u8>
     receiver
 }
 
-/// The child's exit status, or `None` if it is still running after `limit`.
 fn wait(child: &mut Child, limit: Duration) -> io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + limit;
     loop {

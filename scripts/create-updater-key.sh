@@ -1,8 +1,4 @@
 #!/bin/sh
-# Creates the key pair that signs Reclaim's updates.
-# Usage: scripts/create-updater-key.sh [folder]
-# Writes updater.key, updater.key.pub and password to the folder, by default
-# $RECLAIM_SIGNING_DIR or ~/.config/reclaim-signing. Refuses to overwrite a key.
 set -eu
 
 dir=${1:-${RECLAIM_SIGNING_DIR:-$HOME/.config/reclaim-signing}}

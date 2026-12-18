@@ -11,20 +11,15 @@ use std::time::Duration;
 use super::{OpenFile, Platform, PlatformError};
 use crate::{Bytes, process};
 
-/// The app's bundle identifier, which names its folder in Application Support.
 const APP_ID: &str = "io.github.cmglezpdev.reclaim";
 
-/// The longest `lsof` may run before Reclaim gives up on it.
 const LSOF_TIME_LIMIT: Duration = Duration::from_secs(10);
 
-/// The longest the user's login shell may take to report its environment.
 const SHELL_TIME_LIMIT: Duration = Duration::from_secs(10);
 
 /// Printed right before the shell's environment, to skip what its startup files print.
 const ENV_MARKER: &[u8] = b"__RECLAIM_ENV__";
 
-/// Where installers put tools on a Mac, searched after the shell's `PATH`.
-/// `~/` means the home folder.
 const TOOL_DIRS: &[&str] = &[
     "/opt/homebrew/bin",
     "/usr/local/bin",
@@ -51,10 +46,8 @@ impl MacOs {
         Ok(Self::at(&home))
     }
 
-    /// The platform for a user whose home is `home`.
-    ///
-    /// Folders are kept at their real location, with links and letter case
-    /// resolved, so the paths of items match what the safety checks resolve.
+    /// Links and letter case are resolved so the paths of items match what the
+    /// safety checks resolve.
     fn at(home: &Path) -> Self {
         let home = real(home);
         Self {
@@ -67,7 +60,6 @@ impl MacOs {
     }
 }
 
-/// The real location of `path`, or `path` itself when it cannot be resolved.
 fn real(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
@@ -98,23 +90,18 @@ impl Platform for MacOs {
         Ok(Bytes(stats.f_bavail * u64::from(stats.f_bsize)))
     }
 
-    /// Lists the files other processes have open, with `lsof`, which sees only
-    /// the user's own processes. Reclaim's own files, such as the folders a
-    /// running scan holds open, are left out.
+    /// Reclaim's own files are left out, since a running scan holds open the
+    /// folders it measures.
     fn open_files(&self) -> io::Result<Vec<OpenFile>> {
         lsof(&[])
     }
 
-    /// Lists the working folders of other processes, with `lsof`, the same way.
     fn working_folders(&self) -> io::Result<Vec<OpenFile>> {
         lsof(&["-a", "-d", "cwd"])
     }
 
-    /// Asks the user's login shell for its environment the first time, since
-    /// an app opened from the Finder gets only a minimal `PATH`.
-    ///
-    /// Falls back to this process's environment if the shell fails, and adds
-    /// the folders where installers put tools to the end of `PATH` either way.
+    /// An app opened from the Finder gets only a minimal `PATH`, so the user's
+    /// login shell is asked for its environment.
     fn user_env(&self) -> &HashMap<OsString, OsString> {
         self.user_env.get_or_init(|| {
             let shell = env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
@@ -140,10 +127,9 @@ impl Platform for MacOs {
     }
 }
 
-/// The files `lsof` lists with these extra arguments, leaving out Reclaim's
-/// own. A fork of Reclaim that has not yet run its program holds Reclaim's
-/// files too, under its own pid, so it is left out as well: its parent is
-/// Reclaim and its command is still Reclaim's.
+/// A fork of Reclaim that has not yet run its program holds Reclaim's files
+/// too, under its own pid, so it is left out as well: its parent is Reclaim
+/// and its command is still Reclaim's.
 fn lsof(args: &[&str]) -> io::Result<Vec<OpenFile>> {
     let lsof = process::run(
         Command::new("/usr/sbin/lsof")
@@ -177,7 +163,6 @@ fn lsof(args: &[&str]) -> io::Result<Vec<OpenFile>> {
         .collect())
 }
 
-/// One process in `lsof -F cRn` output, with the names of the files it holds.
 struct LsofProcess<'a> {
     pid: &'a [u8],
     command: &'a [u8],
@@ -185,7 +170,6 @@ struct LsofProcess<'a> {
     names: Vec<&'a [u8]>,
 }
 
-/// Splits `lsof -F` output into its processes. Each starts at a `p` line.
 fn processes(output: &[u8]) -> Vec<LsofProcess<'_>> {
     let mut processes: Vec<LsofProcess> = Vec::new();
     for line in output.split(|byte| *byte == b'\n') {
@@ -214,11 +198,10 @@ fn processes(output: &[u8]) -> Vec<LsofProcess<'_>> {
     processes
 }
 
-/// The environment a login, interactive shell ends up with, which is where
-/// version managers such as fnm or nvm put their tools on the `PATH`.
-///
-/// The shell starts in `/`, so no project's settings, such as a direnv
-/// `.envrc`, load into the environment every tool command gets.
+/// Login and interactive, since that is where version managers such as fnm
+/// or nvm put their tools on the `PATH`. It starts in `/`, so no project's
+/// settings, such as a direnv `.envrc`, load into every tool command's
+/// environment.
 fn shell_env(shell: &OsStr) -> Option<HashMap<OsString, OsString>> {
     let script = format!(
         "printf %s {}; exec /usr/bin/env -0",
@@ -250,8 +233,6 @@ fn shell_env(shell: &OsStr) -> Option<HashMap<OsString, OsString>> {
     vars.contains_key(OsStr::new("PATH")).then_some(vars)
 }
 
-/// Reads a file name as `lsof` prints it.
-///
 /// `lsof` prints a byte it will not show as `\\`, `\b`, `\f`, `\n`, `\r`, `\t`
 /// or `\xNN`, which read back exactly. Other control bytes become `^` and a
 /// character, which a name can also hold as it is, so from the first such pair
@@ -300,7 +281,6 @@ mod tests {
     use crate::process::Reaped;
     use crate::{AppCaches, Discovery, Registry, StepResult, execute};
 
-    /// A registry over a home at `home` that holds one app cache folder.
     fn registry_with_cache(home: &Path, real_home: &Path) -> (Registry, PathBuf) {
         let folder = real_home.join("Library/Caches/com.example.app");
         fs::create_dir_all(&folder).unwrap();
@@ -338,7 +318,6 @@ mod tests {
         assert!(!folder.exists());
     }
 
-    /// A scratch disk image mounted at a folder, detached when this is dropped.
     struct Mounted(PathBuf);
 
     impl Mounted {
@@ -456,8 +435,7 @@ mod tests {
         let _held = File::create(&path).unwrap();
         let (reader, mut writer) = std::io::pipe().unwrap();
         let mut command = Command::new("/usr/bin/true");
-        // SAFETY: read is async-signal-safe and allocates nothing. The fork
-        // waits in it, still holding this process's files, until told to go.
+        // SAFETY: read is async-signal-safe and allocates nothing.
         unsafe {
             command.pre_exec(move || {
                 let _ = rustix::io::read(&reader, &mut [0u8; 1]);
@@ -475,7 +453,6 @@ mod tests {
         assert!(!open_files.contains(&OpenFile::Path(path)));
     }
 
-    /// Another process that holds `paths` open until this is dropped.
     fn held_open(paths: &[PathBuf]) -> Reaped {
         for path in paths {
             File::create(path).unwrap();

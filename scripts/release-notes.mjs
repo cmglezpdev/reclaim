@@ -1,5 +1,3 @@
-// Prints one version's notes from CHANGELOG.md as plain text, for latest.json.
-// Usage: node scripts/release-notes.mjs <version> [CHANGELOG.md]
 // The app shows each `### Title` and its `* item` lines, so links, commit
 // hashes and scopes are dropped here.
 import { readFileSync } from "node:fs";
@@ -31,13 +29,9 @@ const notes = lines
   .slice(start + 1, end === -1 ? undefined : end)
   .map((line) =>
     line
-      // ([#9](…)) and ([eb6c976](…)) after each item.
       .replace(/\s*\(\[[^\]]*\]\([^)]*\)\)/g, "")
-      // `, closes [#12](…)` after an item whose commit closed an issue.
       .replace(/,\s*closes\b.*$/i, "")
-      // **core:** scope prefixes.
       .replace(/^\* \*\*[^*]+:\*\* /, "* ")
-      // Any other link keeps its text.
       .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
       .trimEnd(),
   )

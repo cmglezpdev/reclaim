@@ -1,43 +1,5 @@
-# What Reclaim looks for while it searches the home folder for repos and projects.
-#
-# A [[marker]] names a kind of project and the entries that give it away: a folder
-# that holds one of them is a project, unless a repo holds it. A `*` in a name
-# matches any run of characters, so "*.csproj" matches "App.csproj". What a
-# project is written in and the frameworks it uses come from stack.toml.
-#
-# A [[junk]] names folders that a build or an install makes and can make again.
-# Each one becomes an item in Projects that Reclaim can delete. The search lists
-# it only when its project gives it away, so a `build` folder of source code is
-# never offered, and it never looks inside it:
-# kind         The item's kind. Unique.
-# names        Folder names. Same patterns as markers.
-# next_to      Files that must sit in the same folder, such as "package.json".
-# regenerates  How the folder comes back after it is deleted.
-# risk         "low", "medium" or "high".
-# note         Optional. What the user should know before deleting it.
-#
-# [skip] lists folders the search never enters. They are never projects, and
-# looking inside them costs time:
-# names       Entries with these names, anywhere. Same patterns as markers. When
-#             Reclaim dates a project's last change, it ignores them too.
-# paths.<os>  These folders. Same paths as caches.toml: `/`, `~/` or `$VAR/`.
-#
-# The search also skips every folder another part of Reclaim already lists,
-# such as the caches in caches.toml, and never enters another disk or a link.
-#
-# [worktrees] says what Reclaim tells about each git worktree:
-# ignore_changes  Names that never count as uncommitted changes, such as files
-#                 tools leave behind. Same patterns as markers.
-# [[worktrees.creator]]
-#   name   Who makes worktrees in these places, such as "T3 Code".
-#   paths  Folders the worktrees live in. Same paths as caches.toml, or `*/` and
-#          folder names to match those folders anywhere. The first creator
-#          whose paths hold a worktree made it; with none, it was made by hand.
-# [worktrees.chats]
-#   A tool that keeps each folder's chats in `folder`, in a folder named after
-#   the path with each character but ASCII letters and digits turned into `-`,
-#   as Claude Code does. A chat that changed in the last `hours` means the
-#   worktree is in use.
+# A junk folder is listed only when its project gives it away, so a `build`
+# folder of source code is never offered.
 
 [[marker]]
 kind = "Node"

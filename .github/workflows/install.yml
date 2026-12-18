@@ -16,10 +16,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
-      # Against the newest published release, as a user would run it.
       - name: Install, refuse while Reclaim runs, then upgrade over it
         run: |
-          sh < install.sh # installs and opens Reclaim
+          sh < install.sh
           sleep 5
           pgrep -f /Applications/Reclaim.app/Contents/MacOS/reclaim
           if sh < install.sh 2> error.txt; then exit 1; fi

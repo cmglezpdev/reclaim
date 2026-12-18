@@ -1,17 +1,12 @@
-//! One short line for each way an update can fail.
-//!
 //! The popover has room for a sentence, not for a URL, a chain of causes or
 //! the plugin's advice to developers.
 
 use tauri_plugin_updater::Error;
 
-/// The longest message the popover shows, in characters.
 const MAX_LENGTH: usize = 120;
 
-/// What the popover says about `error`.
 pub fn error_message(error: &Error) -> String {
     match error {
-        // A stalled check or download ends with a read timeout.
         Error::Reqwest(error) if error.is_timeout() => {
             "The update server stopped answering.".to_owned()
         }
@@ -36,13 +31,11 @@ pub fn error_message(error: &Error) -> String {
     }
 }
 
-/// The three-digit code after `status: `, if there is one.
 fn status_code(message: &str) -> Option<u16> {
     let (_, rest) = message.split_once("status: ")?;
     rest.get(..3)?.parse().ok()
 }
 
-/// The first line of `message`, cut to [`MAX_LENGTH`] characters.
 fn first_line(message: &str) -> String {
     let line = message.lines().next().unwrap_or_default().trim();
     if line.is_empty() {
@@ -63,7 +56,6 @@ mod tests {
 
     use super::*;
 
-    /// Requests `url` with a 200 ms read timeout and returns the error.
     fn request_error(url: &str) -> Error {
         // The plugin installs the same provider before its first request.
         // The tests send only plain http, so its age does not matter.
@@ -82,7 +74,6 @@ mod tests {
 
     #[test]
     fn a_server_that_refuses_the_connection_is_unreachable() {
-        // Bind a free port, then close it, so nothing listens there.
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
@@ -98,7 +89,6 @@ mod tests {
     fn a_server_that_never_answers_stopped_answering() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
-        // Accept the connection and read the request, but never reply.
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0; 1024];
