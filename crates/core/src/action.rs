@@ -456,6 +456,13 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
         };
         outcome.steps.push(StepOutcome { id, result, backup });
     }
+    let touched = outcome
+        .steps
+        .iter()
+        .any(|step| !matches!(step.result, StepResult::Skipped { .. }));
+    if touched {
+        registry.forget_last_scan();
+    }
     outcome
 }
 
@@ -834,6 +841,7 @@ fn changed(path: &Path) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::ops::ControlFlow;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
 
@@ -913,6 +921,33 @@ mod tests {
         assert_eq!(results(&outcome), [&StepResult::Done { freed: Bytes(300) }]);
         assert_eq!((outcome.estimated, outcome.freed), (Bytes(300), Bytes(300)));
         assert!(!folder.exists());
+    }
+
+    #[test]
+    fn a_cleanup_that_deletes_something_drops_the_last_scan() {
+        let (platform, _, id) = platform_with_cache(300);
+        let data = platform.data.clone();
+        let registry = registry(platform);
+        let _ = registry.scan(|_| ControlFlow::Continue(()));
+        assert!(registry.last_scan().snapshot.is_some());
+
+        execute(&registry, &[id.into()]);
+
+        assert!(registry.last_scan().snapshot.is_none());
+        assert!(!data.join("last-scan.json").exists());
+    }
+
+    #[test]
+    fn a_cleanup_that_skips_everything_keeps_the_last_scan() {
+        let (platform, folder, id) = platform_with_cache(300);
+        let registry = registry(platform);
+        let _ = registry.scan(|_| ControlFlow::Continue(()));
+        fs::remove_dir_all(&folder).unwrap();
+
+        let outcome = execute(&registry, &[id.into()]);
+
+        assert!(outcome.steps.iter().all(|step| is_skipped(&step.result)));
+        assert!(registry.last_scan().snapshot.is_some());
     }
 
     fn set_mode(path: &Path, mode: u32) {
@@ -1505,6 +1540,36 @@ mod tests {
         assert_eq!(plan.steps.len(), 2, "{plan:?}");
         assert!(plan.left_out.is_empty());
         assert_eq!(plan.total, Bytes(550));
+    }
+
+    #[test]
+    fn never_runs_a_tool_command_read_back_from_the_last_scan() {
+        let (platform, _, id) = platform_with_tool_cache();
+        install_cleaner(&platform, "true");
+        let data = platform.data.clone();
+        let listing = tool_registry(platform);
+        let mut item = listing.find(&id).unwrap();
+        assert!(matches!(item.actions[1], ActionKind::RunTool { .. }));
+        item.section = Section::Projects;
+        let kept = crate::Snapshot {
+            taken_at: crate::Timestamp(0),
+            items: vec![item],
+            sizes: Vec::new(),
+        };
+        crate::snapshot::write(&data, &kept).unwrap();
+        let mut relaunched = FakePlatform::new();
+        relaunched.data = data;
+        let restoring = registry(relaunched);
+
+        restoring.restore();
+
+        let restored = restoring.items().into_iter().find(|item| item.id == id);
+        let actions = restored.unwrap().actions;
+        assert!(
+            !actions
+                .iter()
+                .any(|action| matches!(action, ActionKind::RunTool { .. }))
+        );
     }
 
     #[test]

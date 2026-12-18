@@ -4,6 +4,8 @@
 
 Accepted. Landed in PR #18.
 
+Updated by [ADR 0044](0044-show-the-last-scan-on-launch.md). The page no longer scans each time it loads: it shows the last complete scan and scans again only when that scan is from an earlier calendar day. A scan runs through `Registry::scan`, which keeps a scan that finishes and nothing from one that stops.
+
 ## Context
 
 The page starts a scan each time it loads, and `measure_items` runs it on a thread of its own (see [ADR 0005](0005-measuring-folder-sizes.md)). Before PR #18, that thread ran until it had walked every item, even after its page was gone, and nothing stopped a second scan from starting beside it. A reload during a long scan left two full disk walks reading at the same time.

@@ -6,7 +6,7 @@ use specta::Type;
 use crate::{IconSource, Locate, ToolCommand};
 
 /// Something the app shows: a folder, a cache, a repo, a Docker image.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub id: ItemId,
@@ -73,15 +73,17 @@ impl From<String> for ItemId {
 }
 
 /// A size on disk, in bytes.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type,
+)]
 pub struct Bytes(pub u64);
 
 /// A moment in time, in whole seconds since 1970-01-01 UTC.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 pub struct Timestamp(pub u64);
 
 /// Where the UI lists an item. A section is a filter over items, not a screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Section {
     Caches,
@@ -100,14 +102,14 @@ pub enum Risk {
 }
 
 /// A labeled piece of information about an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Fact {
     pub label: String,
     pub value: FactValue,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum FactValue {
     Text(String),
@@ -118,7 +120,7 @@ pub enum FactValue {
 ///
 /// Its safety is always the worst safety of its checks, so a single check
 /// that is not safe, or that Reclaim could not make, keeps the item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Verdict {
     safety: Safety,
@@ -146,7 +148,7 @@ impl Verdict {
 }
 
 /// How safe removing an item is, from best to worst.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum Safety {
     Safe,
@@ -157,7 +159,7 @@ pub enum Safety {
 
 /// One thing Reclaim checked before calling an item safe to remove, such as
 /// "No uncommitted changes".
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
     pub safety: Safety,
@@ -174,7 +176,7 @@ impl Check {
 }
 
 /// An action the UI may offer for an item.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",

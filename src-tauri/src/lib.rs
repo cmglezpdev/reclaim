@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use percent_encoding::percent_decode_str;
 use reclaim_core::{
-    ActionKind, Approved, Icon, IconSource, Item, ItemId, Outcome, Plan, PlanError, Registry,
-    ScanEvent, execute, plan, scan,
+    ActionKind, Approved, Icon, IconSource, Item, ItemId, LastScan, Outcome, Plan, PlanError,
+    Registry, ScanEvent, execute, plan,
 };
 use tauri::http::{Response, StatusCode, Uri, header};
 use tauri::ipc::Channel;
@@ -26,6 +26,20 @@ use updates::{CleanupRefused, Cleanups, UpdateChanged, UpdateSnapshot, Updates};
 fn list_items(registry: State<'_, Registry>) -> Vec<Item> {
     registry.discover();
     registry.items()
+}
+
+/// The last scan that measured every item, kept from an earlier launch or
+/// from a scan since, if any, and whether to scan again: whether neither it
+/// nor a search happened today.
+#[tauri::command(async)]
+fn last_scan(registry: State<'_, Registry>) -> LastScan {
+    registry.last_scan()
+}
+
+/// Whether to scan again, as `last_scan` says, without sending the scan.
+#[tauri::command(async)]
+fn scan_due(registry: State<'_, Registry>) -> bool {
+    registry.scan_due()
 }
 
 /// Numbers each scan. Only the newest scan should run: an older one sees a
@@ -49,16 +63,16 @@ fn inspect_items(registry: State<'_, Registry>) -> Vec<Item> {
 /// Measures every item on a background thread and streams what it finds.
 ///
 /// Returns at once; the last event on `on_event` is `finished`. The scan stops
-/// early, without `finished`, when a newer scan starts. The page starts a scan
-/// each time it loads, so a reload stops the old one.
+/// early, without `finished`, when a newer scan starts, and then it keeps
+/// nothing. A scan that finishes becomes the last scan before `finished` goes
+/// out.
 #[tauri::command]
 fn measure_items(app: AppHandle, latest: State<'_, LatestScan>, on_event: Channel<ScanEvent>) {
     // `fetch_add` returns the old value, so this scan's number is one more.
     let this_scan = latest.0.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let latest = app.state::<LatestScan>();
-        let items = app.state::<Registry>().items();
-        let _ = scan(&items, |event| {
+        let _ = app.state::<Registry>().scan(|event| {
             if latest.0.load(Ordering::SeqCst) != this_scan {
                 return ControlFlow::Break(());
             }
@@ -202,6 +216,8 @@ pub fn run() {
     let builder = Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             list_items,
+            last_scan,
+            scan_due,
             inspect_items,
             measure_items,
             reveal_item,
@@ -229,6 +245,7 @@ pub fn run() {
         .expect("failed to export TypeScript bindings");
 
     let registry = Registry::with_defaults().expect("failed to start the Reclaim engine");
+    registry.restore();
 
     let mut context = tauri::generate_context!();
     updates::allow_insecure_feed_override(&mut context);
