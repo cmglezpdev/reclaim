@@ -1,5 +1,6 @@
 import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import { cn } from "cn";
 import logo from "@/assets/logo.svg";
 import type { Item, ItemId, Section } from "@/bindings";
 import { ItemDetails } from "@/components/item-details";
@@ -180,24 +181,26 @@ export default function App() {
               onClick={() => void rescan()}
             >
               <RefreshCwIcon
-                className={scanning ? "animate-spin" : undefined}
+                data-icon="inline-start"
+                className={cn(scanning && "animate-spin")}
               />
               Rescan
             </Button>
           </div>
         </header>
-        <TabsContent
-          value={view}
-          className="min-h-0 overflow-y-auto p-6 text-base"
-        >
-          {error && (
-            <Alert variant="destructive" className="mb-4">
-              <CircleAlertIcon />
-              <AlertTitle>The scan stopped</AlertTitle>
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          {renderView()}
+        <TabsContent value={view} className="min-h-0 overflow-y-auto p-6">
+          {/* TabsContent sets text-sm for short panels; the views keep the
+              body size, so they are not smaller than before. */}
+          <div className="text-base">
+            {error && (
+              <Alert variant="destructive" className="mb-4">
+                <CircleAlertIcon />
+                <AlertTitle>The scan stopped</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+            {renderView()}
+          </div>
         </TabsContent>
         <SelectionTray
           count={selectedItems.length}
