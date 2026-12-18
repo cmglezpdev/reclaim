@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use crate::git::Git;
-use crate::history::History;
+use crate::history::{History, HistoryEntry};
 use crate::measure::measure_whole;
 use crate::project;
 use crate::removal::{self, NO_GIT};
+use crate::snapshot;
 use crate::worktree;
 use crate::{
     ActionKind, Backup, Bytes, Item, ItemId, Locate, Measurement, OpenFile, Platform, Registry,
@@ -32,7 +33,7 @@ pub struct Plan {
     pub total: Bytes,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanStep {
     pub id: ItemId,
@@ -46,7 +47,7 @@ pub struct PlanStep {
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -133,7 +134,7 @@ pub struct StepOutcome {
     pub backup: Option<Backup>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
@@ -373,18 +374,25 @@ pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
                         Some(reason),
                     ),
                 };
-                if let Err(error) = file.record(&step, &result, backup.as_ref()) {
+                let entry = HistoryEntry {
+                    at: snapshot::now(),
+                    step,
+                    result,
+                    backup,
+                };
+                if let Err(error) = file.record(&entry) {
                     history = Err(format!(
                         "Reclaim stopped because it could not write the history file: {error}"
                     ));
                 } else if let Some(reason) = stop {
                     history = Err(reason);
                 }
-                if let StepResult::Done { freed } | StepResult::Failed { freed, .. } = result {
-                    outcome.estimated.0 += step.size.0;
+                if let StepResult::Done { freed } | StepResult::Failed { freed, .. } = entry.result
+                {
+                    outcome.estimated.0 += entry.step.size.0;
                     outcome.freed.0 += freed.0;
                 }
-                (result, backup)
+                (entry.result, entry.backup)
             }
         };
         outcome.steps.push(StepOutcome { id, result, backup });
@@ -756,7 +764,7 @@ mod tests {
     use super::*;
     use crate::history::HISTORY_FILE;
     use crate::platform::fake::FakePlatform;
-    use crate::{AppCaches, CatalogCaches, Discovery, Provider, Section, SystemFolders};
+    use crate::{AppCaches, CatalogCaches, Discovery, Provider, Section, SystemFolders, Timestamp};
 
     fn write_bytes(path: &Path, len: usize) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1111,6 +1119,113 @@ mod tests {
         assert_eq!(entry["result"]["type"], "done");
         assert_eq!(entry["result"]["freed"], 300);
         assert!(entry["at"].as_u64().unwrap() > 0);
+        assert!(entry.get("backup").is_none());
+    }
+
+    #[test]
+    fn lists_what_each_clean_did_newest_first() {
+        let (platform, first, first_id) = platform_with_cache(300);
+        let second = platform.cache.join("com.example.other");
+        write_bytes(&second.join("data/blob"), 500);
+        let second_id = ItemId::new("app-cache", &second);
+        let registry = registry(platform);
+
+        execute(&registry, &[first_id.clone().into()]);
+        execute(&registry, &[second_id.clone().into()]);
+
+        let entries = crate::history(&registry).unwrap();
+        let listed: Vec<(&ItemId, &Path, &StepAction, &StepResult)> = entries
+            .iter()
+            .map(|entry| {
+                (
+                    &entry.step.id,
+                    entry.step.path.as_path(),
+                    &entry.step.action,
+                    &entry.result,
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                (
+                    &second_id,
+                    second.as_path(),
+                    &StepAction::Delete,
+                    &StepResult::Done { freed: Bytes(500) }
+                ),
+                (
+                    &first_id,
+                    first.as_path(),
+                    &StepAction::Delete,
+                    &StepResult::Done { freed: Bytes(300) }
+                ),
+            ]
+        );
+        assert!(entries[0].at >= entries[1].at);
+    }
+
+    #[test]
+    fn lists_no_history_before_the_first_clean() {
+        let (platform, _, _) = platform_with_cache(300);
+        let registry = registry(platform);
+
+        assert_eq!(crate::history(&registry), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn reads_lines_from_earlier_versions_and_skips_a_torn_last_line() {
+        let platform = FakePlatform::new();
+        fs::create_dir_all(&platform.data).unwrap();
+        fs::write(
+            platform.data.join(HISTORY_FILE),
+            concat!(
+                r#"{"at":1797606528,"id":"pnpm-store-in-project:/Users/x/Dev/dogear/.pnpm-store","kind":"pnpm-store-in-project","name":"dogear/.pnpm-store","path":"/Users/x/Dev/dogear/.pnpm-store","action":{"type":"delete"},"size":8192,"risk":"low","identity":null,"notes":[],"result":{"type":"done","freed":45056}}"#,
+                "\n",
+                r#"{"at":1797606529,"id":"app-cache:/Users/x/Library/Caches/com.exa"#,
+            ),
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        let entries = crate::history(&registry).unwrap();
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].at, Timestamp(1_797_606_528));
+        assert_eq!(entries[0].step.name, "dogear/.pnpm-store");
+        assert_eq!(entries[0].step.action, StepAction::Delete);
+        assert_eq!(
+            entries[0].result,
+            StepResult::Done {
+                freed: Bytes(45056)
+            }
+        );
+        assert_eq!(entries[0].backup, None);
+    }
+
+    #[test]
+    fn lists_by_time_when_the_clock_went_back_between_cleans() {
+        let platform = FakePlatform::new();
+        fs::create_dir_all(&platform.data).unwrap();
+        let line = |at: u64, name: &str| {
+            format!(
+                r#"{{"at":{at},"id":"app-cache:/x/{name}","kind":"app-cache","name":"{name}","path":"/x/{name}","action":{{"type":"delete"}},"size":0,"risk":"low","identity":null,"notes":[],"result":{{"type":"done","freed":0}}}}"#
+            )
+        };
+        fs::write(
+            platform.data.join(HISTORY_FILE),
+            [line(200, "first"), line(100, "second")].join("\n"),
+        )
+        .unwrap();
+        let registry = registry(platform);
+
+        let names: Vec<String> = crate::history(&registry)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.step.name)
+            .collect();
+
+        assert_eq!(names, ["first", "second"]);
     }
 
     struct Fixed(Vec<Item>);
