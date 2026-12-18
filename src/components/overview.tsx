@@ -354,7 +354,7 @@ export function Overview({
                       onSelect={onSelect}
                       empty={
                         projectKinds.has(item.kind)
-                          ? `Reclaim never deletes a project itself. Open it in ${viewTitles[item.section]} to clean what is inside.`
+                          ? `Open it in ${viewTitles[item.section]} to clean what is inside, or to delete the whole project.`
                           : "Nothing here can be cleaned."
                       }
                     />
