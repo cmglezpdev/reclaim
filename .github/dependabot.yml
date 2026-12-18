@@ -1,4 +1,5 @@
-# Opens one pull request a week that moves every action to its newest release.
+# Opens one pull request a week that moves every pinned action to its newest release,
+# with the new SHA and the version comment.
 # Only actions: npm and Cargo packages are updated by hand.
 version: 2
 updates:
