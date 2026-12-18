@@ -210,3 +210,24 @@ pub enum ActionKind {
         command: ToolCommand,
     },
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn verdict(checks: &[Safety]) -> Safety {
+        let checks = checks.iter().map(|safety| Check::new(*safety, ""));
+        Verdict::new(checks.collect()).safety()
+    }
+
+    #[test]
+    fn a_verdict_is_safe_only_when_every_check_is_safe() {
+        assert_eq!(verdict(&[Safety::Safe, Safety::Safe]), Safety::Safe);
+        assert_eq!(verdict(&[]), Safety::Unknown);
+        assert_eq!(verdict(&[Safety::Safe, Safety::Unknown]), Safety::Unknown);
+        assert_eq!(
+            verdict(&[Safety::Unknown, Safety::NotSafe, Safety::Safe]),
+            Safety::NotSafe
+        );
+    }
+}

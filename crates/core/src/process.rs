@@ -28,6 +28,10 @@ pub(crate) struct Reaped(Child);
 impl Reaped {
     /// Starts `command` in a new session, with no controlling terminal, so a
     /// shell that reads or sets up the terminal never stops waiting for it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place that starts a program"
+    )]
     pub(crate) fn spawn(command: &mut Command) -> io::Result<Self> {
         // SAFETY: setsid is async-signal-safe and the error is an errno, so the
         // closure allocates nothing between fork and exec.

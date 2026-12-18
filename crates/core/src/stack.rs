@@ -566,6 +566,12 @@ mod tests {
         let extensions: usize = stack.file.language.iter().map(|l| l.extensions.len()).sum();
 
         assert_eq!(stack.by_extension.len(), extensions);
+        for extension in stack.file.language.iter().flat_map(|l| &l.extensions) {
+            assert!(
+                !extension.starts_with('.') && *extension == extension.to_lowercase(),
+                "{extension} never matches: file extensions are read lowercase and without the dot"
+            );
+        }
         for framework in &stack.file.framework {
             assert!(
                 !framework.packages.is_empty() || !framework.files.is_empty(),

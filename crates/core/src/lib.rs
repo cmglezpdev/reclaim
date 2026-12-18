@@ -1,3 +1,11 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "tests set up and inspect fixtures with plain commands"
+    )
+)]
+
 //! Reclaim's engine: measures, detects and cleans. It has no UI.
 //!
 //! The Tauri app and the CLI are thin layers on top of this crate.

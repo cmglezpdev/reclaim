@@ -211,9 +211,8 @@ fn install_update(app: AppHandle) {
     updates::install(&app);
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let builder = Builder::<tauri::Wry>::new()
+fn bindings() -> Builder<tauri::Wry> {
+    Builder::<tauri::Wry>::new()
         .commands(collect_commands![
             list_items,
             last_scan,
@@ -234,14 +233,19 @@ pub fn run() {
         // Sizes stay far below 2^53, so `number` is exact.
         .dangerously_cast_bigints_to_number()
         // Each type has one shape both ways, so one TypeScript type is enough.
-        .disable_serde_phases();
+        .disable_serde_phases()
+}
+
+#[cfg(any(debug_assertions, test))]
+const BINDINGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts");
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = bindings();
 
     #[cfg(debug_assertions)]
     builder
-        .export(
-            specta_typescript::Typescript::default(),
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../src/bindings.ts"),
-        )
+        .export(specta_typescript::Typescript::default(), BINDINGS)
         .expect("failed to export TypeScript bindings");
 
     let registry = Registry::with_defaults().expect("failed to start the Reclaim engine");
@@ -307,6 +311,58 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_committed_bindings_match_the_rust_types() {
+        let fresh =
+            std::env::temp_dir().join(format!("reclaim-bindings-{}.ts", std::process::id()));
+        let target = if std::env::var_os("UPDATE_BINDINGS").is_some() {
+            std::path::Path::new(BINDINGS)
+        } else {
+            fresh.as_path()
+        };
+        bindings()
+            .export(specta_typescript::Typescript::default(), target)
+            .unwrap();
+
+        let exported = std::fs::read_to_string(target).unwrap();
+        let _ = std::fs::remove_file(&fresh);
+        assert!(
+            exported == std::fs::read_to_string(BINDINGS).unwrap(),
+            "src/bindings.ts is stale. Run `UPDATE_BINDINGS=1 cargo test -p reclaim bindings`."
+        );
+    }
+
+    #[test]
+    fn the_page_holds_only_permissions_that_take_no_path_or_url() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();
+
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!([
+                "core:default",
+                "core:webview:allow-set-webview-zoom",
+                "core:window:allow-set-theme"
+            ]),
+            "a new permission widens what the page can reach, see docs/adr/0038"
+        );
+    }
+
+    #[test]
+    fn the_release_csp_loads_only_the_app_and_its_icons() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = config["app"]["security"]["csp"].as_object().unwrap();
+
+        assert_eq!(csp["default-src"], "'self'");
+        for (directive, sources) in csp {
+            let sources = sources.as_str().unwrap();
+            for open in ["unsafe-", "data:", "blob:", "https:", "*"] {
+                assert!(!sources.contains(open), "{directive} allows {open}");
+            }
+        }
+    }
 
     #[test]
     fn reads_the_item_and_file_the_page_encoded_in_an_icon_address() {

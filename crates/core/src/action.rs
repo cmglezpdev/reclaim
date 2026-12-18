@@ -1619,6 +1619,39 @@ mod tests {
     }
 
     #[test]
+    fn never_deletes_a_cache_whose_clean_tool_is_gone_since_it_was_listed() {
+        let platform = FakePlatform::new();
+        let mut listed = deletable(&platform.root, "tool-cache", Risk::Low);
+        let blob = listed.path.join("blob");
+        write_bytes(&blob, 400);
+        let command =
+            ToolCommand::try_from(vec!["cleaner".to_owned(), "--all".to_owned()]).unwrap();
+        listed.actions = vec![ActionKind::RunTool {
+            command: command.clone(),
+            locate: Locate {
+                command,
+                subfolder: None,
+            },
+        }];
+        let registry = Registry::new(
+            Box::new(platform),
+            vec![Box::new(Fixed(vec![listed.clone()]))],
+            Discovery::none(),
+        );
+
+        let plan = plan(&registry, std::slice::from_ref(&listed.id)).unwrap();
+        let outcome = execute(&registry, &[listed.id.into()]);
+
+        assert!(plan.steps.is_empty());
+        assert_eq!(
+            plan.left_out[0].reason,
+            "Reclaim did not find cleaner in your PATH, so it cannot run cleaner --all."
+        );
+        assert!(is_skipped(results(&outcome)[0]));
+        assert!(blob.exists());
+    }
+
+    #[test]
     fn never_runs_a_clean_command_on_a_folder_its_tool_did_not_report() {
         let (platform, folder, id) = platform_with_tool_cache();
         platform.install_tool(

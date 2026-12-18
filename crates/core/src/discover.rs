@@ -631,6 +631,22 @@ mod tests {
     }
 
     #[test]
+    fn each_kind_of_junk_has_a_name_of_its_own() {
+        let catalog: toml::Table = toml::from_str(BUILTIN).unwrap();
+        let mut kinds: Vec<&str> = catalog["junk"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|junk| junk["kind"].as_str().unwrap())
+            .collect();
+        let listed = kinds.len();
+        kinds.sort_unstable();
+        kinds.dedup();
+
+        assert_eq!(kinds.len(), listed);
+    }
+
+    #[test]
     fn finds_build_junk_next_to_its_project_and_never_looks_inside() {
         let platform = FakePlatform::new();
         mkdir(&platform, "app/.git");
