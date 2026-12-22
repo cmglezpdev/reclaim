@@ -33,7 +33,10 @@ function DialogOverlay({
         className,
       )}
       {...props}
-    />
+    >
+      {/* The overlay hides the header, which is the only place to drag the window by. */}
+      <div data-tauri-drag-region className="absolute inset-x-0 top-0 h-14" />
+    </DialogPrimitive.Backdrop>
   );
 }
 

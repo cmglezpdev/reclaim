@@ -31,9 +31,20 @@ export function formatFact(fact: Fact) {
   return fact.value.text ?? formatBytes(fact.value.bytes ?? 0);
 }
 
-const relative = new Intl.RelativeTimeFormat("en-US", { numeric: "auto" });
+const ages = {
+  long: new Intl.RelativeTimeFormat("en-US", { numeric: "auto" }),
+  narrow: new Intl.RelativeTimeFormat("en-US", {
+    numeric: "auto",
+    style: "narrow",
+  }),
+};
 
-export function formatAge(seconds: number, now = Date.now()) {
+export function formatAge(
+  seconds: number,
+  now = Date.now(),
+  style: keyof typeof ages = "long",
+) {
+  const relative = ages[style];
   const elapsed = Math.max(0, now / 1000 - seconds);
   if (elapsed < 60) return "just now";
   if (elapsed < 3_600)

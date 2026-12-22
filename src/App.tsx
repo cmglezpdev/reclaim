@@ -23,6 +23,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { UpdateButton } from "@/components/update-button";
 import { type View, ViewTabs } from "@/components/view-tabs";
 import { knownSize, useScan } from "@/hooks/use-scan";
+import { useWindowControls } from "@/hooks/use-window-controls";
 import { type Filters, noFilters } from "@/lib/filters";
 import { formatAge, formatCount } from "@/lib/format";
 import { cleanableInside, parentsOf, totalSize } from "@/lib/items";
@@ -54,7 +55,11 @@ function ScannedAge({ at }: { at: number }) {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return <>scanned {formatAge(at, now)}</>;
+  return (
+    <span title={`Scanned ${formatAge(at, now)}`}>
+      {formatAge(at, now, "narrow")}
+    </span>
+  );
 }
 
 export default function App() {
@@ -68,6 +73,7 @@ export default function App() {
     rescan,
     changeIcon,
   } = useScan();
+  const controlsWidth = useWindowControls();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [filters, setFilters] = useState<Partial<Record<Section, Filters>>>({});
@@ -177,8 +183,14 @@ export default function App() {
         onValueChange={(value: View) => setView(value)}
         className="relative h-svh gap-0 overflow-hidden"
       >
-        <header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-4 py-2.5 lg:gap-4">
-          <div className="flex min-w-0 items-center gap-2">
+        <header
+          data-tauri-drag-region="deep"
+          className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-4 py-2.5 lg:gap-4"
+        >
+          <div
+            className="flex min-w-0 items-center gap-2"
+            style={{ paddingLeft: `max(0px, ${controlsWidth}px - 1rem)` }}
+          >
             <img
               src={logo}
               alt=""
