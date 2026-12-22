@@ -283,7 +283,8 @@ mod tests {
             serde_json::json!([
                 "core:default",
                 "core:webview:allow-set-webview-zoom",
-                "core:window:allow-set-theme"
+                "core:window:allow-set-theme",
+                "core:window:allow-start-dragging"
             ]),
             "a new permission widens what the page can reach, see docs/adr/0038"
         );

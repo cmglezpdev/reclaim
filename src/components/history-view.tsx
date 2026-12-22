@@ -5,6 +5,7 @@ import { ActionCell } from "@/components/action-cell";
 import { GlyphIcon } from "@/components/item-icon";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Card } from "@/components/ui/card";
 import {
   Empty,
   EmptyDescription,
@@ -125,24 +126,26 @@ export function HistoryView() {
               freed
             </span>
           </h2>
-          <Table className="table-fixed">
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-24">Time</TableHead>
-                <TableHead>Item</TableHead>
-                <TableHead className="w-64">Action</TableHead>
-                <TableHead className="w-72">Result</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {day.entries.map((entry, index) => (
-                <EntryRows
-                  key={`${entry.at}-${entry.id}-${index}`}
-                  entry={entry}
-                />
-              ))}
-            </TableBody>
-          </Table>
+          <Card className="gap-0 px-2 py-1 ring-0">
+            <Table className="table-fixed">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-24">Time</TableHead>
+                  <TableHead>Item</TableHead>
+                  <TableHead className="w-44 lg:w-64">Action</TableHead>
+                  <TableHead className="w-52 lg:w-72">Result</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {day.entries.map((entry, index) => (
+                  <EntryRows
+                    key={`${entry.at}-${entry.id}-${index}`}
+                    entry={entry}
+                  />
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
         </section>
       ))}
     </div>

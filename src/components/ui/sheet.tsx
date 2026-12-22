@@ -30,7 +30,10 @@ function SheetOverlay({ className, ...props }: SheetPrimitive.Backdrop.Props) {
         className,
       )}
       {...props}
-    />
+    >
+      {/* The overlay hides the header, which is the only place to drag the window by. */}
+      <div data-tauri-drag-region className="absolute inset-x-0 top-0 h-14" />
+    </SheetPrimitive.Backdrop>
   );
 }
 

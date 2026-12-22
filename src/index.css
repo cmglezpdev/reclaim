@@ -8,6 +8,7 @@
 @theme inline {
   --font-heading: var(--font-sans);
   --font-sans: "Geist Variable", sans-serif;
+  --color-recess: var(--recess);
   --color-safe: var(--safe);
   --color-warning: var(--warning);
   --color-chart-5: var(--chart-5);
@@ -43,7 +44,7 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
+  --background: #f6f8f7;
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
@@ -51,15 +52,16 @@
   --popover-foreground: oklch(0.145 0 0);
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
+  --secondary: #e6ebe8;
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
+  --recess: #f1f4f3;
+  --muted: #edf1ef;
+  --muted-foreground: oklch(0.5 0.01 165);
+  --accent: #edf1ef;
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
+  --border: #dfe5e2;
+  --input: #d3dad6;
   --ring: oklch(0.708 0 0);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
@@ -83,6 +85,7 @@
   --primary-foreground: oklch(0.205 0 0);
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
+  --recess: oklch(0.18 0 0);
   --muted: oklch(0.269 0 0);
   --muted-foreground: oklch(0.708 0 0);
   --accent: oklch(0.269 0 0);
@@ -109,5 +112,69 @@
     @apply font-sans;
     /* Every size is in rem, so this scales the whole app; 16px read too small. */
     font-size: 112.5%;
+  }
+}
+
+.orb {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #04261a;
+  background: radial-gradient(circle at 50% 30%, #8ff0c9, #34d399 52%, #12a77a);
+  box-shadow:
+    0 24px 50px -18px rgb(16 150 108 / 0.55),
+    inset 0 -14px 30px rgb(4 80 56 / 0.35),
+    inset 0 2px 1px rgb(255 255 255 / 0.7);
+}
+
+.orb:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 3px;
+}
+
+.orb::before,
+.orb::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+}
+
+.orb::before {
+  inset: -22%;
+  background:
+    radial-gradient(circle at 26% 76%, rgb(253 214 92 / 0.8), transparent 33%),
+    radial-gradient(circle at 80% 70%, rgb(20 184 200 / 0.6), transparent 38%);
+  animation: orb-spin 26s linear infinite;
+}
+
+.orb::after {
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 62% 40% at 50% 9%,
+      rgb(255 255 255 / 0.62),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at 50% 50%,
+      transparent 62%,
+      rgb(255 255 255 / 0.22) 71%
+    );
+}
+
+.orb[data-scanning]::before {
+  animation-duration: 5s;
+}
+
+@keyframes orb-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb::before {
+    animation: none;
   }
 }

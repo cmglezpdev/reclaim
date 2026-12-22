@@ -29,7 +29,7 @@ opens without the Gatekeeper warning. If you download the disk image from the
 [releases page](https://github.com/cmglezpdev/reclaim/releases/latest) instead, macOS blocks the first launch. Allow
 it in **System Settings > Privacy & Security > Open Anyway**.
 
-After that, Reclaim updates itself from the button next to **Rescan**.
+After that, Reclaim updates itself from the button at the top right, next to the theme menu.
 
 ## Stack
 

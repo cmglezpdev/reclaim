@@ -23,9 +23,10 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { UpdateButton } from "@/components/update-button";
 import { type View, ViewTabs } from "@/components/view-tabs";
 import { knownSize, useScan } from "@/hooks/use-scan";
+import { useWindowControls } from "@/hooks/use-window-controls";
 import { type Filters, noFilters } from "@/lib/filters";
 import { formatAge, formatCount } from "@/lib/format";
-import { outermost, parentsOf } from "@/lib/items";
+import { cleanableInside, parentsOf, totalSize } from "@/lib/items";
 import { pick } from "@/lib/plan";
 
 const emptyViews: Partial<Record<Section, { title: string; text: string }>> = {
@@ -54,7 +55,11 @@ function ScannedAge({ at }: { at: number }) {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
-  return <>scanned {formatAge(at, now)}</>;
+  return (
+    <span title={`Scanned ${formatAge(at, now)}`}>
+      {formatAge(at, now, "narrow")}
+    </span>
+  );
 }
 
 export default function App() {
@@ -68,6 +73,7 @@ export default function App() {
     rescan,
     changeIcon,
   } = useScan();
+  const controlsWidth = useWindowControls();
   const [view, setView] = useState<View>("overview");
   const [selected, setSelected] = useState<ReadonlySet<ItemId>>(new Set());
   const [filters, setFilters] = useState<Partial<Record<Section, Filters>>>({});
@@ -86,10 +92,7 @@ export default function App() {
   ).length;
   const parents = parentsOf(items);
   const sizeOf = (list: Item[]) =>
-    outermost(list, parents).reduce(
-      (sum, item) => sum + knownSize(measurements[item.id]),
-      0,
-    );
+    totalSize(list, parents, (item) => knownSize(measurements[item.id]));
   const sectionSizes: Partial<Record<Section, number>> = {};
   for (const section of new Set(items.map((item) => item.section))) {
     sectionSizes[section] = sizeOf(
@@ -125,10 +128,14 @@ export default function App() {
           items={items}
           measurements={measurements}
           scanning={scanning}
+          listing={listing}
+          failed={error !== null}
           selected={selected}
           onSelect={select}
           onOpen={open}
           onView={setView}
+          onRescan={() => void rescan()}
+          onReview={startReview}
         />
       );
     }
@@ -174,13 +181,23 @@ export default function App() {
       <Tabs
         value={view}
         onValueChange={(value: View) => setView(value)}
-        className="h-svh gap-0 overflow-hidden"
+        className="relative h-svh gap-0 overflow-hidden"
       >
-        <header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 border-b px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <img src={logo} alt="" className="size-7 shrink-0" />
+        <header
+          data-tauri-drag-region="deep"
+          className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 px-4 py-2.5 lg:gap-4"
+        >
+          <div
+            className="flex min-w-0 items-center gap-2"
+            style={{ paddingLeft: `max(0px, ${controlsWidth}px - 1rem)` }}
+          >
+            <img
+              src={logo}
+              alt=""
+              className="size-7 shrink-0 max-[1400px]:hidden"
+            />
             <div className="min-w-0">
-              <h1 className="font-heading text-base leading-tight font-semibold">
+              <h1 className="truncate font-heading text-base leading-tight font-semibold">
                 Reclaim
               </h1>
               {error ? (
@@ -207,21 +224,30 @@ export default function App() {
           <div className="flex items-center justify-end gap-2">
             <UpdateButton />
             <ThemeMenu />
-            <Button
-              variant="outline"
-              disabled={scanning}
-              onClick={() => void rescan()}
-            >
-              <RefreshCwIcon
-                data-icon="inline-start"
-                className={cn(scanning && "animate-spin")}
-              />
-              Rescan
-            </Button>
+            {view !== "overview" && (
+              <Button
+                variant="outline"
+                className="bg-card"
+                disabled={scanning}
+                onClick={() => void rescan()}
+              >
+                <RefreshCwIcon
+                  data-icon="inline-start"
+                  className={cn(scanning && "animate-spin")}
+                />
+                <span className="max-lg:sr-only">Rescan</span>
+              </Button>
+            )}
           </div>
         </header>
-        <TabsContent value={view} className="min-h-0 overflow-y-auto px-6 pb-6">
-          <div className="pt-6 text-base">
+        <TabsContent
+          value={view}
+          className={cn(
+            "min-h-0 overflow-y-auto px-6",
+            selectedItems.length > 0 ? "pb-24" : "pb-6",
+          )}
+        >
+          <div className="pt-4 text-base">
             {error && (
               <Alert variant="destructive" className="mb-4">
                 <CircleAlertIcon />
@@ -240,7 +266,15 @@ export default function App() {
         />
         <ItemDetails
           item={detailsItem}
-          measurement={details ? measurements[details.id] : undefined}
+          inside={
+            detailsItem ? cleanableInside(detailsItem, items, parents) : []
+          }
+          parents={parents}
+          measurements={measurements}
+          selected={selected}
+          selectedCount={selectedItems.length}
+          selectedSize={selectedSize}
+          onSelect={select}
           open={details?.open ?? false}
           onClose={() =>
             setDetails((current) => current && { ...current, open: false })
@@ -248,6 +282,10 @@ export default function App() {
           onClean={(item) => {
             setDetails((current) => current && { ...current, open: false });
             startReview([item.id]);
+          }}
+          onReview={() => {
+            setDetails((current) => current && { ...current, open: false });
+            startReview(selectedItems.map((item) => item.id));
           }}
           onStarted={(id) => {
             setDetails(

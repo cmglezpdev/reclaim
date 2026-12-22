@@ -6,7 +6,7 @@ The page may name items only by id, and Rust checks each id before it acts ([ADR
 
 ## Decision
 
-- The webview holds only permissions that take no path and no URL from the page. Today that is `core:default`, the zoom permission, and the window theme permission. Setting the zoom or the theme cannot touch files, so the id check still holds.
+- The webview holds only permissions that take no path and no URL from the page. Today that is `core:default`, the zoom permission, the window theme permission, and the permission to drag the window. Setting the zoom or the theme, or moving the window, cannot touch files, so the id check still holds.
 - Only Rust calls the opener crate, after it checks the item's id. The opener plugin stays unregistered, because its injected link script would call `open_url`, which the webview may no longer call.
 - Release builds load the page under a CSP that allows only the app's own files, Tauri's IPC, and the `icon:` protocol for images. It allows no `data:`, no `blob:`, and no `unsafe-*` source.
 - Vite inlines no assets, so the page has no `data:` URLs. An inlined image would break only in a release build.

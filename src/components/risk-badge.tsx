@@ -10,8 +10,13 @@ const riskBadge: Record<
   high: { label: "High", variant: "destructive" },
 };
 
-export function RiskBadge({ risk }: { risk: Risk }) {
-  return (
-    <Badge variant={riskBadge[risk].variant}>{riskBadge[risk].label}</Badge>
-  );
+export function RiskBadge({
+  risk,
+  named = false,
+}: {
+  risk: Risk;
+  named?: boolean;
+}) {
+  const { label, variant } = riskBadge[risk];
+  return <Badge variant={variant}>{named ? `${label} risk` : label}</Badge>;
 }
