@@ -95,7 +95,7 @@ export function FilterBar({
           aria-label="Search"
           autoComplete="off"
           spellCheck={false}
-          className="pr-8 pl-8"
+          className="bg-card pr-8 pl-8"
           onChange={(event) =>
             onChange({ ...filters, query: event.target.value })
           }
@@ -140,7 +140,11 @@ export function FilterBar({
               onChange({ ...filters, unchangedDays: days ?? 0 })
             }
           >
-            <SelectTrigger size="sm" aria-label="Unchanged for at least">
+            <SelectTrigger
+              size="sm"
+              className="bg-card"
+              aria-label="Unchanged for at least"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
@@ -158,7 +162,7 @@ export function FilterBar({
         value={filters.sort}
         onValueChange={(sort) => onChange({ ...filters, sort: sort ?? "size" })}
       >
-        <SelectTrigger size="sm" aria-label="Sort">
+        <SelectTrigger size="sm" className="bg-card" aria-label="Sort">
           <SelectValue />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
@@ -202,7 +206,9 @@ function FacetMenu({
 }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="outline" size="sm" />}>
+      <DropdownMenuTrigger
+        render={<Button variant="outline" size="sm" className="bg-card" />}
+      >
         {label}
         {picked.size > 0 && (
           <span className="tabular-nums"> · {formatCount(picked.size)}</span>

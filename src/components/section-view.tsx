@@ -2,15 +2,9 @@ import { FolderGit2Icon } from "lucide-react";
 import type { Item, ItemId, Section } from "@/bindings";
 import { FilterBar } from "@/components/filter-bar";
 import { GlyphIcon, ItemIcon } from "@/components/item-icon";
-import { ItemsTable, SelectBox } from "@/components/items-table";
+import { ItemsTable } from "@/components/items-table";
+import { SelectBox } from "@/components/select-box";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardAction,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Empty,
   EmptyContent,
@@ -28,7 +22,14 @@ import {
 } from "@/lib/filters";
 import { formatBytes, formatCount } from "@/lib/format";
 import { kindIcon, projectKinds } from "@/lib/icons";
-import { cleanable, groups, outermost, parentsOf } from "@/lib/items";
+import {
+  cleanable,
+  groups,
+  outermost,
+  parentsOf,
+  totalSize,
+} from "@/lib/items";
+import { kindGroups } from "@/lib/kinds";
 
 export function SectionView({
   section,
@@ -55,21 +56,10 @@ export function SectionView({
   const { shown, context } = applyFilters(items, all, filters);
   const parents = parentsOf(all);
   const order = sorter(filters.sort, measurements, parents);
-  const kinds = new Map<string, Item[]>();
-  for (const item of shown.filter(cleanable)) {
-    const list = kinds.get(item.kind);
-    if (list) list.push(item);
-    else kinds.set(item.kind, [item]);
-  }
-  const sizeOf = (list: Item[]) =>
-    outermost(list, parents).reduce(
-      (sum, item) => sum + knownSize(measurements[item.id]),
-      0,
-    );
-  const totals = [...kinds]
-    .filter(([, list]) => list.length > 1)
-    .map(([kind, list]) => ({ kind, list, size: sizeOf(list) }))
-    .sort((a, b) => b.size - a.size);
+  const size = (item: Item) => knownSize(measurements[item.id]);
+  const totals = kindGroups(shown.filter(cleanable), parents, size).filter(
+    (group) => group.items.length > 1,
+  );
 
   return (
     <div className="flex flex-col gap-4">
@@ -101,29 +91,29 @@ export function SectionView({
         </Empty>
       )}
       {totals.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {totals.map(({ kind, list, size }) => (
-            <Card key={kind} size="sm" className="min-w-0">
-              <CardHeader>
-                <CardDescription className="flex min-w-0 items-center gap-1.5">
-                  <GlyphIcon icon={kindIcon(kind)} />
-                  <span className="truncate">
-                    {kind} · {formatCount(list.length)}
-                  </span>
-                </CardDescription>
-                <CardTitle className="tabular-nums">
-                  {formatBytes(size)}
-                </CardTitle>
-                <CardAction>
-                  <SelectBox
-                    label={`Select every ${kind}`}
-                    ids={list.map((item) => item.id)}
-                    selected={selected}
-                    onSelect={onSelect}
-                  />
-                </CardAction>
-              </CardHeader>
-            </Card>
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-3 xl:grid-cols-4">
+          {totals.map((group) => (
+            <label
+              key={group.kind}
+              className="flex min-w-0 items-center gap-2 rounded-xl bg-card px-3 py-2 text-sm transition-colors hover:bg-muted/60 has-data-checked:ring-2 has-data-checked:ring-primary"
+            >
+              <SelectBox
+                label={`Select every ${group.kind}`}
+                ids={group.items.map((item) => item.id)}
+                selected={selected}
+                onSelect={onSelect}
+              />
+              <GlyphIcon icon={kindIcon(group.kind)} />
+              <span className="truncate text-muted-foreground">
+                {group.kind}
+              </span>
+              <span className="-ml-1 shrink-0 text-muted-foreground tabular-nums">
+                · {formatCount(group.items.length)}
+              </span>
+              <span className="ml-auto shrink-0 font-medium tabular-nums">
+                {formatBytes(group.size)}
+              </span>
+            </label>
           ))}
         </div>
       )}
@@ -147,7 +137,7 @@ export function SectionView({
                 </span>
                 <span className="shrink-0 text-muted-foreground tabular-nums">
                   {formatCount(outermost(list, parents).length)} ·{" "}
-                  {formatBytes(sizeOf(list))}
+                  {formatBytes(totalSize(list, parents, size))}
                 </span>
               </h2>
             )}

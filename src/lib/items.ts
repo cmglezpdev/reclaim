@@ -17,6 +17,14 @@ export function outermost(list: Item[], parents: Parents) {
   });
 }
 
+export function totalSize(
+  list: Item[],
+  parents: Parents,
+  sizeOf: (item: Item) => number,
+) {
+  return outermost(list, parents).reduce((sum, item) => sum + sizeOf(item), 0);
+}
+
 /** Deleting a whole project has its own checkbox, so a project's select checkbox takes only its junk. */
 export function cleanable(item: Item) {
   return item.actions.some(
@@ -31,6 +39,17 @@ export function cleanable(item: Item) {
 export function ready(item: Item) {
   if (!cleanable(item)) return false;
   return item.verdict ? item.verdict.safety === "safe" : item.risk === "low";
+}
+
+/** A worktree inside a project belongs to another section, so cleaning the project leaves it alone. */
+export function cleanableInside(item: Item, items: Item[], parents: Parents) {
+  return items.filter((each) => {
+    if (each.section !== item.section || !cleanable(each)) return false;
+    for (let id = each.parent; id; id = parents.get(id) ?? null) {
+      if (id === item.id) return true;
+    }
+    return false;
+  });
 }
 
 export type TreeRow = {

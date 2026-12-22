@@ -4,10 +4,9 @@ import type { Item, ItemId } from "@/bindings";
 import { FactInline } from "@/components/fact";
 import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
+import { DeleteBox, SelectBox } from "@/components/select-box";
 import { SizeCell } from "@/components/size-cell";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
@@ -16,22 +15,28 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Toggle } from "@/components/ui/toggle";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { VerdictBadge } from "@/components/verdict";
-import { knownSize, type Measurements } from "@/hooks/use-scan";
-import { formatAge, formatBytes, formatDate } from "@/lib/format";
+import {
+  knownSize,
+  type Measurement,
+  type Measurements,
+} from "@/hooks/use-scan";
+import { formatAge, formatBytes, formatCount, formatDate } from "@/lib/format";
 import { isStackFact, kindIcon, projectKinds } from "@/lib/icons";
 import {
   cleanable,
-  outermost,
   parentsOf,
+  totalSize,
   type TreeRow,
   tree,
 } from "@/lib/items";
+import { type KindGroup, kindGroups, kindLabel } from "@/lib/kinds";
 import { deletesWhole } from "@/lib/plan";
 import { cn } from "@/lib/utils";
 
@@ -48,6 +53,23 @@ function visibleRows(rows: TreeRow[], expanded: (id: ItemId) => boolean) {
   }
   return visible;
 }
+
+function cards(rows: TreeRow[]) {
+  const list: TreeRow[][] = [];
+  for (const row of rows) {
+    if (row.depth === 0) list.push([row]);
+    else list[list.length - 1].push(row);
+  }
+  return list;
+}
+
+// WebKit ignores a radius on `tbody` and `tr`, so the corner cells carry it,
+// and a pseudo element makes the gap between two cards.
+const cardClass = [
+  "before:block before:h-2 before:content-['']",
+  "[&>tr:first-child>td:first-child]:rounded-tl-xl [&>tr:first-child>td:last-child]:rounded-tr-xl",
+  "[&>tr:last-child>td:first-child]:rounded-bl-xl [&>tr:last-child>td:last-child]:rounded-br-xl",
+].join(" ");
 
 export function ItemsTable({
   items,
@@ -74,15 +96,9 @@ export function ItemsTable({
   const expanded = (id: ItemId) => toggled.has(id) !== context.has(id);
   const parents = parentsOf(all);
   const rows = tree(items, parents, (list) => [...list].sort(compare));
-  const biggest = Math.max(
-    1,
-    ...items.map((item) => knownSize(measurements[item.id])),
-  );
-  const sizeOf = (list: Item[]) =>
-    outermost(list, parents).reduce(
-      (sum, item) => sum + knownSize(measurements[item.id]),
-      0,
-    );
+  const size = (item: Item) => knownSize(measurements[item.id]);
+  const biggest = Math.max(1, ...items.map(size));
+  const nested = rows.some((row) => row.subtree.length > 1);
   const dated = items.some((item) => item.lastChange != null);
   const judged = items.some((item) => item.verdict != null);
   const wholes = items.some(deletesWhole);
@@ -100,10 +116,10 @@ export function ItemsTable({
   // container must not scroll on its own.
   return (
     <div className="*:data-[slot=table-container]:overflow-visible">
-      <Table>
-        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-background [&_th]:shadow-[inset_0_-1px_0_var(--color-border)]">
-          <TableRow className="border-b-0 hover:bg-transparent">
-            <TableHead className="w-10">
+      <Table className="table-fixed border-separate border-spacing-0">
+        <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:h-9 [&_th]:bg-background [&_th]:text-muted-foreground">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="w-10 pl-3">
               <SelectBox
                 label="Select all"
                 ids={items.filter(cleanable).map((item) => item.id)}
@@ -112,7 +128,7 @@ export function ItemsTable({
               />
             </TableHead>
             {wholes && (
-              <TableHead className="w-10">
+              <TableHead className="w-9">
                 <Tooltip>
                   <TooltipTrigger
                     render={<span className="flex w-fit" />}
@@ -125,31 +141,37 @@ export function ItemsTable({
               </TableHead>
             )}
             <TableHead>Name</TableHead>
-            <TableHead>Kind</TableHead>
-            <TableHead className="w-48">Size</TableHead>
-            <TableHead>Risk</TableHead>
-            {judged && <TableHead>Verdict</TableHead>}
-            {dated && <TableHead>Last change</TableHead>}
-            <TableHead>Key fact</TableHead>
+            {nested && (
+              <TableHead className="hidden w-56 min-[1400px]:w-72 xl:table-cell">
+                Inside
+              </TableHead>
+            )}
+            <TableHead className="w-40">Size</TableHead>
+            <TableHead className="w-20">Risk</TableHead>
+            {judged && <TableHead className="w-31">Verdict</TableHead>}
+            {dated && <TableHead className="w-30">Last change</TableHead>}
           </TableRow>
         </TableHeader>
-        <TableBody>
-          {visibleRows(rows, expanded).map(
-            ({ item, parent, depth, subtree }) => {
-              const measurement = measurements[item.id];
-              const fact = item.facts.find((each) => !isStackFact(each));
-              const inside = sizeOf(subtree.slice(1).filter(cleanable));
-              const name = parent
-                ? item.path.slice(parent.path.length + 1)
-                : item.name;
+        {cards(visibleRows(rows, expanded)).map((card) => (
+          <TableBody key={card[0].item.id} className={cardClass}>
+            {card.map(({ item, parent, depth, subtree }) => {
+              const junk = subtree.slice(1).filter(cleanable);
               return (
                 <TableRow
                   key={item.id}
-                  className="cursor-default"
+                  className={cn(
+                    "cursor-default *:transition-colors hover:bg-transparent has-aria-expanded:bg-transparent data-[state=selected]:bg-transparent data-[state=selected]:*:bg-muted",
+                    depth === 0
+                      ? "*:bg-card hover:*:bg-muted/60"
+                      : "*:border-t *:bg-recess hover:*:bg-muted/60",
+                  )}
                   data-state={selected.has(item.id) ? "selected" : undefined}
                   onClick={() => onOpen(item.id)}
                 >
-                  <TableCell onClick={(event) => event.stopPropagation()}>
+                  <TableCell
+                    className="pl-3"
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <SelectBox
                       label={`Select ${item.name}`}
                       ids={subtree.filter(cleanable).map((each) => each.id)}
@@ -169,13 +191,10 @@ export function ItemsTable({
                           <TooltipTrigger
                             render={<span className="flex w-fit" />}
                           >
-                            <Checkbox
-                              className="data-checked:border-destructive data-checked:bg-destructive dark:data-checked:bg-destructive"
-                              aria-label={`Delete ${item.name}`}
-                              checked={selected.has(item.id)}
-                              onCheckedChange={(checked) =>
-                                onSelect([item.id], checked)
-                              }
+                            <DeleteBox
+                              item={item}
+                              selected={selected}
+                              onSelect={onSelect}
                             />
                           </TooltipTrigger>
                           <TooltipContent>
@@ -185,7 +204,7 @@ export function ItemsTable({
                       )}
                     </TableCell>
                   )}
-                  <TableCell className="max-w-80 font-medium">
+                  <TableCell>
                     <div
                       className="flex items-center gap-1"
                       style={{ paddingLeft: `${depth * 1.5}rem` }}
@@ -209,32 +228,37 @@ export function ItemsTable({
                           />
                         </Button>
                       ) : (
-                        <span className="size-6 shrink-0" />
+                        nested && <span className="size-6 shrink-0" />
                       )}
                       <ItemIcon item={item} />
-                      <span className="ml-1 truncate" title={item.path}>
-                        {name}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="text-muted-foreground">
-                    <span className="inline-flex items-center gap-1.5">
-                      <GlyphIcon icon={kindIcon(item.kind)} />
-                      {item.kind}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex flex-col gap-1.5">
-                      <SizeCell measurement={measurement} />
-                      <Progress
-                        value={(knownSize(measurement) / biggest) * 100}
+                      <NameLines
+                        item={item}
+                        name={
+                          parent
+                            ? item.path.slice(parent.path.length + 1)
+                            : item.name
+                        }
                       />
-                      {inside > 0 && (
-                        <span className="text-xs text-muted-foreground tabular-nums">
-                          {formatBytes(inside)} can be cleaned
-                        </span>
-                      )}
                     </div>
+                  </TableCell>
+                  {nested && (
+                    <TableCell className="hidden xl:table-cell">
+                      {junk.length > 0 && (
+                        <InsideChips
+                          item={item}
+                          kinds={kindGroups(junk, parents, size)}
+                          selected={selected}
+                          onSelect={onSelect}
+                        />
+                      )}
+                    </TableCell>
+                  )}
+                  <TableCell>
+                    <SizeBar
+                      measurement={measurements[item.id]}
+                      inside={totalSize(junk, parents, size)}
+                      biggest={biggest}
+                    />
                   </TableCell>
                   <TableCell>
                     <RiskBadge risk={item.risk} />
@@ -246,7 +270,7 @@ export function ItemsTable({
                   )}
                   {dated && (
                     <TableCell
-                      className="text-muted-foreground"
+                      className="truncate text-muted-foreground"
                       title={
                         item.lastChange != null
                           ? formatDate(item.lastChange)
@@ -256,50 +280,127 @@ export function ItemsTable({
                       {item.lastChange != null && formatAge(item.lastChange)}
                     </TableCell>
                   )}
-                  <TableCell className="max-w-64 text-muted-foreground">
-                    {fact && <FactInline fact={fact} />}
-                  </TableCell>
                 </TableRow>
               );
-            },
-          )}
-        </TableBody>
+            })}
+          </TableBody>
+        ))}
       </Table>
     </div>
   );
 }
 
-export function SelectBox({
-  label,
-  ids,
+function NameLines({ item, name }: { item: Item; name: string }) {
+  const fact = item.facts.find((each) => !isStackFact(each));
+  return (
+    <div className="ml-1.5 min-w-0">
+      <p className="truncate font-medium" title={item.path}>
+        {name}
+      </p>
+      <div className="flex min-w-0 items-center gap-3 text-xs text-muted-foreground">
+        <span className="inline-flex shrink-0 items-center gap-1.5">
+          <GlyphIcon icon={kindIcon(item.kind)} className="size-3.5" />
+          {item.kind}
+        </span>
+        {fact && <FactInline fact={fact} />}
+      </div>
+    </div>
+  );
+}
+
+function SizeBar({
+  measurement,
+  inside,
+  biggest,
+}: {
+  measurement: Measurement | undefined;
+  inside: number;
+  biggest: number;
+}) {
+  const size = knownSize(measurement);
+  const width = (bytes: number) => ({ width: `${(bytes / biggest) * 100}%` });
+  return (
+    <div className="flex flex-col gap-1.5">
+      <SizeCell measurement={measurement} />
+      <div
+        aria-hidden="true"
+        className="flex h-1 overflow-hidden rounded-full bg-foreground/10"
+      >
+        <div className="bg-safe" style={width(Math.min(inside, size))} />
+        <div className="bg-primary" style={width(Math.max(0, size - inside))} />
+      </div>
+      {inside > 0 && (
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {formatBytes(inside)} can be cleaned
+        </span>
+      )}
+    </div>
+  );
+}
+
+const shownChips = 3;
+
+function InsideChips({
+  item,
+  kinds,
   selected,
   onSelect,
-  empty,
 }: {
-  label: string;
-  ids: ItemId[];
+  item: Item;
+  kinds: KindGroup[];
   selected: ReadonlySet<ItemId>;
   onSelect: (ids: ItemId[], checked: boolean) => void;
-  empty?: string;
 }) {
-  const count = ids.filter((id) => selected.has(id)).length;
-  const box = (
-    <Checkbox
-      aria-label={label}
-      disabled={ids.length === 0}
-      checked={ids.length > 0 && count === ids.length}
-      indeterminate={count > 0 && count < ids.length}
-      onCheckedChange={(checked) => onSelect(ids, checked)}
-    />
-  );
-  if (ids.length > 0 || !empty) return box;
-  // A disabled control gets no hover, so the tip hangs on a span around it.
+  const more = kinds.slice(shownChips);
   return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="flex w-fit" />}>
-        {box}
-      </TooltipTrigger>
-      <TooltipContent>{empty}</TooltipContent>
-    </Tooltip>
+    <div className="flex flex-wrap items-center gap-1">
+      {kinds.slice(0, shownChips).map(({ kind, items, size }) => (
+        <Tooltip key={kind}>
+          <TooltipTrigger
+            render={
+              <Toggle
+                size="sm"
+                variant="outline"
+                aria-label={`Select every ${kind} in ${item.name}`}
+                className="h-6 rounded-full px-2 text-xs tabular-nums aria-pressed:border-primary aria-pressed:ring-1 aria-pressed:ring-primary"
+                pressed={items.every((each) => selected.has(each.id))}
+                onPressedChange={(pressed) =>
+                  onSelect(
+                    items.map((each) => each.id),
+                    pressed,
+                  )
+                }
+                onClick={(event) => event.stopPropagation()}
+              />
+            }
+          >
+            <GlyphIcon icon={kindIcon(kind)} />
+            {formatBytes(size)}
+          </TooltipTrigger>
+          <TooltipContent>
+            {kindLabel(kind, items)} · {formatCount(items.length)}
+          </TooltipContent>
+        </Tooltip>
+      ))}
+      {more.length > 0 && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className="px-1 text-xs text-muted-foreground tabular-nums" />
+            }
+          >
+            +{more.length}
+          </TooltipTrigger>
+          <TooltipContent>
+            {more
+              .map(
+                ({ kind, items, size }) =>
+                  `${kindLabel(kind, items)} ${formatBytes(size)}`,
+              )
+              .join(", ")}
+          </TooltipContent>
+        </Tooltip>
+      )}
+    </div>
   );
 }

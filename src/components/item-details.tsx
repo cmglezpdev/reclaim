@@ -11,6 +11,9 @@ import { FactLabel, FactValue } from "@/components/fact";
 import { IconPicker } from "@/components/icon-picker";
 import { GlyphIcon, ItemIcon } from "@/components/item-icon";
 import { RiskBadge } from "@/components/risk-badge";
+import { DeleteBox } from "@/components/select-box";
+import { selectionText } from "@/components/selection-tray";
+import { WhatIsInside } from "@/components/what-is-inside";
 import { SizeCell } from "@/components/size-cell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -25,9 +28,11 @@ import {
 } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { VerdictBadge, VerdictChecks } from "@/components/verdict";
-import type { Measurement } from "@/hooks/use-scan";
+import type { Measurements } from "@/hooks/use-scan";
 import { formatAge, formatCount, formatDate } from "@/lib/format";
 import { kindIcon, projectKinds } from "@/lib/icons";
+import type { Parents } from "@/lib/items";
+import { deletesWhole } from "@/lib/plan";
 
 function Row({
   label,
@@ -46,17 +51,31 @@ function Row({
 
 export function ItemDetails({
   item,
-  measurement,
+  inside,
+  parents,
+  measurements,
+  selected,
+  selectedCount,
+  selectedSize,
+  onSelect,
   open,
   onClose,
+  onReview,
   onClean,
   onStarted,
   onIconChanged,
 }: {
   item: Item | undefined;
-  measurement: Measurement | undefined;
+  inside: Item[];
+  parents: Parents;
+  measurements: Measurements;
+  selected: ReadonlySet<ItemId>;
+  selectedCount: number;
+  selectedSize: number;
+  onSelect: (ids: ItemId[], checked: boolean) => void;
   open: boolean;
   onClose: () => void;
+  onReview: () => void;
   onClean: (item: Item) => void;
   onStarted: (id: ItemId) => void;
   onIconChanged: (id: ItemId, icon: IconSource | null) => void;
@@ -68,6 +87,7 @@ export function ItemDetails({
   const [starting, setStarting] = useState<ItemId | null>(null);
   const [picking, setPicking] = useState(false);
 
+  const measurement = item && measurements[item.id];
   const unavailable = item?.actions.find(
     (action) => action.type === "unavailable",
   );
@@ -105,7 +125,7 @@ export function ItemDetails({
         onClose();
       }}
     >
-      <SheetContent className="sm:max-w-md">
+      <SheetContent className="gap-0 data-[side=right]:sm:max-w-xl">
         {item && (
           <>
             <SheetHeader>
@@ -117,71 +137,111 @@ export function ItemDetails({
                 {item.path}
               </SheetDescription>
             </SheetHeader>
-            <dl className="flex flex-col gap-3 px-4 text-sm">
-              <Row label="Size">
-                <SizeCell measurement={measurement} />
-              </Row>
-              {item.size == null &&
-                measurement &&
-                measurement.status !== "pending" && (
-                  <Row label="Files">{formatCount(measurement.files)}</Row>
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto pb-4">
+              {inside.length > 0 && (
+                <WhatIsInside
+                  key={item.id}
+                  item={item}
+                  inside={inside}
+                  parents={parents}
+                  measurements={measurements}
+                  selected={selected}
+                  onSelect={onSelect}
+                />
+              )}
+              {deletesWhole(item) && (
+                <label className="mx-4 flex items-start gap-3 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5">
+                  <span className="flex pt-0.5">
+                    <DeleteBox
+                      item={item}
+                      selected={selected}
+                      onSelect={onSelect}
+                    />
+                  </span>
+                  <span>
+                    <span className="block font-medium text-destructive">
+                      Delete the whole project
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      Takes the whole folder, your own files included. It skips
+                      the Trash, so Reclaim cannot bring it back.
+                    </span>
+                  </span>
+                </label>
+              )}
+              <dl className="flex flex-col gap-3 px-4 text-sm">
+                <Row label="Size">
+                  <SizeCell measurement={measurement} />
+                </Row>
+                {item.size == null &&
+                  measurement &&
+                  measurement.status !== "pending" && (
+                    <Row label="Files">{formatCount(measurement.files)}</Row>
+                  )}
+                {item.size == null && measurement?.status === "done" && (
+                  <Row label="Unreadable">
+                    {formatCount(measurement.unreadable)}
+                  </Row>
                 )}
-              {item.size == null && measurement?.status === "done" && (
-                <Row label="Unreadable">
-                  {formatCount(measurement.unreadable)}
+                <Row label="Risk">
+                  <RiskBadge risk={item.risk} />
                 </Row>
-              )}
-              <Row label="Risk">
-                <RiskBadge risk={item.risk} />
-              </Row>
-              {item.verdict && (
-                <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-2">
-                  <dt className="text-muted-foreground">Verdict</dt>
-                  <dd className="text-right">
-                    <VerdictBadge verdict={item.verdict} />
-                  </dd>
-                  <dd className="col-span-2">
-                    <VerdictChecks verdict={item.verdict} />
-                  </dd>
-                </div>
-              )}
-              <Row label="Kind">
-                <KindLabel kind={item.kind} />
-              </Row>
-              {item.lastChange != null && (
-                <Row label="Last change">
-                  {formatDate(item.lastChange)} ({formatAge(item.lastChange)})
+                {item.verdict && (
+                  <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 gap-y-2">
+                    <dt className="text-muted-foreground">Verdict</dt>
+                    <dd className="text-right">
+                      <VerdictBadge verdict={item.verdict} />
+                    </dd>
+                    <dd className="col-span-2">
+                      <VerdictChecks verdict={item.verdict} />
+                    </dd>
+                  </div>
+                )}
+                <Row label="Kind">
+                  <KindLabel kind={item.kind} />
                 </Row>
+                {item.lastChange != null && (
+                  <Row label="Last change">
+                    {formatDate(item.lastChange)} ({formatAge(item.lastChange)})
+                  </Row>
+                )}
+                <Separator />
+                {item.facts.map((fact) => (
+                  <Row key={fact.label} label={<FactLabel fact={fact} />}>
+                    <FactValue fact={fact} />
+                  </Row>
+                ))}
+              </dl>
+              {measurement?.status === "done" && measurement.unreadable > 0 && (
+                <p className="px-4 text-xs text-muted-foreground">
+                  Some entries could not be read, so the real size may be
+                  larger. Some folders need Full Disk Access in System Settings.
+                </p>
               )}
-              <Separator />
-              {item.facts.map((fact) => (
-                <Row key={fact.label} label={<FactLabel fact={fact} />}>
-                  <FactValue fact={fact} />
-                </Row>
-              ))}
-            </dl>
-            {measurement?.status === "done" && measurement.unreadable > 0 && (
-              <p className="px-4 text-xs text-muted-foreground">
-                Some entries could not be read, so the real size may be larger.
-                Some folders need Full Disk Access in System Settings.
-              </p>
-            )}
-            {item.size == null && (
-              <p className="px-4 text-xs text-muted-foreground">
-                Sizes add up file lengths. Cloned files share space on disk, so
-                removing them may free less.
-              </p>
-            )}
-            {start && (
-              <p className="px-4 text-xs text-muted-foreground">
-                Reclaim never starts it on its own. Start runs{" "}
-                <code className="font-mono">{start.command.join(" ")}</code> and
-                waits until Docker answers, which can take a minute.
-              </p>
-            )}
-            <SheetFooter>
+              {item.size == null && (
+                <p className="px-4 text-xs text-muted-foreground">
+                  Sizes add up file lengths. Cloned files share space on disk,
+                  so removing them may free less.
+                </p>
+              )}
+              {start && (
+                <p className="px-4 text-xs text-muted-foreground">
+                  Reclaim never starts it on its own. Start runs{" "}
+                  <code className="font-mono">{start.command.join(" ")}</code>{" "}
+                  and waits until Docker answers, which can take a minute.
+                </p>
+              )}
+            </div>
+            <SheetFooter className="grid grid-cols-2 border-t *:only:col-span-2">
+              {selectedCount > 0 && (
+                <Button className="col-span-2" onClick={onReview}>
+                  Review plan · {selectionText(selectedCount, selectedSize)}
+                </Button>
+              )}
               {start && (
                 <Button
+                  className="col-span-2"
+                  variant={selectedCount > 0 ? "outline" : "default"}
                   disabled={starting !== null}
                   onClick={() => startEngine(item)}
                 >
@@ -196,32 +256,48 @@ export function ItemDetails({
                   action.type === "removeWorktree" ||
                   action.type === "docker",
               ) && (
-                <Button onClick={() => onClean(item)}>
+                <Button
+                  className="col-span-2"
+                  variant={selectedCount > 0 ? "outline" : "default"}
+                  onClick={() => onClean(item)}
+                >
                   <SparklesIcon />
                   Clean
                 </Button>
               )}
               {unavailable && (
-                <Alert>
+                <Alert className="col-span-2">
                   <InfoIcon />
                   <AlertTitle>Reclaim cannot clean this</AlertTitle>
                   <AlertDescription>{unavailable.reason}</AlertDescription>
                 </Alert>
               )}
               {projectKinds.has(item.kind) && (
-                <Button variant="outline" onClick={() => setPicking(true)}>
+                <Button
+                  variant="outline"
+                  className="last:col-span-2"
+                  onClick={() => setPicking(true)}
+                >
                   <ImageIcon />
                   Change icon
                 </Button>
               )}
               {item.actions.some((action) => action.type === "reveal") && (
-                <Button variant="outline" onClick={() => reveal(item)}>
+                <Button
+                  variant="outline"
+                  className={
+                    projectKinds.has(item.kind) ? undefined : "col-span-2"
+                  }
+                  onClick={() => reveal(item)}
+                >
                   <FolderOpenIcon />
                   Show in Finder
                 </Button>
               )}
               {error?.id === item.id && (
-                <p className="text-xs text-destructive">{error.message}</p>
+                <p className="col-span-2 text-xs text-destructive">
+                  {error.message}
+                </p>
               )}
             </SheetFooter>
             {projectKinds.has(item.kind) && (

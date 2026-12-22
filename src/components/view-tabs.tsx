@@ -45,7 +45,7 @@ export function ViewTabs({
   sectionSizes: Partial<Record<Section, number>>;
 }) {
   return (
-    <TabsList className="group-data-horizontal/tabs:h-9">
+    <TabsList className="rounded-full group-data-horizontal/tabs:h-9">
       {views.map((each) => {
         const Icon = viewIcons[each];
         const size =
@@ -53,8 +53,12 @@ export function ViewTabs({
             ? undefined
             : sectionSizes[each];
         return (
-          <TabsTrigger key={each} value={each} className="px-3">
-            <Icon />
+          <TabsTrigger
+            key={each}
+            value={each}
+            className="rounded-full px-3 data-active:bg-card"
+          >
+            <Icon className="max-xl:hidden" />
             {viewTitles[each]}
             {size ? (
               <span className="hidden text-xs text-muted-foreground tabular-nums xl:inline">

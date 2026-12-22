@@ -1,4 +1,27 @@
 import type { Item } from "@/bindings";
+import { type Parents, totalSize } from "@/lib/items";
+
+export type KindGroup = { kind: string; items: Item[]; size: number };
+
+export function kindGroups(
+  list: Item[],
+  parents: Parents,
+  sizeOf: (item: Item) => number,
+): KindGroup[] {
+  const byKind = new Map<string, Item[]>();
+  for (const item of list) {
+    const items = byKind.get(item.kind);
+    if (items) items.push(item);
+    else byKind.set(item.kind, [item]);
+  }
+  return [...byKind]
+    .map(([kind, items]) => ({
+      kind,
+      items,
+      size: totalSize(items, parents, sizeOf),
+    }))
+    .sort((a, b) => b.size - a.size);
+}
 
 /** A kind that one tool owns, such as `pnpm-store`, needs no entry: its one item already has a name. */
 const kindLabels: Record<string, string> = {
