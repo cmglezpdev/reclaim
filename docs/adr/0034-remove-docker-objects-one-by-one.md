@@ -9,7 +9,7 @@ Docker has bulk commands, such as `docker system prune` and `docker image prune 
 - Each object the user reviewed is removed with its own `docker ... rm` command, and only that object.
 - No `rm` uses `-f`, so Docker itself refuses to remove what a container still uses. The build cache prune has `--force` only to skip its prompt, because it runs with no input.
 - An image with two or more tags is removed by all its tags at once.
-- Volumes are `High` risk, so each one is planned alone.
+- Volumes are `High` risk. One plan can remove several, and the review shows each one's notes in the open ([ADR 0007](0007-safe-action-path.md)).
 - Docker is listed once per search, beside the home search. Lookups by id use that list, or the one restored from the last scan ([ADR 0044](0044-show-the-last-scan-on-launch.md)), and never ask Docker. The sizes of each object come from `docker system df --verbose`, which took about 2 s because Docker adds up every volume.
 - A plan never trusts that list. Planning asks Docker again, and so does each step right before it runs. A step is skipped when its object changed. A volume's identity includes when it was made, so a volume made again under the same name is skipped.
 - A Docker step gets no folder re-checks and no `lsof` check, because the VM disk is always open while the engine runs. Docker checks for itself whether a container uses the object.

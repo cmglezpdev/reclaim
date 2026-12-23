@@ -365,7 +365,7 @@ mod tests {
     use super::*;
     use crate::history::HISTORY_FILE;
     use crate::platform::fake::{FakePlatform, git};
-    use crate::{Approved, Discovery, OpenFile, Plan, PlanError, Registry, StepResult, execute};
+    use crate::{Approved, Discovery, OpenFile, Plan, Registry, StepResult, execute};
 
     fn output(dir: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
@@ -470,7 +470,7 @@ mod tests {
         let history = platform.data.join(HISTORY_FILE);
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(wt)]);
         let outcome = execute(&registry, &approve(&plan));
 
         let step = &plan.steps[0];
@@ -538,7 +538,7 @@ mod tests {
         let registry = registry(platform);
         let ids: Vec<ItemId> = worktrees.iter().map(|path| worktree_id(path)).collect();
 
-        let plan = crate::plan(&registry, &ids).unwrap();
+        let plan = crate::plan(&registry, &ids);
         let outcome = execute(&registry, &approve(&plan));
 
         assert!(plan.steps.iter().all(|step| step.risk == Risk::Medium
@@ -562,7 +562,7 @@ mod tests {
         let registry = registry(platform);
         let ids: Vec<ItemId> = worktrees.iter().map(|path| worktree_id(path)).collect();
 
-        let plan = crate::plan(&registry, &ids).unwrap();
+        let plan = crate::plan(&registry, &ids);
         fs::write(worktrees[1].join("notes.md"), "new\n").unwrap();
         let outcome = execute(&registry, &approve(&plan));
 
@@ -583,8 +583,8 @@ mod tests {
         assert_eq!(
             result(&worktrees[1]),
             &StepResult::Skipped {
-                reason: "It is high risk now, but was not when you reviewed the plan. Clean it \
-                         on its own."
+                reason: "What Reclaim found about it changed since you reviewed the plan, such as \
+                         the files git ignores in it. Review it again."
                     .to_owned()
             }
         );
@@ -607,7 +607,7 @@ mod tests {
         fs::write(wt.join("node_modules/dep/index.js"), "").unwrap();
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(wt)]);
 
         assert!(
             plan.steps[0].notes.contains(
@@ -636,8 +636,8 @@ mod tests {
         fs::write(worktrees[1].join("notes.md"), "new\n").unwrap();
         let registry = registry(platform);
 
-        let safe = crate::plan(&registry, &[worktree_id(&worktrees[0])]).unwrap();
-        let dirty = crate::plan(&registry, &[worktree_id(&worktrees[1])]).unwrap();
+        let safe = crate::plan(&registry, &[worktree_id(&worktrees[0])]);
+        let dirty = crate::plan(&registry, &[worktree_id(&worktrees[1])]);
 
         assert!(!ran.exists(), "git ran the repo's clean filter");
         assert!(
@@ -672,14 +672,12 @@ mod tests {
             ],
         );
         let registry = registry(platform);
-        let plan = crate::plan(&registry, &[worktree_id(&worktrees[1])]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(&worktrees[1])]);
         let nested = worktrees[1].join("node_modules/vendor");
         fs::create_dir_all(&nested).unwrap();
         git(&nested, &["init", "--quiet"]);
 
-        let left_out = crate::plan(&registry, &[worktree_id(&worktrees[0])])
-            .unwrap()
-            .left_out;
+        let left_out = crate::plan(&registry, &[worktree_id(&worktrees[0])]).left_out;
         let outcome = execute(&registry, &approve(&plan));
 
         let holds = "It holds a submodule, or another repo or worktree, whose commits removing \
@@ -702,16 +700,12 @@ mod tests {
         fs::rename(&app, platform.root.join("moved-app")).unwrap();
         platform.working_folders = Some(vec![OpenFile::Path(worktrees[0].clone())]);
         let orphan = ItemId::new("orphan-worktree", &worktrees[0]);
-        let in_use = crate::plan(&registry(platform), &[orphan])
-            .unwrap()
-            .left_out;
+        let in_use = crate::plan(&registry(platform), &[orphan]).left_out;
 
         let mut platform = FakePlatform::with_git();
         let (_, worktrees) = repo_with_worktrees(&platform, &["unchecked"]);
         platform.working_folders = None;
-        let unchecked = crate::plan(&registry(platform), &[worktree_id(&worktrees[0])])
-            .unwrap()
-            .left_out;
+        let unchecked = crate::plan(&registry(platform), &[worktree_id(&worktrees[0])]).left_out;
 
         assert_eq!(in_use[0].reason, "It is in use: a process works in it.");
         assert_eq!(
@@ -728,7 +722,7 @@ mod tests {
         merged_on_github(&platform, &[wt]);
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(wt)]);
         fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
         let outcome = execute(&registry, &approve(&plan));
 
@@ -766,7 +760,7 @@ mod tests {
         let registry = registry(platform);
         let inner = moved.join("inner");
 
-        let plan = crate::plan(&registry, &[ItemId::new("orphan-worktree", &inner)]).unwrap();
+        let plan = crate::plan(&registry, &[ItemId::new("orphan-worktree", &inner)]);
 
         let repair = plan.steps[0]
             .notes
@@ -790,7 +784,7 @@ mod tests {
         fs::write(wt.join(".venv/lib/by-hand.py"), "").unwrap();
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(wt)]);
 
         assert!(
             plan.steps[0]
@@ -803,19 +797,70 @@ mod tests {
     }
 
     #[test]
-    fn plans_a_worktree_that_is_not_safe_only_on_its_own() {
+    fn removes_safe_and_unsafe_worktrees_together_and_backs_up_only_the_unsafe_one() {
         let platform = FakePlatform::with_git();
-        let (_, worktrees) = repo_with_worktrees(&platform, &["safe", "open"]);
+        let (_, worktrees) = repo_with_worktrees(&platform, &["safe", "unsafe"]);
         merged_on_github(&platform, &[&worktrees[0]]);
         let registry = registry(platform);
         let ids: Vec<ItemId> = worktrees.iter().map(|path| worktree_id(path)).collect();
 
-        assert_eq!(
-            crate::plan(&registry, &ids),
-            Err(PlanError::BulkHighRisk {
-                names: vec!["wt-open".to_owned()]
-            })
+        let plan = crate::plan(&registry, &ids);
+        let outcome = execute(&registry, &approve(&plan));
+
+        let risks: Vec<Risk> = plan.steps.iter().map(|step| step.risk).collect();
+        assert_eq!(risks, [Risk::Medium, Risk::High]);
+        assert!(
+            outcome
+                .steps
+                .iter()
+                .all(|step| matches!(step.result, StepResult::Done { .. })),
+            "{outcome:?}"
         );
+        assert!(worktrees.iter().all(|path| !path.exists()));
+        assert_eq!(outcome.steps[0].backup, None);
+        let backup = outcome.steps[1].backup.as_ref().unwrap();
+        assert!(
+            backup
+                .reference
+                .starts_with("refs/reclaim/backups/wt-unsafe/")
+        );
+    }
+
+    #[test]
+    fn deletes_two_orphans_and_a_low_risk_item_together() {
+        let platform = FakePlatform::with_git();
+        let (app, orphans) = repo_with_worktrees(&platform, &["one", "two"]);
+        fs::remove_dir_all(&app).unwrap();
+        let site = platform.root.join("site");
+        let modules = site.join("node_modules");
+        fs::create_dir_all(modules.join("dep")).unwrap();
+        fs::write(site.join("package.json"), "{}").unwrap();
+        let registry = registry(platform);
+        let ids = [
+            ItemId::new("orphan-worktree", &orphans[0]),
+            ItemId::new("orphan-worktree", &orphans[1]),
+            ItemId::new("node-modules", &modules),
+        ];
+
+        let plan = crate::plan(&registry, &ids);
+        let outcome = execute(&registry, &approve(&plan));
+
+        assert_eq!(plan.steps.len(), 3, "{plan:?}");
+        for id in &ids[..2] {
+            let step = plan.steps.iter().find(|step| step.id == *id).unwrap();
+            assert_eq!(step.risk, Risk::High);
+            assert!(step.notes[0].contains("cannot back up"), "{step:?}");
+        }
+        assert!(
+            outcome
+                .steps
+                .iter()
+                .all(|step| matches!(step.result, StepResult::Done { .. })),
+            "{outcome:?}"
+        );
+        assert!(orphans.iter().all(|path| !path.exists()));
+        assert!(!modules.exists());
+        assert!(site.join("package.json").exists());
     }
 
     #[test]
@@ -825,7 +870,7 @@ mod tests {
         let wt = &worktrees[0];
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(wt)]);
         git(
             wt,
             &["commit", "--quiet", "--allow-empty", "-m", "an agent"],
@@ -854,7 +899,7 @@ mod tests {
         let reasons: Vec<String> = worktrees
             .iter()
             .map(|path| {
-                let plan = crate::plan(&registry, &[worktree_id(path)]).unwrap();
+                let plan = crate::plan(&registry, &[worktree_id(path)]);
                 assert!(plan.steps.is_empty());
                 plan.left_out[0].reason.clone()
             })
@@ -879,7 +924,7 @@ mod tests {
         let registry = registry(platform);
         let id = ItemId::new("prunable-worktree", &worktrees[0]);
 
-        let plan = crate::plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = crate::plan(&registry, std::slice::from_ref(&id));
         let outcome = execute(&registry, &approve(&plan));
 
         assert_eq!(
@@ -903,7 +948,7 @@ mod tests {
         let registry = registry(platform);
         let id = ItemId::new("orphan-worktree", wt);
 
-        let plan = crate::plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = crate::plan(&registry, std::slice::from_ref(&id));
 
         let step = &plan.steps[0];
         assert_eq!((&step.action, step.risk), (&StepAction::Delete, Risk::High));
@@ -943,7 +988,6 @@ mod tests {
         let plan = crate::plan(&registry, std::slice::from_ref(&id));
         fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let plan = plan.unwrap();
         assert!(plan.steps.is_empty());
         assert_eq!(
             plan.left_out[0].reason,
@@ -968,7 +1012,7 @@ mod tests {
             .find(|item| item.path == wt.join("node_modules"))
             .unwrap();
 
-        let plan = crate::plan(&registry, &[modules.id.clone(), worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[modules.id.clone(), worktree_id(wt)]);
 
         assert_eq!(plan.steps.len(), 1);
         assert_eq!(plan.steps[0].id, worktree_id(wt));
@@ -989,7 +1033,7 @@ mod tests {
         platform.open_files = vec![Some(vec![OpenFile::Path(wt.join("readme.md"))])];
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(wt)]);
         let outcome = execute(&registry, &approve(&plan));
 
         let StepResult::Skipped { reason } = &outcome.steps[0].result else {
@@ -1026,7 +1070,7 @@ mod tests {
         fs::write(chats.join("chat.jsonl"), "{}").unwrap();
         let registry = registry(platform);
 
-        let plan = crate::plan(&registry, &[worktree_id(&wt)]).unwrap();
+        let plan = crate::plan(&registry, &[worktree_id(&wt)]);
 
         let step = &plan.steps[0];
         assert_eq!(

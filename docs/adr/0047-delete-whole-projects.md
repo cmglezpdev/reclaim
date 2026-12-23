@@ -17,7 +17,7 @@ Users keep old projects they no longer need, and those folders are often the big
 - The folder skips the Trash, and the plan says so. Reclaim exists to free space now, and every other step skips the Trash too.
 - The step's notes count the repo's uncommitted changes, unpushed commits and stashes. When git cannot answer, one note tells the user to check by hand. If a count changed since the review, the step is skipped.
 - A repo that linked worktrees use is left out, even when a worktree's folder is gone but git still records it. The user removes the worktrees in Worktrees first, so each removal is reviewed ([ADR 0026](0026-remove-worktrees-with-git.md)). A folder that holds another repo, worktree or submodule is left out too.
-- One plan may delete several projects, an exemption from the rule that a high-risk item is planned alone. Each project is picked by its own checkbox, and the review groups steps by project and shows each project's notes apart, so none can hide in a long list. Worktrees and every other high-risk item keep the rule.
+- One plan may delete several projects, along with any other items. Each project is picked by its own checkbox, and the review groups steps by project and shows each project's notes apart, so none can hide in a long list.
 
 ## Rejected
 
@@ -25,7 +25,6 @@ Users keep old projects they no longer need, and those folders are often the big
 - Select the project with the row's select checkbox, like junk. A user who meant to clean what is inside would delete their work.
 - Reuse the junk delete action for projects. The page could not tell a whole project from junk, so the select checkboxes and **Clean** would offer it.
 - A delete button in the item's details, one project per plan. Users delete several old projects at once, and opening each one's details was slow.
-- Keep the one-at-a-time rule for projects. The grouped review already keeps each project in sight with its notes.
 - A flat review list. Rows like `app/node_modules` from four projects read the same, and the notes sat in a banner apart from their rows.
 - Let git remove the repo, or delete its linked worktrees with it. Git has no command that deletes a repo, and worktrees have their own facts and verdicts in Worktrees.
 

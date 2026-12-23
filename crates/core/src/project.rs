@@ -107,8 +107,7 @@ mod tests {
     use super::*;
     use crate::platform::fake::{FakePlatform, git};
     use crate::{
-        ActionKind, Approved, Discovery, ItemId, Plan, PlanError, Registry, StepResult, execute,
-        plan,
+        ActionKind, Approved, Discovery, ItemId, Plan, Registry, StepResult, execute, plan,
     };
 
     const UNCHECKED: &str = "Reclaim could not check all of its uncommitted changes, unpushed \
@@ -192,7 +191,7 @@ mod tests {
         let registry = registry(platform);
         let id = ItemId::new("project", &app);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
         let outcome = execute(&registry, &approve(&plan));
 
         assert_eq!(plan.steps.len(), 1);
@@ -221,7 +220,7 @@ mod tests {
         let registry = registry(platform);
         let id = ItemId::new("git-repo", &app);
         let notes = || {
-            plan(&registry, std::slice::from_ref(&id)).unwrap().steps[0]
+            plan(&registry, std::slice::from_ref(&id)).steps[0]
                 .notes
                 .clone()
         };
@@ -256,7 +255,7 @@ mod tests {
         let registry = registry(platform);
         let id = ItemId::new("git-repo", &app);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
 
         assert_eq!(plan.steps[0].notes, [GONE_FOR_GOOD, UNCHECKED]);
     }
@@ -267,7 +266,7 @@ mod tests {
         let app = repo(&platform, "app");
         let registry = registry(platform);
         let id = ItemId::new("git-repo", &app);
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
 
         fs::write(app.join("new.md"), "new\n").unwrap();
         let outcome = execute(&registry, &approve(&plan));
@@ -308,7 +307,7 @@ mod tests {
             let registry = registry(platform);
             let id = ItemId::new("git-repo", &app);
 
-            let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+            let plan = plan(&registry, std::slice::from_ref(&id));
 
             assert!(plan.steps.is_empty(), "{separate}");
             assert_eq!(
@@ -332,7 +331,7 @@ mod tests {
             let registry = registry(platform);
             let id = ItemId::new(kind, &app);
 
-            let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+            let plan = plan(&registry, std::slice::from_ref(&id));
 
             assert!(plan.steps.is_empty(), "{kind}");
             assert!(
@@ -350,7 +349,7 @@ mod tests {
         write(&app.join("package.json"), "{}");
         let registry = registry(platform);
         let id = ItemId::new("project", &app);
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
 
         fs::create_dir_all(app.join("vendor/lib/.git")).unwrap();
         let outcome = execute(&registry, &approve(&plan));
@@ -374,7 +373,7 @@ mod tests {
         let junk = ItemId::new("node-modules", &app.join("node_modules"));
         let other = ItemId::new("project", &app.with_file_name("site"));
 
-        let plan = plan(&registry, &[project.clone(), junk.clone(), other.clone()]).unwrap();
+        let plan = plan(&registry, &[project.clone(), junk.clone(), other.clone()]);
 
         let planned: Vec<_> = plan.steps.iter().map(|step| step.id.clone()).collect();
         assert_eq!(planned, [project, other]);
@@ -397,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn never_plans_a_whole_project_with_another_high_risk_item() {
+    fn deletes_a_whole_project_together_with_an_unsafe_worktree() {
         let platform = FakePlatform::with_git();
         write(&platform.root.join("site/package.json"), "{}");
         let app = repo(&platform, "app");
@@ -414,14 +413,27 @@ mod tests {
             ],
         );
         let registry = registry(platform);
-        let project = ItemId::new("project", &wt.with_file_name("site"));
+        let site = wt.with_file_name("site");
+        let project = ItemId::new("project", &site);
         let worktree = ItemId::new("git-worktree", &wt);
 
-        assert_eq!(
-            plan(&registry, &[project, worktree]),
-            Err(PlanError::BulkHighRisk {
-                names: vec!["wt".to_owned()]
-            })
+        let plan = plan(&registry, &[project.clone(), worktree.clone()]);
+        let outcome = execute(&registry, &approve(&plan));
+
+        let planned: Vec<_> = plan
+            .steps
+            .iter()
+            .map(|step| (step.id.clone(), step.risk))
+            .collect();
+        assert_eq!(planned, [(project, Risk::High), (worktree, Risk::High)]);
+        assert!(
+            outcome
+                .steps
+                .iter()
+                .all(|step| matches!(step.result, StepResult::Done { .. })),
+            "{outcome:?}"
         );
+        assert!(!site.exists() && !wt.exists());
+        assert!(outcome.steps[1].backup.is_some());
     }
 }

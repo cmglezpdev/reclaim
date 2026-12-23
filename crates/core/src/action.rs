@@ -90,16 +90,6 @@ pub struct LeftOut {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
-#[serde(
-    tag = "type",
-    rename_all = "camelCase",
-    rename_all_fields = "camelCase"
-)]
-pub enum PlanError {
-    BulkHighRisk { names: Vec<String> },
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Approved {
@@ -146,16 +136,8 @@ pub enum StepResult {
     Failed { error: String, freed: Bytes },
 }
 
-pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
+pub fn plan(registry: &Registry, ids: &[ItemId]) -> Plan {
     let (items, mut left_out) = select(registry, ids);
-    let high_risk: Vec<String> = items
-        .iter()
-        .filter(|item| risky_in_bulk(items.len())(item))
-        .map(|(item, _)| item.name.clone())
-        .collect();
-    if !high_risk.is_empty() {
-        return Err(PlanError::BulkHighRisk { names: high_risk });
-    }
     let mut steps: Vec<PlanStep> = Vec::new();
     for (item, cleaning) in items {
         let outer = steps
@@ -198,11 +180,11 @@ pub fn plan(registry: &Registry, ids: &[ItemId]) -> Result<Plan, PlanError> {
             .map(|step| step.size.0)
             .sum(),
     );
-    Ok(Plan {
+    Plan {
         steps,
         left_out,
         total,
-    })
+    }
 }
 
 impl StepAction {
@@ -245,15 +227,6 @@ fn select(registry: &Registry, ids: &[ItemId]) -> (Vec<Cleanable>, Vec<LeftOut>)
     found.sort_by(|(a, _), (b, _)| a.path.cmp(&b.path));
 
     (found, left_out)
-}
-
-/// A whole project is the exception: the user picks each one on its own,
-/// and the review shows each with its own notes.
-fn risky_in_bulk(count: usize) -> impl Fn(&Cleanable) -> bool {
-    move |(item, cleaning)| {
-        let whole_project = project::is_whole(&item.kind) && cleaning.action == StepAction::Delete;
-        count > 1 && cleaning.risk == Risk::High && !whole_project
-    }
 }
 
 fn cleaning(item: &Item, platform: &dyn Platform) -> Result<Cleaning, String> {
@@ -318,19 +291,7 @@ fn step(item: Item, cleaning: Cleaning, size: Bytes) -> PlanStep {
 /// the cache after Reclaim listed it.
 pub fn execute(registry: &Registry, approved: &[Approved]) -> Outcome {
     let ids: Vec<ItemId> = approved.iter().map(|step| step.id.clone()).collect();
-    let (items, mut left_out) = select(registry, &ids);
-    // A plan never cleans a high-risk item with others, so one that turned
-    // high risk since, such as a worktree with new changes, waits.
-    let risky = risky_in_bulk(items.len());
-    let (risky, items): (Vec<_>, Vec<_>) = items.into_iter().partition(risky);
-    left_out.extend(risky.into_iter().map(|(item, _)| {
-        LeftOut {
-            id: item.id,
-            reason: "It is high risk now, but was not when you reviewed the plan. Clean it on \
-                 its own."
-                .to_owned(),
-        }
-    }));
+    let (items, left_out) = select(registry, &ids);
     let platform = registry.platform();
     let mut outcome = Outcome {
         steps: left_out
@@ -800,7 +761,7 @@ mod tests {
         let (platform, folder, id) = platform_with_cache(300);
         let registry = registry(platform);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
 
         assert_eq!(plan.total, Bytes(300));
         assert_eq!(plan.steps.len(), 1);
@@ -816,7 +777,7 @@ mod tests {
         symlink(&elsewhere, &platform.cache).unwrap();
         let registry = registry(platform);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
 
         assert!(plan.steps.is_empty());
         assert_eq!(plan.total, Bytes(0));
@@ -929,7 +890,7 @@ mod tests {
         let elsewhere = TempDir::new().unwrap();
         write_bytes(&elsewhere.path().join("precious"), 10);
         let registry = registry(platform);
-        plan(&registry, std::slice::from_ref(&id)).unwrap();
+        plan(&registry, std::slice::from_ref(&id));
 
         fs::remove_dir_all(&folder).unwrap();
         symlink(elsewhere.path(), &folder).unwrap();
@@ -944,7 +905,7 @@ mod tests {
     fn skips_a_folder_that_vanished_after_planning() {
         let (platform, folder, id) = platform_with_cache(10);
         let registry = registry(platform);
-        plan(&registry, std::slice::from_ref(&id)).unwrap();
+        plan(&registry, std::slice::from_ref(&id));
 
         fs::remove_dir_all(&folder).unwrap();
         let outcome = execute(&registry, &[id.into()]);
@@ -1072,7 +1033,7 @@ mod tests {
         let registry = registry(platform);
         let ids = [id.clone(), id];
 
-        let plan = plan(&registry, &ids).unwrap();
+        let plan = plan(&registry, &ids);
         let outcome = execute(&registry, &ids.map(Approved::from));
 
         assert_eq!((plan.steps.len(), plan.total), (1, Bytes(300)));
@@ -1087,7 +1048,7 @@ mod tests {
         let temp = platform.temp.clone();
         let registry = registry(platform);
 
-        let plan = plan(&registry, std::slice::from_ref(&temp_id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&temp_id));
         let outcome = execute(&registry, &[temp_id.into()]);
 
         assert!(plan.steps.is_empty());
@@ -1280,26 +1241,34 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_high_risk_item_in_bulk_but_plans_it_alone() {
+    fn plans_and_cleans_items_of_every_risk_together() {
         let platform = FakePlatform::new();
-        let risky = deletable(&platform.root, "risky", Risk::High);
-        let safe = deletable(&platform.root, "safe", Risk::Low);
+        let items = [
+            deletable(&platform.root, "first", Risk::High),
+            deletable(&platform.root, "fourth", Risk::Low),
+            deletable(&platform.root, "second", Risk::High),
+            deletable(&platform.root, "third", Risk::Medium),
+        ];
         let registry = Registry::new(
             Box::new(platform),
-            vec![Box::new(Fixed(vec![risky.clone(), safe.clone()]))],
+            vec![Box::new(Fixed(items.to_vec()))],
             Discovery::none(),
         );
+        let ids = items.each_ref().map(|item| item.id.clone());
 
-        let bulk = plan(&registry, &[risky.id.clone(), safe.id.clone()]);
-        let alone = plan(&registry, std::slice::from_ref(&risky.id));
+        let plan = plan(&registry, &ids);
+        let outcome = execute(&registry, &ids.map(Approved::from));
 
-        assert_eq!(
-            bulk,
-            Err(PlanError::BulkHighRisk {
-                names: vec!["risky".to_owned()]
-            })
+        let risks: Vec<Risk> = plan.steps.iter().map(|step| step.risk).collect();
+        assert_eq!(risks, [Risk::High, Risk::Low, Risk::High, Risk::Medium]);
+        assert!(plan.left_out.is_empty());
+        assert!(
+            results(&outcome)
+                .iter()
+                .all(|result| matches!(result, StepResult::Done { .. })),
+            "{outcome:?}"
         );
-        assert_eq!(alone.unwrap().steps.len(), 1);
+        assert!(items.iter().all(|item| !item.path.exists()));
     }
 
     #[test]
@@ -1316,7 +1285,7 @@ mod tests {
         );
         let ids = [inner.id.clone(), outer.id.clone(), inner.id.clone()];
 
-        let plan = plan(&registry, &ids).unwrap();
+        let plan = plan(&registry, &ids);
         let outcome = execute(&registry, &ids.map(Approved::from));
 
         let planned: Vec<&ItemId> = plan.steps.iter().map(|step| &step.id).collect();
@@ -1357,27 +1326,6 @@ mod tests {
         );
         assert!(!inner.path.exists());
         assert!(outer.path.join("package.json").exists());
-    }
-
-    #[test]
-    fn a_high_risk_item_inside_another_still_counts_as_high_risk() {
-        let platform = FakePlatform::new();
-        let outer = deletable(&platform.root, "app", Risk::Low);
-        let risky = deletable(&outer.path, "risky", Risk::High);
-        let registry = Registry::new(
-            Box::new(platform),
-            vec![Box::new(Fixed(vec![outer.clone(), risky.clone()]))],
-            Discovery::none(),
-        );
-
-        let planned = plan(&registry, &[outer.id, risky.id]);
-
-        assert_eq!(
-            planned.map(|plan| plan.steps.len()),
-            Err(PlanError::BulkHighRisk {
-                names: vec!["risky".to_owned()]
-            })
-        );
     }
 
     #[test]
@@ -1432,7 +1380,7 @@ mod tests {
                 Discovery::none(),
             );
 
-            let plan = plan(&registry, std::slice::from_ref(&item.id)).unwrap();
+            let plan = plan(&registry, std::slice::from_ref(&item.id));
             let outcome = execute(&registry, &[item.id.into()]);
 
             assert!(plan.steps.is_empty(), "{folder:?}");
@@ -1491,7 +1439,7 @@ mod tests {
         let (registry, app, id) = repo_with_node_modules(&[]);
 
         let item = registry.find(&id).unwrap();
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
         let outcome = execute(&registry, &[id.into()]);
 
         assert_eq!(item.parent, Some(ItemId::new("git-repo", &app)));
@@ -1563,7 +1511,7 @@ mod tests {
         write_bytes(&inner.path.join("file"), 50);
         let registry = tool_registry_and(platform, vec![inner.clone()]);
 
-        let plan = plan(&registry, &[id, inner.id]).unwrap();
+        let plan = plan(&registry, &[id, inner.id]);
 
         assert_eq!(plan.steps.len(), 2, "{plan:?}");
         assert!(plan.left_out.is_empty());
@@ -1611,7 +1559,7 @@ mod tests {
         );
         let registry = tool_registry(platform);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
         let outcome = execute(&registry, &[id.into()]);
 
         let StepAction::RunTool { executable, .. } = &plan.steps[0].action else {
@@ -1629,7 +1577,7 @@ mod tests {
         let (platform, folder, id) = platform_with_tool_cache();
         let registry = tool_registry(platform);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
         let outcome = execute(&registry, &[id.into()]);
 
         assert_eq!(plan.steps[0].action, StepAction::Delete);
@@ -1658,7 +1606,7 @@ mod tests {
             Discovery::none(),
         );
 
-        let plan = plan(&registry, std::slice::from_ref(&listed.id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&listed.id));
         let outcome = execute(&registry, &[listed.id.into()]);
 
         assert!(plan.steps.is_empty());
@@ -1679,7 +1627,7 @@ mod tests {
         );
         let registry = tool_registry(platform);
 
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
         let outcome = execute(&registry, &[id.into()]);
 
         let reason = "cleaner did not say where its cache is, so Reclaim will not run \
@@ -1702,7 +1650,7 @@ mod tests {
             "if [ \"$1\" = where ]; then /bin/cat \"$HOME/answer\"; exit; fi\n/usr/bin/touch \"$HOME/cleaned\"",
         );
         let registry = tool_registry(platform);
-        let plan = plan(&registry, std::slice::from_ref(&id)).unwrap();
+        let plan = plan(&registry, std::slice::from_ref(&id));
         assert!(matches!(plan.steps[0].action, StepAction::RunTool { .. }));
 
         for answer in [moved.to_str().unwrap(), "off"] {
