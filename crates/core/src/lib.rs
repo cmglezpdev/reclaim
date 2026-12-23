@@ -30,8 +30,7 @@ mod verdict;
 mod worktree;
 
 pub use action::{
-    Approved, LeftOut, Outcome, Plan, PlanError, PlanStep, StepAction, StepOutcome, StepResult,
-    execute, plan,
+    Approved, LeftOut, Outcome, Plan, PlanStep, StepAction, StepOutcome, StepResult, execute, plan,
 };
 pub use catalog::{CatalogCaches, Locate};
 pub use detect::{Detection, Detector, DirView, Entry, EntryKind};

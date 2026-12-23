@@ -8,7 +8,6 @@ import {
   type LeftOut,
   type Outcome,
   type Plan,
-  type PlanError,
   type PlanStep,
 } from "@/bindings";
 import { ActionCell } from "@/components/action-cell";
@@ -58,15 +57,6 @@ type Stage =
   | { step: "done"; plan: Plan; outcome: Outcome }
   | { step: "failed"; title: string; message: string };
 
-function isPlanError(error: unknown): error is PlanError {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "type" in error &&
-    error.type === "bulkHighRisk"
-  );
-}
-
 function isCleanupRefused(error: unknown): error is CleanupRefused {
   return (
     typeof error === "object" &&
@@ -74,13 +64,6 @@ function isCleanupRefused(error: unknown): error is CleanupRefused {
     "type" in error &&
     error.type === "updateInstalling"
   );
-}
-
-function errorMessage(error: unknown) {
-  if (isPlanError(error)) {
-    return `High-risk items are cleaned one at a time, never together with other items. Select only one of: ${error.names.join(", ")}.`;
-  }
-  return String(error);
 }
 
 function plural(count: number, word: string) {
@@ -118,7 +101,7 @@ export function PlanDialog({
         setStage({
           step: "failed",
           title: "Nothing was cleaned",
-          message: errorMessage(error),
+          message: String(error),
         });
         setSwitching(null);
       },
@@ -153,7 +136,7 @@ export function PlanDialog({
       setStage({
         step: "failed",
         title: "Some items may have been cleaned",
-        message: `${errorMessage(error)} Reclaim is measuring everything again to show what is left.`,
+        message: `${String(error)} Reclaim is measuring everything again to show what is left.`,
       });
       onCleaned([]);
     }
@@ -458,7 +441,8 @@ function GroupRows({
       {steps.map((step) => {
         const item = items.get(step.id);
         const whole = isWhole(step, items);
-        const notes = whole ? step.notes : notesOf(step);
+        const highRisk = step.risk === "high";
+        const notes = highRisk ? step.notes : notesOf(step);
         const name = !project
           ? step.name
           : step.id === project.id
@@ -466,7 +450,7 @@ function GroupRows({
             : step.path.slice(project.path.length + 1);
         return (
           <Fragment key={step.id}>
-            <TableRow className={whole ? "border-b-0" : undefined}>
+            <TableRow className={highRisk ? "border-b-0" : undefined}>
               <TableCell
                 className={cn("max-w-56", project && "pl-6")}
                 title={step.path}
@@ -474,7 +458,7 @@ function GroupRows({
                 <span className="flex min-w-0 items-center gap-2">
                   <StepIcon item={item} kind={step.kind} />
                   <span className="truncate">{name}</span>
-                  {!whole && notes.length > 0 && (
+                  {!highRisk && notes.length > 0 && (
                     <Tooltip>
                       <TooltipTrigger
                         render={<span className="inline-flex shrink-0" />}
@@ -501,7 +485,7 @@ function GroupRows({
                 <RiskBadge risk={step.risk} />
               </TableCell>
             </TableRow>
-            {whole && (
+            {highRisk && (
               <TableRow className="hover:bg-transparent">
                 <TableCell
                   colSpan={4}

@@ -10,7 +10,7 @@ fn main() {
     println!("{} items listed in {:.2?}", items.len(), started.elapsed());
 
     for item in &items {
-        let plan = plan(&registry, std::slice::from_ref(&item.id)).expect("one item at a time");
+        let plan = plan(&registry, std::slice::from_ref(&item.id));
         let what = match (plan.steps.first(), plan.left_out.first()) {
             (Some(step), _) => match &step.action {
                 StepAction::Delete => format!("delete {} B", step.size.0),

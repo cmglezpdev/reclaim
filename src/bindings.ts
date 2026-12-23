@@ -177,8 +177,6 @@ export type Plan = {
 	total: Bytes,
 };
 
-export type PlanError = { type: "bulkHighRisk"; names: string[] };
-
 export type PlanStep = {
 	id: ItemId,
 	kind: string,

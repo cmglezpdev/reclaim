@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use percent_encoding::percent_decode_str;
 use reclaim_core::{
     ActionKind, Approved, HistoryEntry, Icon, IconSource, Item, ItemId, LastScan, Outcome, Plan,
-    PlanError, Registry, ScanEvent, execute, plan,
+    Registry, ScanEvent, execute, plan,
 };
 use tauri::http::{Response, StatusCode, Uri, header};
 use tauri::ipc::Channel;
@@ -123,7 +123,7 @@ fn start_engine(registry: State<'_, Registry>, id: ItemId) -> Result<(), String>
 }
 
 #[tauri::command(async)]
-fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Result<Plan, PlanError> {
+fn plan_actions(registry: State<'_, Registry>, ids: Vec<ItemId>) -> Plan {
     plan(&registry, &ids)
 }
 

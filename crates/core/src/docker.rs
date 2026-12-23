@@ -760,9 +760,7 @@ mod tests {
 
     use super::*;
     use crate::platform::fake::FakePlatform;
-    use crate::{
-        Approved, Discovery, PlanError, Registry, ScanEvent, StepResult, execute, plan, scan,
-    };
+    use crate::{Approved, Discovery, Registry, ScanEvent, StepResult, execute, plan, scan};
 
     const ENGINES: &str = r#"
         [[engine]]
@@ -1080,7 +1078,7 @@ mod tests {
             id("docker-build-cache", "all"),
         ];
 
-        let plan = plan(&registry, &ids).unwrap();
+        let plan = plan(&registry, &ids);
         let approved: Vec<Approved> = plan
             .steps
             .iter()
@@ -1117,8 +1115,7 @@ mod tests {
                 id("docker-image", "mssql:2025"),
                 id("docker-container", "f00dabc"),
             ],
-        )
-        .unwrap();
+        );
 
         let reasons: Vec<&str> = plan
             .left_out
@@ -1147,7 +1144,7 @@ mod tests {
         let stopped = DF.replacen(r#""State": "running""#, r#""State": "exited""#, 1);
         fs::write(registry.platform().home_dir().join("df.json"), stopped).unwrap();
 
-        let plan = plan(&registry, &[id("docker-container", "f00dabc")]).unwrap();
+        let plan = plan(&registry, &[id("docker-container", "f00dabc")]);
 
         assert_eq!(plan.steps.len(), 1, "{:?}", plan.left_out);
     }
@@ -1158,7 +1155,7 @@ mod tests {
         let registry = registry(mac(&untagged));
         let postgres = id("docker-image", "sha256:aaaaaaaaaaaa1111");
 
-        let reviewed = plan(&registry, std::slice::from_ref(&postgres)).unwrap();
+        let reviewed = plan(&registry, std::slice::from_ref(&postgres));
         let outcome = execute(
             &registry,
             &[Approved {
@@ -1192,7 +1189,7 @@ mod tests {
             id("docker-image", "redis:8"),
         ];
 
-        let reviewed = plan(&registry, &ids).unwrap();
+        let reviewed = plan(&registry, &ids);
         let approved: Vec<Approved> = reviewed
             .steps
             .iter()
@@ -1263,7 +1260,7 @@ mod tests {
         let registry = registry(mac(DF));
         let home = registry.platform().home_dir().to_owned();
 
-        let plan = plan(&registry, &[id("docker-image", "redis:8")]).unwrap();
+        let plan = plan(&registry, &[id("docker-image", "redis:8")]);
 
         let crate::StepAction::Docker { command, .. } = &plan.steps[0].action else {
             panic!("a docker step");
@@ -1300,7 +1297,7 @@ mod tests {
     fn skips_a_volume_made_again_under_the_same_name_after_the_review() {
         let registry = registry(mac(DF));
         let volume = id("docker-volume", "shop_pgdata");
-        let reviewed = plan(&registry, std::slice::from_ref(&volume)).unwrap();
+        let reviewed = plan(&registry, std::slice::from_ref(&volume));
 
         fs::write(registry.platform().home_dir().join("made"), "2026-12-17").unwrap();
         let outcome = execute(&registry, &approve(&reviewed));
@@ -1320,7 +1317,7 @@ mod tests {
         let registry = registry(platform);
         let home = registry.platform().home_dir().to_owned();
         let volume = id("docker-volume", "shop_pgdata");
-        let reviewed = plan(&registry, std::slice::from_ref(&volume)).unwrap();
+        let reviewed = plan(&registry, std::slice::from_ref(&volume));
 
         fs::write(
             home.join("host"),
@@ -1347,8 +1344,7 @@ mod tests {
                 id("docker-build-cache", "all"),
                 id("docker-container", "e795abc"),
             ],
-        )
-        .unwrap();
+        );
 
         fs::write(
             home.join("after-prune"),
@@ -1408,7 +1404,7 @@ mod tests {
     fn skips_an_image_a_container_started_using_after_the_review() {
         let registry = registry(mac(DF));
         let postgres = id("docker-image", "postgres:18.2");
-        let reviewed = plan(&registry, std::slice::from_ref(&postgres)).unwrap();
+        let reviewed = plan(&registry, std::slice::from_ref(&postgres));
 
         let used = DF.replacen(r#""Containers": "0""#, r#""Containers": "1""#, 1);
         fs::write(registry.platform().home_dir().join("df.json"), used).unwrap();
@@ -1432,7 +1428,7 @@ mod tests {
     fn skips_a_container_that_wrote_more_after_the_review() {
         let registry = registry(mac(DF));
         let db = id("docker-container", "e795abc");
-        let reviewed = plan(&registry, std::slice::from_ref(&db)).unwrap();
+        let reviewed = plan(&registry, std::slice::from_ref(&db));
 
         let ran_again = DF.replace(r#""Size": "155MB""#, r#""Size": "2.1GB""#);
         fs::write(registry.platform().home_dir().join("df.json"), ran_again).unwrap();
@@ -1456,7 +1452,7 @@ mod tests {
     fn skips_a_volume_whose_data_changed_after_the_review() {
         let registry = registry(mac(DF));
         let volume = id("docker-volume", "shop_pgdata");
-        let reviewed = plan(&registry, std::slice::from_ref(&volume)).unwrap();
+        let reviewed = plan(&registry, std::slice::from_ref(&volume));
 
         let grown = DF.replace("68.03MB", "70.1MB");
         fs::write(registry.platform().home_dir().join("df.json"), grown).unwrap();
@@ -1478,27 +1474,43 @@ mod tests {
     }
 
     #[test]
-    fn removes_volumes_one_at_a_time_only() {
+    fn removes_volumes_of_one_plan_each_with_its_own_command() {
         let registry = registry(mac(DF));
-        let pgdata = id("docker-volume", "shop_pgdata");
+        let ids = [
+            id("docker-volume", "shop_pgdata"),
+            id("docker-volume", "95d4bbc58c10d4e8"),
+        ];
 
-        let bulk = plan(
-            &registry,
-            &[pgdata.clone(), id("docker-volume", "95d4bbc58c10d4e8")],
-        );
-        let alone = plan(&registry, std::slice::from_ref(&pgdata)).unwrap();
-        let outcome = execute(
-            &registry,
-            &[Approved {
-                id: pgdata,
-                identity: alone.steps[0].identity.clone(),
-                notes: alone.steps[0].notes.clone(),
-            }],
-        );
+        let reviewed = plan(&registry, &ids);
+        let approved: Vec<Approved> = reviewed
+            .steps
+            .iter()
+            .map(|step| Approved {
+                id: step.id.clone(),
+                identity: step.identity.clone(),
+                notes: step.notes.clone(),
+            })
+            .collect();
+        let outcome = execute(&registry, &approved);
 
-        assert!(matches!(bulk, Err(PlanError::BulkHighRisk { .. })));
-        assert!(matches!(outcome.steps[0].result, StepResult::Done { .. }));
-        assert_eq!(ran(&registry), "volume rm shop_pgdata\n");
+        assert_eq!(reviewed.steps.len(), 2);
+        assert!(
+            reviewed
+                .steps
+                .iter()
+                .all(|step| step.risk == Risk::High && !step.notes.is_empty())
+        );
+        assert!(
+            outcome
+                .steps
+                .iter()
+                .all(|step| matches!(step.result, StepResult::Done { .. })),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            ran(&registry),
+            "volume rm shop_pgdata\nvolume rm 95d4bbc58c10d4e8\n"
+        );
     }
 
     #[test]
