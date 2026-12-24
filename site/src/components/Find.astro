@@ -1,0 +1,36 @@
+---
+import FindArt from "@/components/FindArt.astro";
+import FindTag from "@/components/FindTag.astro";
+import Why from "@/components/Why.astro";
+import type { Find } from "@/data/finds";
+
+interface Props {
+  find: Find;
+  tilt: number;
+  drop: number;
+}
+
+const { find, tilt, drop } = Astro.props;
+const attributes =
+  find.status === "ready"
+    ? { "data-find": find.id, "aria-pressed": "false" as const }
+    : { "data-kept": "", popovertarget: `why-${find.id}` };
+---
+
+<li class="relative" style={`top:${drop}px`}>
+  <button
+    type="button"
+    class="group flex min-w-24 flex-col items-center gap-3 text-center"
+    {...attributes}
+  >
+    <FindArt id={find.id} gb={find.gb} tilt={tilt} />
+    <span class="grid justify-items-center gap-1.5">
+      <span class="max-w-32 leading-tight font-bold">
+        {find.status === "ready" && <span class="sr-only">Dig up </span>}
+        {find.name}
+      </span>
+      <FindTag find={find} />
+    </span>
+  </button>
+  {find.status !== "ready" && <Why find={find} />}
+</li>

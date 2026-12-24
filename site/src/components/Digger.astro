@@ -1,0 +1,43 @@
+---
+interface Props {
+  class?: string;
+}
+---
+
+<svg class={Astro.props.class} viewBox="0 0 560 345" aria-hidden="true">
+  <g transform="translate(-812 -140)">
+    <ellipse cx="1190" cy="466" rx="182" ry="15" fill="#2c6b38"></ellipse>
+    <g class="dig-arm">
+      <path d="M1090 318 930 196l20-28 172 124z" fill="#ffc42e"></path>
+      <path d="M1090 318 930 196l6-8 160 120z" fill="#d9980d"></path>
+      <path d="m926 172 34 12-76 172-26-12z" fill="#ffc42e"></path>
+      <path d="m926 172 10 4-68 173-10-5z" fill="#d9980d"></path>
+      <circle cx="942" cy="183" r="17" fill="#33302a"></circle>
+      <path d="m846 334 60 12q6 74-64 78l-14-24z" fill="#4a4740"></path>
+      <path d="m828 400-8 26 16-6 2 18 14-14 10 16 8-20z" fill="#33302a"></path>
+      <path d="M850 338q28-34 54 8z" fill="#8a5230"></path>
+    </g>
+    <rect x="1080" y="262" width="230" height="126" rx="16" fill="#ffc42e"
+    ></rect>
+    <path
+      d="M1080 346h230v26a16 16 0 0 1-16 16h-198a16 16 0 0 1-16-16z"
+      fill="#d9980d"></path>
+    <path d="M1112 262v-84a14 14 0 0 1 14-14h84l26 98z" fill="#ffc42e"></path>
+    <path d="M1130 254v-64a8 8 0 0 1 8-8h58l18 72z" fill="#cdf2f0"></path>
+    <path d="M1130 254v-64a8 8 0 0 1 8-8h14l-10 72z" fill="#fff"></path>
+    <path
+      d="M1248 282h44v7h-44zM1248 298h44v7h-44zM1248 314h44v7h-44z"
+      fill="#d9980d"></path>
+    <rect x="1050" y="392" width="286" height="70" rx="35" fill="#33302a"
+    ></rect>
+    <rect x="1064" y="405" width="258" height="44" rx="22" fill="#5a564d"
+    ></rect>
+    <g fill="#33302a">
+      {
+        [1090, 1144, 1194, 1244, 1296].map((x) => (
+          <circle cx={x} cy="427" r="15" />
+        ))
+      }
+    </g>
+  </g>
+</svg>

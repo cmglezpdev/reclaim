@@ -1,0 +1,66 @@
+---
+import { edge, stones } from "@/lib/terrain";
+
+interface Props {
+  seed: number;
+  /** Text colour class: the wavy edge takes the colour of its layer. */
+  edgeClass: string;
+}
+
+const { seed, edgeClass } = Astro.props;
+
+/* Stones lie only where no text or card can be: above and below the content, and beside it. */
+const beds = [
+  { box: [2880, 96], count: 18, class: "inset-x-0 top-0 h-24" },
+  { box: [2880, 96], count: 18, class: "inset-x-0 bottom-14 h-24" },
+  {
+    box: [900, 80],
+    count: 6,
+    class: "hidden left-0 inset-y-32 w-20 min-[90rem]:block",
+    upright: true,
+  },
+  {
+    box: [900, 80],
+    count: 6,
+    class: "hidden right-0 inset-y-32 w-20 min-[90rem]:block",
+    upright: true,
+  },
+];
+---
+
+<svg
+  class:list={[
+    "pointer-events-none absolute inset-x-0 -top-[59px] h-[60px] w-full min-w-225 fill-current",
+    edgeClass,
+  ]}
+  viewBox="0 0 1440 60"
+  preserveAspectRatio="none"
+  aria-hidden="true"
+>
+  <path d={edge(seed)}></path>
+</svg>
+{
+  beds.map(({ box: [length, depth], count, class: place, upright }, bed) => (
+    <svg
+      class:list={["pointer-events-none absolute", place, !upright && "w-full"]}
+      viewBox={upright ? `0 0 ${depth} ${length}` : `0 0 ${length} ${depth}`}
+      preserveAspectRatio="xMidYMid slice"
+      aria-hidden="true"
+    >
+      {stones(seed * 10 + bed, count, length, depth).map((stone) => {
+        const [x, y] = upright ? [stone.y, stone.x] : [stone.x, stone.y];
+        return (
+          <ellipse
+            cx={x}
+            cy={y}
+            rx={stone.r * 1.5}
+            ry={stone.r}
+            transform={`rotate(${stone.turn} ${x} ${y})`}
+            fill={stone.light ? "white" : "black"}
+            opacity="0.09"
+          />
+        );
+      })}
+    </svg>
+  ))
+}

@@ -1,0 +1,61 @@
+---
+import Button from "@/components/Button.astro";
+import Icon from "@/components/Icon.astro";
+import { format, READY } from "@/data/finds";
+import Check from "@lucide/astro/icons/check";
+
+const finds = READY.toSorted((a, b) => b.gb - a.gb);
+---
+
+<dialog
+  class="m-auto max-h-[calc(100dvh-2rem)] w-[min(40rem,calc(100vw-2rem))] flex-col rounded-3xl bg-white p-5 text-night shadow-[0_40px_120px_#000a] backdrop:bg-[#060c1ccc] open:flex focus-visible:outline-none sm:p-7"
+  id="plan"
+  aria-labelledby="plan-title"
+  aria-describedby="plan-text"
+  tabindex="-1"
+>
+  <div aria-live="polite">
+    <h2 class="text-3xl leading-tight" id="plan-title">Review plan</h2>
+    <p class="mt-1.5 text-base text-[#46536f]" id="plan-text"></p>
+  </div>
+  <ul
+    class="my-4 min-h-24 shrink overflow-y-auto border-t-2 border-[#e6ebf5] focus-visible:outline-night"
+    tabindex="0"
+    aria-label="Items in the plan"
+    id="plan-list"
+  >
+    {
+      finds.map((find) => (
+        <li
+          class="group flex items-center gap-3 border-b-2 border-[#e6ebf5] py-3 pr-1 text-base leading-snug"
+          data-item={find.id}
+        >
+          <Icon name={find.icon} />
+          <span class="min-w-0 flex-1">
+            <span class="font-bold">{find.name}</span>
+            <span class="block font-mono text-sm wrap-anywhere text-[#46536f]">
+              {find.clean}
+            </span>
+          </span>
+          <span class="font-bold whitespace-nowrap tabular-nums">
+            {format(find.gb)} GB
+          </span>
+          <span class="invisible grid size-6 shrink-0 place-items-center rounded-lg bg-mint group-data-done:visible">
+            <Check class="size-4.5" stroke-width="4" aria-hidden="true" />
+          </span>
+        </li>
+      ))
+    }
+  </ul>
+  <div class="flex flex-wrap justify-end gap-3 pb-1">
+    <Button
+      tone="quiet"
+      class="focus-visible:outline-night"
+      id="plan-close"
+      autofocus>Cancel</Button
+    >
+    <Button tone="digger" class="focus-visible:outline-night" id="plan-clean"
+      >Clean</Button
+    >
+  </div>
+</dialog>

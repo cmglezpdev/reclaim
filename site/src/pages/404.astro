@@ -1,0 +1,27 @@
+---
+import Button from "@/components/Button.astro";
+import Ground from "@/components/Ground.astro";
+import Landscape from "@/components/Landscape.astro";
+import Base from "@/layouts/Base.astro";
+---
+
+<Base title="Nothing buried here · Reclaim" hidden>
+  <main
+    class="relative min-h-[calc(100svh-13rem)] bg-linear-to-b from-sky via-[#a8e6dc] via-62% to-[#e6f6c9] pb-80 text-ink"
+  >
+    <Landscape />
+    <div class="shell pt-[clamp(2rem,8vw,6rem)]">
+      <p class="font-display text-2xl font-bold">404</p>
+      <h1 class="mt-2 max-w-[9.5em] text-hero font-black">
+        Nothing buried here
+      </h1>
+      <p class="mt-5 mb-6 max-w-[36ch] text-xl font-semibold">
+        This page does not exist. The gigabytes are on the home page.
+      </p>
+      <Button href="/">Back to the surface</Button>
+    </div>
+  </main>
+  <div class="relative h-52 overflow-x-clip bg-soil">
+    <Ground seed={1} edgeClass="text-soil" />
+  </div>
+</Base>

@@ -1,0 +1,153 @@
+---
+import Button from "@/components/Button.astro";
+import CoreRow from "@/components/CoreRow.astro";
+import Install from "@/components/Install.astro";
+import Orb from "@/components/Orb.astro";
+import PlanDialog from "@/components/PlanDialog.astro";
+import { format, LOOK, READY, ROWS, STAYS, total } from "@/data/finds";
+import { links } from "@/data/site";
+
+const kept = [
+  {
+    tone: "look",
+    title: "Needs a look first",
+    text: "You could lose work. Open one to see why.",
+    dot: "bg-digger",
+    finds: LOOK.toSorted((a, b) => b.gb - a.gb),
+  },
+  {
+    tone: "stays",
+    title: "Stays",
+    text: "Your code, and what is in use.",
+    dot: "bg-slate",
+    finds: STAYS,
+  },
+] as const;
+
+const peak = Math.max(...ROWS.map((row) => total(row.finds)));
+const footer = [
+  ["Source", links.source],
+  ["Releases", links.releases],
+  ["MIT license", links.license],
+];
+---
+
+<section class="core relative pt-16 pb-10 lg:pt-20" id="core">
+  <div class="shell">
+    <div class="mx-auto max-w-160 text-center">
+      <h2 class="text-title">You hit the core</h2>
+      <p class="mt-4 text-lg text-pretty text-[#d5def3] lg:text-xl">
+        This is what Reclaim shows you after a scan. Everything you dug up on
+        the way down is already gone.
+      </p>
+    </div>
+
+    <div
+      class="mt-14 grid items-start gap-x-8 gap-y-10 md:grid-cols-2 lg:mt-16 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(0,1fr)] lg:gap-x-9 xl:grid-cols-[minmax(0,1fr)_26.25rem_minmax(0,1fr)] xl:gap-x-14"
+    >
+      <div
+        class="flex justify-center max-md:px-4 md:max-lg:col-span-2 lg:col-start-2 lg:row-start-1"
+      >
+        <Orb ready={total(READY)} look={total(LOOK)} stays={total(STAYS)} />
+      </div>
+
+      <div class="lg:col-start-1 lg:row-span-2 lg:row-start-1">
+        <h3 class="flex items-center gap-2.5 text-xl">
+          <span class="size-3.5 rounded-full bg-mint"></span>Can go without a
+          check
+          <span class="ml-auto whitespace-nowrap tabular-nums"
+            ><span data-count="ready">{format(total(READY))}</span> GB</span
+          >
+        </h3>
+        <p class="mt-1 mb-4 text-base text-[#c3d0ea]">
+          Your tools make these again. Pick what goes.
+        </p>
+        <ul class="grid gap-2.5">
+          {
+            ROWS.map((row) => (
+              <CoreRow
+                name={row.name}
+                icon={row.icon}
+                gb={total(row.finds)}
+                peak={peak}
+                tone="ready"
+                data-row={row.id}
+                aria-pressed="false"
+              />
+            ))
+          }
+        </ul>
+      </div>
+
+      <div
+        class="flex flex-col items-center gap-4 text-center md:max-lg:order-last md:max-lg:col-span-2 lg:col-start-2 lg:row-start-2"
+      >
+        <Button
+          tone="digger"
+          class="min-h-14 min-w-60 text-xl noscript:hidden"
+          id="review"
+          aria-haspopup="dialog">Review and clean</Button
+        >
+        <Button
+          tone="digger"
+          class="min-h-14 min-w-60 text-xl"
+          href="#install"
+          id="done"
+          hidden>Install Reclaim</Button
+        >
+        <p class="max-w-[34ch] text-base text-balance text-[#d5def3]">
+          This is a sample scan. Nothing here touches your disk.
+        </p>
+      </div>
+
+      <div class="grid gap-8 lg:col-start-3 lg:row-span-2 lg:row-start-1">
+        {
+          kept.map(({ tone, title, text, dot, finds }) => (
+            <div>
+              <h3 class="flex items-center gap-2.5 text-xl">
+                <span class:list={["size-3.5 rounded-full", dot]} />
+                {title}
+                <span class="ml-auto whitespace-nowrap tabular-nums">
+                  {format(total(finds))} GB
+                </span>
+              </h3>
+              <p class="mt-1 mb-4 text-base text-[#c3d0ea]">{text}</p>
+              <ul class="grid gap-2.5">
+                {finds.map((find) => (
+                  <CoreRow
+                    name={find.kind ?? find.name}
+                    icon={find.icon}
+                    gb={find.gb}
+                    peak={peak}
+                    tone={tone}
+                    popovertarget={`why-${find.id}`}
+                  />
+                ))}
+              </ul>
+            </div>
+          ))
+        }
+      </div>
+    </div>
+
+    <Install />
+
+    <footer
+      class="mt-28 flex flex-wrap items-center gap-x-7 gap-y-1 text-base text-[#e3f5ee]"
+    >
+      <p class="mr-auto py-2">Reclaim for macOS. Free and open source.</p>
+      {
+        footer.map(([text, href]) => (
+          <a
+            class="flex min-h-11 items-center underline underline-offset-4 hover:decoration-3"
+            href={href}
+          >
+            {text}
+          </a>
+        ))
+      }
+    </footer>
+  </div>
+  <PlanDialog />
+  <p class="sr-only" role="status" id="announce"></p>
+</section>

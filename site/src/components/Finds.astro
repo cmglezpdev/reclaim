@@ -1,0 +1,40 @@
+---
+import Find from "@/components/Find.astro";
+import { inLayer, type Layer } from "@/data/finds";
+
+interface Props {
+  layer: Layer;
+  class: string;
+}
+
+const { layer, class: columns } = Astro.props;
+const finds = inLayer(layer);
+
+/* Loose in the ground, not on a shelf. */
+const scatter = [
+  [-5, 0],
+  [4, 22],
+  [-3, 6],
+  [6, 28],
+  [-7, 12],
+  [3, 0],
+  [-4, 18],
+  [5, 8],
+];
+---
+
+<div class="finds">
+  <ul
+    class:list={[
+      "grid items-end justify-items-center gap-x-4 gap-y-10",
+      columns,
+    ]}
+  >
+    {
+      finds.map((find, index) => {
+        const [tilt, drop] = scatter[index % scatter.length];
+        return <Find find={find} tilt={tilt} drop={drop} />;
+      })
+    }
+  </ul>
+</div>

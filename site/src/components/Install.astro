@@ -1,0 +1,30 @@
+---
+import Button from "@/components/Button.astro";
+import { install } from "@/data/site";
+---
+
+<div
+  class="mx-auto mt-28 max-w-6xl scroll-mt-10 text-center lg:mt-36"
+  id="install"
+>
+  <h2 class="text-[clamp(2.125rem,3.6vw,3.25rem)] leading-none">
+    Now try it on your own disk
+  </h2>
+  <p class="mx-auto mt-4 max-w-[52ch] text-lg text-pretty lg:text-xl">
+    Paste this in Terminal. It installs <strong data-version
+      >the latest release</strong
+    > on Apple silicon and Intel Macs.
+  </p>
+  <div
+    class="mx-auto mt-8 flex w-fit max-w-full flex-col gap-3 rounded-3xl bg-white p-3 text-left text-night sm:flex-row sm:items-center"
+  >
+    <code
+      class="flex-1 px-3 py-2 font-mono text-[0.9375rem] leading-normal wrap-anywhere xl:text-base"
+      id="command">{install}</code
+    >
+    <Button
+      class="min-w-30 focus-visible:outline-night noscript:hidden"
+      id="copy"><span aria-live="polite">Copy</span></Button
+    >
+  </div>
+</div>

@@ -1,0 +1,18 @@
+---
+import type { KeptFind } from "@/data/finds";
+
+interface Props {
+  find: KeptFind;
+}
+
+const { find } = Astro.props;
+---
+
+<div
+  class="why rounded-2xl bg-white p-4 text-left text-base leading-snug text-night shadow-[0_10px_40px_#0008]"
+  id={`why-${find.id}`}
+  popover
+>
+  <strong class="block font-display text-lg">{find.name}</strong>
+  <p class="mt-1">{find.why}</p>
+</div>

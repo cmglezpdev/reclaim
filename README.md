@@ -46,6 +46,7 @@ After that, Reclaim updates itself from the button at the top right, next to the
 | `crates/core` | Engine: scanning, detection, cleanup actions. No UI |
 | `src-tauri`   | Tauri commands, a thin layer over `crates/core`     |
 | `src`         | React UI                                            |
+| `site`        | Landing page, a separate Astro project              |
 
 ## Develop
 
@@ -95,6 +96,20 @@ cargo run --release -p reclaim-core --example plan
 CI runs the checks in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every pull request, and `main`
 requires them. Run the same commands before you push.
 
+## Landing page
+
+`site/` is [reclaim.cmglezp.dev](https://reclaim.cmglezp.dev), an Astro page with its own lockfile. Vercel builds it only
+when a change touches `site/`.
+
+```sh
+cd site
+pnpm install
+pnpm dev
+```
+
+`pnpm images` draws the link preview, `site/public/og.png`, again. Run it after a change to the first screen. It needs
+Google Chrome.
+
 ## Releases
 
 Commit titles follow [Conventional Commits](https://www.conventionalcommits.org). Each push to `main` runs
@@ -104,3 +119,10 @@ version and `fix` bumps the patch version.
 
 Merge the version PR to release. release-please then tags the release and starts the `Release` workflow, which builds a
 universal macOS disk image, attaches it to the GitHub release, and publishes it.
+
+A change to `site/` never makes a release. Keep it in its own pull request, or give the title a type that makes no
+release, such as `build(site)`.
+
+## License
+
+[MIT](LICENSE)

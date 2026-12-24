@@ -1,0 +1,18 @@
+---
+import { format, READY, total } from "@/data/finds";
+---
+
+<div
+  class="fixed bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-4 rounded-2xl bg-white py-2 pr-2 pl-5 font-bold whitespace-nowrap text-night shadow-[0_14px_40px_#0006] data-away:pointer-events-none data-away:invisible data-away:translate-y-24 motion-safe:transition-[translate,visibility] motion-safe:duration-300 noscript:hidden"
+  id="pail"
+>
+  <span>
+    <b class="font-display text-2xl tabular-nums" data-count="dug">0.0</b>
+    {" "}GB <span class="max-sm:hidden">dug up</span> of {format(total(READY))}
+  </span>
+  <button
+    type="button"
+    class="min-h-11 rounded-xl bg-digger px-4 font-display hover:bg-[#ffd566] focus-visible:outline-night"
+    id="dig-all">Dig it all up</button
+  >
+</div>

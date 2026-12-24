@@ -1,0 +1,70 @@
+---
+import type { IconName } from "@/data/finds";
+import Drama from "@lucide/astro/icons/drama";
+import Folder from "@lucide/astro/icons/folder-git-2";
+import GitBranch from "@lucide/astro/icons/git-branch";
+import GitMerge from "@lucide/astro/icons/git-merge";
+import Hammer from "@lucide/astro/icons/hammer";
+import Layers from "@lucide/astro/icons/layers";
+import Lock from "@lucide/astro/icons/lock";
+import {
+  siDocker,
+  siDotnet,
+  siGo,
+  siGradle,
+  siHomebrew,
+  siNextdotjs,
+  siNodedotjs,
+  siNuget,
+  siPnpm,
+  siRust,
+  siUv,
+} from "simple-icons";
+
+interface Props {
+  name: IconName;
+  class?: string;
+}
+
+const brands = {
+  docker: siDocker,
+  dotnet: siDotnet,
+  go: siGo,
+  gradle: siGradle,
+  homebrew: siHomebrew,
+  next: siNextdotjs,
+  node: siNodedotjs,
+  nuget: siNuget,
+  pnpm: siPnpm,
+  rust: siRust,
+  uv: siUv,
+};
+
+const drawn = {
+  drama: Drama,
+  folder: Folder,
+  "git-branch": GitBranch,
+  "git-merge": GitMerge,
+  hammer: Hammer,
+  layers: Layers,
+  lock: Lock,
+};
+
+const { name, class: className = "size-5 shrink-0" } = Astro.props;
+const Drawn = name in brands ? undefined : drawn[name as keyof typeof drawn];
+---
+
+{
+  Drawn ? (
+    <Drawn class={className} aria-hidden="true" />
+  ) : (
+    <svg
+      class={className}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+    >
+      <path d={brands[name as keyof typeof brands].path} />
+    </svg>
+  )
+}

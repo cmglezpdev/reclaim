@@ -1,0 +1,100 @@
+---
+import "@fontsource-variable/gabarito";
+import "@fontsource-variable/nunito-sans";
+import "@/styles/global.css";
+import gabarito from "@fontsource-variable/gabarito/files/gabarito-latin-wght-normal.woff2?url";
+import nunito from "@fontsource-variable/nunito-sans/files/nunito-sans-latin-wght-normal.woff2?url";
+import Analytics from "@vercel/analytics/astro";
+import { links, meta } from "@/data/site";
+
+interface Props {
+  title?: string;
+  /** Keeps a page such as the 404 out of search results. */
+  hidden?: boolean;
+}
+
+const { title = meta.title, hidden = false } = Astro.props;
+const { name, description, imageAlt } = meta;
+const url = new URL("/", Astro.site).href;
+const image = new URL("/og.png", url).href;
+
+const jsonLd = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name,
+  url,
+  description,
+  image,
+  applicationCategory: "UtilitiesApplication",
+  operatingSystem: "macOS",
+  processorRequirements: "Apple silicon or Intel",
+  downloadUrl: links.latest,
+  installUrl: `${url}#install`,
+  license: links.license,
+  isAccessibleForFree: true,
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  author: { "@type": "Person", name: "cmglezpdev", url: links.author },
+  sameAs: [links.source],
+};
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="author" content="cmglezpdev" />
+    <meta name="theme-color" content="#6fcbd0" />
+    {
+      hidden ? (
+        <meta name="robots" content="noindex" />
+      ) : (
+        <link rel="canonical" href={url} />
+      )
+    }
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    {
+      [gabarito, nunito].map((font) => (
+        <link
+          rel="preload"
+          href={font}
+          as="font"
+          type="font/woff2"
+          crossorigin
+        />
+      ))
+    }
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={name} />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:url" content={url} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={image} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={imageAlt} />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={image} />
+    <meta name="twitter:image:alt" content={imageAlt} />
+
+    <script
+      is:inline
+      type="application/ld+json"
+      set:html={JSON.stringify(jsonLd)}
+    />
+  </head>
+  <body>
+    <slot />
+    <Analytics />
+  </body>
+</html>

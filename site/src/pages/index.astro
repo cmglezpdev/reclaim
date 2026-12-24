@@ -1,0 +1,89 @@
+---
+import Core from "@/components/Core.astro";
+import Finds from "@/components/Finds.astro";
+import Hero from "@/components/Hero.astro";
+import Layer from "@/components/Layer.astro";
+import Pail from "@/components/Pail.astro";
+import Roots from "@/components/Roots.astro";
+import Rules from "@/components/Rules.astro";
+import Base from "@/layouts/Base.astro";
+---
+
+<Base>
+  <Hero />
+  <main>
+    <Layer
+      id="caches"
+      title="Caches, just under the grass"
+      tone="soil"
+      seed={1}
+      text="left"
+    >
+      <Fragment slot="text">
+        <p>
+          Every install leaves one. Reclaim asks each tool where its cache is
+          and uses the tool's own clean command when there is one.
+        </p>
+        <p>Click a find to dig it up. The sizes are a sample, not your disk.</p>
+      </Fragment>
+      <Finds layer="Caches" class="grid-cols-2 sm:grid-cols-[repeat(4,auto)]" />
+    </Layer>
+
+    <Layer
+      id="projects"
+      title="Fossils of old builds"
+      tone="clay"
+      seed={2}
+      text="right"
+    >
+      <p slot="text">
+        node_modules, target, bin, obj and more, in every project of your home
+        folder. The next build makes them again. Your code stays where it is.
+      </p>
+      <Finds layer="Projects" class="grid-cols-2 sm:grid-cols-3" />
+    </Layer>
+
+    <Layer
+      id="worktrees"
+      title="Worktrees grow like roots"
+      tone="loam"
+      seed={3}
+    >
+      <p slot="text">
+        Claude Code, Codex and Cursor each leave their own, and you add some by
+        hand. Reclaim asks GitHub or Azure DevOps about the pull request behind
+        each one. If it cannot check one, it never calls it safe.
+      </p>
+      <Roots />
+    </Layer>
+
+    <Layer
+      id="docker"
+      title="Docker, down in the rock"
+      tone="rock"
+      seed={4}
+      text="right"
+    >
+      <p slot="text">
+        Images, containers, volumes and build cache of OrbStack or Docker
+        Desktop. Volumes can hold databases, so Reclaim marks them as high risk.
+      </p>
+      <Finds layer="Docker" class="grid-cols-2" />
+    </Layer>
+
+    <Layer id="rules" title="Careful hands" tone="night" seed={5}>
+      <p slot="text">
+        Deleted folders skip the Trash. So nothing leaves the ground without
+        these.
+      </p>
+      <Rules />
+    </Layer>
+
+    <Pail />
+    <Core />
+  </main>
+  <script>
+    import "@/scripts/main";
+    import "@/scripts/version";
+  </script>
+</Base>

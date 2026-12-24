@@ -1,0 +1,38 @@
+---
+import type { FindId } from "@/data/finds";
+import type { SvgComponent } from "astro/types";
+import Container from "@/components/Container.astro";
+
+interface Props {
+  id: FindId;
+  gb: number;
+  tilt: number;
+}
+
+const { id, gb, tilt } = Astro.props;
+
+const drawings = import.meta.glob<SvgComponent & ImageMetadata>(
+  "@/assets/finds/*.svg",
+  { eager: true, import: "default" },
+);
+
+const containers: Partial<
+  Record<FindId, { face: string; shade: string; light: string }>
+> = {
+  "docker-build-cache": { face: "#e5573f", shade: "#b13a26", light: "#ff8a72" },
+  "untagged-images": { face: "#ffc42e", shade: "#d1930c", light: "#ffe08a" },
+  "docker-images": { face: "#3f9fe0", shade: "#2473ad", light: "#8ccbf5" },
+};
+
+const container = containers[id];
+const Drawing = drawings[`/src/assets/finds/${id}.svg`];
+if (!container && !Drawing) throw new Error(`No drawing for ${id}`);
+const aspect = container ? 190 / 92 : Drawing.width / Drawing.height;
+---
+
+<span
+  class="find-art block"
+  style={`--gb:${gb};--aspect:${aspect.toFixed(2)};--tilt:${tilt}deg`}
+>
+  {container ? <Container {...container} /> : <Drawing aria-hidden="true" />}
+</span>

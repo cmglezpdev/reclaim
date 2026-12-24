@@ -1,0 +1,41 @@
+---
+import Layers from "@lucide/astro/icons/layers";
+import RefreshCw from "@lucide/astro/icons/refresh-cw";
+import History from "@lucide/astro/icons/rotate-ccw-clock";
+import Save from "@lucide/astro/icons/save";
+
+const rules = [
+  {
+    Icon: Layers,
+    title: "A plan first",
+    text: "You see every item, its size, its risk and the command.",
+  },
+  {
+    Icon: RefreshCw,
+    title: "A second look",
+    text: "Reclaim checks each item again right before it goes. If it changed or a program uses it, it stays.",
+  },
+  {
+    Icon: Save,
+    title: "A backup",
+    text: "A worktree with unfinished work is saved as a commit in its repo before it goes. Reclaim never deletes a branch.",
+  },
+  {
+    Icon: History,
+    title: "A record",
+    text: "History keeps every step and the space your disk gained. It does not add up folder sizes.",
+  },
+];
+---
+
+<ul class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
+  {
+    rules.map(({ Icon, title, text }) => (
+      <li class="rounded-3xl bg-[#1f2a45] p-6">
+        <Icon class="size-9 text-digger" aria-hidden="true" />
+        <h3 class="mt-5 mb-2 text-[1.625rem] leading-tight">{title}</h3>
+        <p class="text-[#d5def3]">{text}</p>
+      </li>
+    ))
+  }
+</ul>
