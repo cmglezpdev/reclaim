@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/cmglezpdev/reclaim/compare/v0.2.0...v0.3.0) (2026-12-23)
+
+
+### Features
+
+* **core:** clean items of any risk in one plan ([#39](https://github.com/cmglezpdev/reclaim/issues/39)) ([944ed4e](https://github.com/cmglezpdev/reclaim/commit/944ed4ea7ef8830ad08e147649dcadcce8ca2571))
+* **ui:** put Rescan in a central orb and show what is inside each project ([#37](https://github.com/cmglezpdev/reclaim/issues/37)) ([9d21759](https://github.com/cmglezpdev/reclaim/commit/9d217592e951583fe258258155fe5a35fc6cb003))
+
 ## [0.2.0](https://github.com/cmglezpdev/reclaim/compare/v0.1.0...v0.2.0) (2026-12-18)
 
 
