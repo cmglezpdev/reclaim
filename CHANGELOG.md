@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/cmglezpdev/reclaim/compare/v0.3.0...v0.3.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **ui:** show disabled checkboxes as disabled ([#40](https://github.com/cmglezpdev/reclaim/issues/40)) ([cbb0af4](https://github.com/cmglezpdev/reclaim/commit/cbb0af46bfa19cd3404519557f83ab143d0491f0))
+
 ## [0.3.0](https://github.com/cmglezpdev/reclaim/compare/v0.2.0...v0.3.0) (2026-12-23)
 
 
