@@ -1,0 +1,65 @@
+---
+import Icon from "@/components/Icon.astro";
+import type { IconName } from "@/data/finds";
+import { format } from "@/data/finds";
+import type { HTMLAttributes } from "astro/types";
+import Check from "@lucide/astro/icons/check";
+import ChevronRight from "@lucide/astro/icons/chevron-right";
+
+interface Props extends HTMLAttributes<"button"> {
+  name: string;
+  icon: IconName;
+  gb: number;
+  peak: number;
+  tone: "ready" | "look" | "stays";
+}
+
+const { name, icon, gb, peak, tone, ...rest } = Astro.props;
+const bars = { ready: "bg-mint", look: "bg-digger", stays: "bg-slate" };
+---
+
+<li>
+  <button
+    type="button"
+    class:list={[
+      "group flex min-h-14 w-full items-center gap-3 rounded-2xl bg-[#1d3350] px-3.5 py-2 text-left text-base leading-tight",
+      "enabled:hover:bg-[#27436a] disabled:bg-[#14243d] disabled:text-[#a9b8d6] aria-pressed:bg-[#1c5a50] aria-pressed:ring-3 aria-pressed:ring-mint aria-pressed:enabled:hover:bg-[#226b5f] motion-safe:transition-colors",
+    ]}
+    {...rest}
+  >
+    {
+      tone === "ready" && (
+        <span class="grid size-6 shrink-0 place-items-center rounded-lg text-transparent inset-ring-2 inset-ring-white/60 group-disabled:text-mint group-disabled:inset-ring-0 group-aria-pressed:bg-mint group-aria-pressed:text-night group-aria-pressed:inset-ring-0">
+          <Check class="size-4.5" stroke-width="4" aria-hidden="true" />
+        </span>
+      )
+    }
+    <Icon name={icon} />
+    <span class="min-w-0 flex-1">
+      <span class="block font-bold group-disabled:line-through">{name}</span>
+      <span class="block text-sm text-[#c3d0ea] empty:hidden" data-part></span>
+    </span>
+    {
+      gb > 0 && (
+        <span class="w-19 shrink-0 text-right font-bold tabular-nums">
+          <span data-amount>{format(gb)} GB</span>
+          <span class="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-white/15">
+            <span
+              class:list={[
+                "block h-full origin-left rounded-full motion-safe:transition-[scale] motion-safe:duration-700",
+                bars[tone],
+              ]}
+              style={`scale:${(gb / peak).toFixed(3)} 1`}
+              data-bar
+            />
+          </span>
+        </span>
+      )
+    }
+    {
+      tone !== "ready" && (
+        <ChevronRight class="-mr-1 size-5 shrink-0" aria-hidden="true" />
+      )
+    }
+  </button>
+</li>

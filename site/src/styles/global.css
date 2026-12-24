@@ -1,0 +1,197 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Nunito Sans Variable", system-ui, sans-serif;
+  --font-display:
+    "Gabarito Variable", "Arial Rounded MT Bold", ui-rounded, sans-serif;
+
+  --color-sky: #6fcbd0;
+  --color-ink: #10302f;
+  --color-soil: #8a5230;
+  --color-clay: #b35324;
+  --color-loam: #56304f;
+  --color-rock: #22335c;
+  --color-night: #0d1730;
+  --color-deep: #114a4a;
+  --color-digger: #ffc42e;
+  --color-digger-shade: #d9980d;
+  --color-mint: #34d399;
+  --color-moss: #8fe07c;
+  --color-ember: #ff7a59;
+  --color-slate: #93a5cc;
+
+  --text-title: clamp(2.5rem, 4.8vw, 4.5rem);
+  --text-title--line-height: 1;
+  --text-hero: clamp(2.875rem, 7.4vw, 7rem);
+  --text-hero--line-height: 0.98;
+}
+
+@layer base {
+  html {
+    scroll-padding-bottom: 6rem;
+  }
+
+  body {
+    overflow-x: clip;
+    background: var(--color-night);
+    color: white;
+    font-size: 1.125rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 800;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 4px solid white;
+    outline-offset: 4px;
+    border-radius: 0.75rem;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+}
+
+@utility shell {
+  position: relative;
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 3rem);
+
+  @media (width >= 100rem) {
+    max-width: 90rem;
+  }
+}
+
+/* The area of a drawing follows its size on disk: 14.2 GB covers 14 times what 1 GB does. */
+.finds {
+  container-type: inline-size;
+}
+
+.find-art {
+  --unit: clamp(38px, 11.4cqw, 48px);
+  width: max(52px, calc(sqrt(var(--gb) * var(--aspect)) * var(--unit)));
+  rotate: var(--tilt);
+  transition:
+    rotate 0.2s,
+    translate 0.2s;
+
+  @container (width >= 34rem) {
+    --unit: clamp(46px, 8.5cqw, 64px);
+  }
+
+  & svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+}
+
+@media (hover: hover) {
+  button:hover > .find-art {
+    rotate: 0deg;
+    translate: 0 -8px;
+  }
+}
+
+/* What a find leaves behind: a hole with its shape. */
+[aria-pressed="true"] > .find-art svg {
+  filter: brightness(0);
+  opacity: 0.32;
+}
+
+.why {
+  position: fixed;
+  inset: auto 1rem 1rem;
+  margin: 0 auto;
+  width: min(20rem, calc(100vw - 2rem));
+
+  @supports (position-area: top) {
+    inset: auto;
+    margin: 0.75rem;
+    position-area: top;
+    position-try-fallbacks: flip-block, left, right;
+  }
+}
+
+.dig-arm {
+  transform-origin: 1075px 300px;
+
+  @media (prefers-reduced-motion: no-preference) {
+    animation: dig 4.5s ease-in-out infinite;
+  }
+}
+
+@keyframes dig {
+  45%,
+  60% {
+    transform: rotate(-9deg);
+  }
+}
+
+.core {
+  background: radial-gradient(
+    75rem 60rem at 50% 100%,
+    #187357,
+    var(--color-deep) 48%,
+    var(--color-night) 100%
+  );
+}
+
+.orb-ring circle {
+  fill: none;
+  stroke-width: 16;
+}
+
+.orb {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #04261a;
+  background: radial-gradient(
+    circle at 50% 28%,
+    #a5f7d7,
+    var(--color-mint) 52%,
+    #12a77a
+  );
+  box-shadow:
+    inset 0 -18px 40px #04503859,
+    inset 0 2px 1px #ffffffb3;
+
+  &::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -22%;
+    border-radius: 50%;
+    background:
+      radial-gradient(circle at 26% 78%, #fdd65ccc, transparent 34%),
+      radial-gradient(circle at 82% 72%, #14b8c899, transparent 38%);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    &::before {
+      animation: spin 26s linear infinite;
+    }
+
+    &[aria-busy="true"]::before {
+      animation-duration: 4s;
+    }
+  }
+}

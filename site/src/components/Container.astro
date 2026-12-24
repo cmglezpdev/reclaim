@@ -1,0 +1,24 @@
+---
+interface Props {
+  face: string;
+  shade: string;
+  light: string;
+}
+
+const { face, shade, light } = Astro.props;
+---
+
+<svg viewBox="0 0 190 92" aria-hidden="true">
+  <rect y="4" width="190" height="86" rx="4" fill={face}></rect>
+  <rect y="70" width="190" height="20" rx="4" fill={shade}></rect>
+  <g fill={shade}>
+    {
+      Array.from({ length: 9 }, (_, rib) => (
+        <rect x={14 + rib * 15} y="16" width="7" height="54" />
+      ))
+    }
+  </g>
+  <rect width="190" height="10" rx="4" fill={light}></rect>
+  <rect x="150" y="14" width="34" height="64" fill={shade}></rect>
+  <path d="M158 20v52M176 20v52" stroke={light} stroke-width="4"></path>
+</svg>

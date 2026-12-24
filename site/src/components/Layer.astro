@@ -1,0 +1,50 @@
+---
+import Ground from "@/components/Ground.astro";
+
+interface Props {
+  id: string;
+  title: string;
+  tone: keyof typeof tones;
+  seed: number;
+  /** Where the text goes on a wide screen. Without it the text sits above the content. */
+  text?: "left" | "right";
+}
+
+const tones = {
+  soil: ["bg-soil", "text-soil"],
+  clay: ["bg-clay", "text-clay"],
+  loam: ["bg-loam", "text-loam"],
+  rock: ["bg-rock", "text-rock"],
+  night: ["bg-night", "text-night"],
+} as const;
+
+const { id, title, tone, seed, text } = Astro.props;
+const [background, edgeClass] = tones[tone];
+---
+
+<section
+  class:list={[
+    "relative overflow-x-clip pt-28 pb-48 lg:pt-36 lg:pb-52",
+    background,
+  ]}
+  id={id}
+>
+  <Ground seed={seed} edgeClass={edgeClass} />
+  <div
+    class:list={[
+      "shell grid items-center gap-12",
+      text === "left" && "lg:grid-cols-[5fr_7fr] lg:gap-16",
+      text === "right" && "lg:grid-cols-[7fr_5fr] lg:gap-16",
+    ]}
+  >
+    <div class:list={["max-w-160", text === "right" && "lg:order-last"]}>
+      <h2 class="text-title">{title}</h2>
+      <div
+        class="mt-5 grid max-w-[46ch] gap-3 text-lg text-pretty lg:text-xl lg:leading-normal"
+      >
+        <slot name="text" />
+      </div>
+    </div>
+    <slot />
+  </div>
+</section>

@@ -1,0 +1,149 @@
+---
+import "@fontsource-variable/gabarito";
+import "../src/styles/global.css";
+import Digger from "@/components/Digger.astro";
+import FindArt from "@/components/FindArt.astro";
+import { FINDS, format, type FindId } from "@/data/finds";
+import { meta } from "@/data/site";
+import { edge } from "@/lib/terrain";
+
+const shown: [FindId, number][] = [
+  ["pnpm", -5],
+  ["rust-target", 4],
+  ["node-modules", -4],
+  ["dotnet", 5],
+  ["docker-build-cache", -4],
+];
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Social card</title>
+  </head>
+  <body>
+    <main class="card">
+      <div class="sun"></div>
+      <svg class="hills" viewBox="0 0 1200 300" preserveAspectRatio="none">
+        <path
+          d="M0 130q200-90 420-10t420-40q200-80 360-10v230H0z"
+          fill="#8fcfa0"></path>
+        <path d="M0 190q300-70 640-10t560-40v160H0z" fill="#63b06e"></path>
+      </svg>
+      <Digger class="digger" />
+      <p class="brand"><img src="/favicon.svg" alt="" />{meta.name}</p>
+      <h1>Dig up the gigabytes your tools buried</h1>
+      <div class="ground">
+        <svg viewBox="0 0 1440 60" preserveAspectRatio="none">
+          <path d={edge(1)}></path>
+        </svg>
+        <ul>
+          {
+            shown.map(([id, tilt]) => {
+              const find = FINDS.find((find) => find.id === id)!;
+              return (
+                <li>
+                  <FindArt id={id} gb={find.gb} tilt={tilt} />
+                  <span>{find.name}</span>
+                  <b>{format(find.gb)} GB</b>
+                </li>
+              );
+            })
+          }
+        </ul>
+      </div>
+    </main>
+  </body>
+</html>
+
+<style>
+  .card {
+    position: relative;
+    width: 1200px;
+    height: 630px;
+    overflow: hidden;
+    background: linear-gradient(var(--color-sky), #a8e6dc 45%, #e6f6c9 70%);
+    color: var(--color-ink);
+  }
+  .sun {
+    position: absolute;
+    top: 48px;
+    right: 64px;
+    width: 116px;
+    height: 116px;
+    border-radius: 50%;
+    background: #fff3b8;
+  }
+  .hills {
+    position: absolute;
+    left: 0;
+    top: 190px;
+    width: 100%;
+    height: 260px;
+  }
+  .card :global(.digger) {
+    position: absolute;
+    right: 24px;
+    top: 128px;
+    width: 440px;
+    overflow: visible;
+  }
+  .brand {
+    position: absolute;
+    top: 40px;
+    left: 56px;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font: 800 40px var(--font-display);
+  }
+  .brand img {
+    width: 58px;
+  }
+  h1 {
+    position: absolute;
+    top: 124px;
+    left: 56px;
+    width: 700px;
+    font-size: 86px;
+    font-weight: 900;
+    line-height: 0.96;
+    text-wrap: wrap;
+  }
+  .ground {
+    position: absolute;
+    inset: 410px 0 0;
+    background: var(--color-soil);
+    color: white;
+  }
+  .ground > svg {
+    position: absolute;
+    top: -39px;
+    width: 100%;
+    height: 40px;
+    fill: var(--color-soil);
+  }
+  ul {
+    display: flex;
+    height: 100%;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 0 56px 20px;
+  }
+  li {
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    font: 700 26px/1.2 var(--font-display);
+  }
+  li :global(.find-art) {
+    --unit: 33px;
+  }
+  b {
+    border-radius: 14px;
+    background: var(--color-digger);
+    padding: 3px 16px;
+    color: var(--color-night);
+    font: 800 32px/1.2 var(--font-display);
+  }
+</style>

@@ -1,0 +1,42 @@
+---
+import Button from "@/components/Button.astro";
+import Landscape from "@/components/Landscape.astro";
+import { links, meta } from "@/data/site";
+---
+
+<header
+  class="relative flex min-h-[54rem] flex-col bg-linear-to-b from-sky via-[#a8e6dc] via-62% to-[#e6f6c9] text-ink lg:min-h-[min(60rem,max(40rem,100svh))]"
+  id="top"
+>
+  <Landscape />
+  <nav
+    class="shell flex items-center gap-2 py-4 font-bold sm:gap-6"
+    aria-label="Main"
+  >
+    <a
+      class="mr-auto flex min-h-11 items-center gap-2.5 font-display text-[1.375rem] font-extrabold"
+      href="#top"
+    >
+      <img src="/favicon.svg" alt="" width="36" height="36" />{meta.name}
+    </a>
+    <a class="hidden min-h-11 items-center sm:flex" href="#rules">
+      How it digs
+    </a>
+    <a class="hidden min-h-11 items-center sm:flex" href={links.source}>
+      GitHub
+    </a>
+    <Button href="#install">Install</Button>
+  </nav>
+  <div class="shell pt-[clamp(1.25rem,3vw,2.75rem)]">
+    <h1 class="max-w-[9.5em] text-hero font-black">
+      Dig up the gigabytes your tools buried
+    </h1>
+    <p
+      class="mt-5 mb-6 max-w-[36ch] text-lg font-semibold text-pretty sm:text-xl xl:text-[1.375rem]"
+    >
+      Reclaim is a free and open source Mac app that finds old caches, builds,
+      worktrees and Docker leftovers. You choose what goes.
+    </p>
+    <Button href="#caches">Start digging</Button>
+  </div>
+</header>

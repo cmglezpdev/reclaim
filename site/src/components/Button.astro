@@ -1,0 +1,38 @@
+---
+import type { HTMLAttributes } from "astro/types";
+
+type Props = {
+  tone?: "ink" | "digger" | "quiet";
+  class?: string;
+} & (
+  | ({ href: string } & HTMLAttributes<"a">)
+  | ({ href?: undefined } & HTMLAttributes<"button">)
+);
+
+const { tone = "ink", class: className, ...rest } = Astro.props;
+
+const tones = {
+  ink: "bg-ink text-white",
+  digger: "bg-digger text-night",
+  quiet: "bg-[#e6ebf5] text-night",
+};
+
+const classes = [
+  "inline-flex min-h-12 items-center justify-center gap-2 rounded-2xl px-6 font-display text-lg font-bold whitespace-nowrap shadow-[0_5px_0_#00000040]",
+  "hover:-translate-y-0.5 hover:shadow-[0_7px_0_#00000040] active:translate-y-1 active:shadow-[0_1px_0_#00000040] disabled:pointer-events-none disabled:opacity-50 motion-safe:transition-[translate,box-shadow,opacity] motion-safe:duration-150",
+  tones[tone],
+  className,
+];
+---
+
+{
+  rest.href === undefined ? (
+    <button type="button" class:list={classes} {...rest}>
+      <slot />
+    </button>
+  ) : (
+    <a class:list={classes} {...rest}>
+      <slot />
+    </a>
+  )
+}

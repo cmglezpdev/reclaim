@@ -1,0 +1,66 @@
+---
+import RefreshCw from "@lucide/astro/icons/refresh-cw";
+import { format } from "@/data/finds";
+import { arcs } from "@/lib/ring";
+
+interface Props {
+  ready: number;
+  look: number;
+  stays: number;
+}
+
+const { ready, look, stays } = Astro.props;
+const [readyArc, lookArc, staysArc] = arcs({ dug: 0, ready, look, stays });
+---
+
+<div
+  class="@container relative grid aspect-square w-full max-w-105 place-items-center"
+>
+  <svg
+    class="orb-ring absolute inset-0 size-full -rotate-90"
+    viewBox="0 0 360 360"
+    stroke-linecap="round"
+    aria-hidden="true"
+  >
+    <circle class="stroke-white/10" cx="180" cy="180" r="170"></circle>
+    {
+      [
+        { status: "stays", arc: staysArc, stroke: "stroke-slate" },
+        { status: "look", arc: lookArc, stroke: "stroke-digger" },
+        { status: "ready", arc: readyArc, stroke: "stroke-mint" },
+      ].map(({ status, arc, stroke }) => (
+        <circle
+          class={stroke}
+          cx="180"
+          cy="180"
+          r="170"
+          pathLength="100"
+          stroke-dasharray={arc.dash}
+          stroke-dashoffset={arc.offset}
+          data-arc={status}
+        />
+      ))
+    }
+  </svg>
+  <button
+    type="button"
+    class="orb grid aspect-square w-[80%] place-content-center justify-items-center rounded-full font-bold focus-visible:rounded-full enabled:hover:scale-[1.02] enabled:active:scale-[0.98] motion-safe:transition-transform"
+    id="orb"
+  >
+    <span class="text-[clamp(0.875rem,4.4cqw,1.125rem)]" data-orb="label"
+      >Can go without a check</span
+    >
+    <span
+      class="font-display text-[27cqw] leading-[0.95] font-black tracking-tighter tabular-nums"
+      data-orb="amount">{format(ready)}</span
+    >
+    <span class="text-[clamp(0.875rem,4.4cqw,1.125rem)]" data-orb="unit"
+      >GB</span
+    >
+    <span
+      class="mt-2.5 flex items-center gap-2 rounded-xl bg-[#04261a] px-4 py-2 text-base text-[#dffcef] in-aria-busy:invisible noscript:hidden"
+    >
+      <RefreshCw class="size-4" aria-hidden="true" />Rescan
+    </span>
+  </button>
+</div>

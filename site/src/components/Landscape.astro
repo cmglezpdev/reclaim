@@ -1,0 +1,37 @@
+---
+import Digger from "@/components/Digger.astro";
+---
+
+<div
+  class="pointer-events-none absolute inset-0 overflow-clip"
+  aria-hidden="true"
+>
+  <div
+    class="absolute right-[8%] bottom-[38%] size-24 rounded-full bg-[#fff3b8] lg:top-[17%] lg:right-[max(6%,calc(50vw-40rem))] lg:bottom-auto lg:size-42"
+  >
+  </div>
+  <svg
+    class="absolute right-0 -bottom-px h-[42%] w-full min-w-225 sm:h-[36%]"
+    viewBox="0 0 1440 300"
+    preserveAspectRatio="none"
+  >
+    <path d="M0 110q220-120 470-10t510-30q230-100 460 0v240H0z" fill="#8fcfa0"
+    ></path>
+    <path d="M0 160q300-100 640-10t800-40v190H0z" fill="#63b06e"></path>
+    <path d="M0 230q360-50 760-8t680-22v100H0z" fill="#3f8f4c"></path>
+  </svg>
+  <svg
+    class="absolute bottom-[9%] left-[4%] hidden w-55 sm:block lg:left-[max(5%,calc(50vw-44rem))]"
+    viewBox="0 0 220 130"
+  >
+    <g fill="#2f7340">
+      <path d="M45 128V82h14v46zM185 124V94h10v30z"></path>
+      <circle cx="52" cy="54" r="42"></circle>
+      <circle cx="190" cy="74" r="27"></circle>
+    </g>
+    <circle cx="39" cy="40" r="22" fill="#4a9a55"></circle>
+  </svg>
+  <Digger
+    class="absolute right-[-6%] bottom-[12%] w-[clamp(18rem,40vw,38rem)] overflow-visible sm:right-[max(3%,calc(50vw-43rem))] sm:bottom-[7%]"
+  />
+</div>

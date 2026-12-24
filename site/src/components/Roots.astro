@@ -1,0 +1,97 @@
+---
+import FindTag from "@/components/FindTag.astro";
+import Icon from "@/components/Icon.astro";
+import Why from "@/components/Why.astro";
+import { inLayer, type FindId } from "@/data/finds";
+
+/* Where each root ends, in the 1000 by 420 box of the drawing. */
+const ends: Partial<Record<FindId, [number, number]>> = {
+  "tax-rules": [95, 180],
+  "login-form": [300, 270],
+  "worktree-builds": [505, 215],
+  "csv-import": [710, 290],
+  "agent-a41f": [915, 150],
+};
+
+const knobs = {
+  ready: "bg-[#d9b98f] text-[#4a2d1a]",
+  look: "bg-moss text-[#0f4a1c]",
+  stays: "bg-ember text-[#4b0f02]",
+};
+---
+
+<div class="relative lg:h-[clamp(25rem,34vw,31rem)]">
+  <svg
+    class="pointer-events-none absolute inset-0 hidden size-full overflow-visible lg:block"
+    viewBox="0 0 1000 420"
+    preserveAspectRatio="none"
+    fill="none"
+    stroke-linecap="round"
+    aria-hidden="true"
+  >
+    <path
+      class="stroke-moss"
+      stroke-width="12"
+      d="M560 20c105 20 140 130 150 270"></path>
+    <path
+      class="stroke-ember"
+      stroke-width="12"
+      d="M680-28C820 0 900 50 915 150"></path>
+    <g stroke="#8d6a5f">
+      <path
+        stroke-width="26"
+        d="M2400-300C1500-330 1010-300 850-150 760-60 680-20 560 20"></path>
+      <path stroke-width="15" d="M560 20C400 60 200 60 95 180"></path>
+      <path stroke-width="13" d="M560 20C500 100 360 120 300 270"></path>
+      <path stroke-width="12" d="M560 20c10 80-50 110-55 195"></path>
+    </g>
+  </svg>
+  <span
+    class="absolute top-0 bottom-10 left-6 w-3 rounded-full bg-[#8d6a5f] lg:hidden"
+  ></span>
+  <ul class="grid gap-6 lg:block">
+    {
+      inLayer("Worktrees").map((find) => {
+        const [x, y] = ends[find.id] ?? [0, 0];
+        const attributes =
+          find.status === "ready"
+            ? { "data-find": find.id, "aria-pressed": "false" as const }
+            : { "data-kept": "", popovertarget: `why-${find.id}` };
+        return (
+          <li
+            class="relative lg:absolute lg:top-(--y) lg:left-(--x) lg:-mt-7 lg:-translate-x-1/2"
+            style={`--x:${x / 10}%;--y:${((y / 420) * 100).toFixed(1)}%`}
+          >
+            <button
+              type="button"
+              class="group flex w-full items-center gap-4 text-left lg:w-max lg:max-w-48 lg:flex-col lg:gap-2 lg:text-center"
+              {...attributes}
+            >
+              <span
+                class:list={[
+                  "find-knob grid size-15 shrink-0 place-items-center rounded-full shadow-[inset_-7px_-7px_0_#0000001f]",
+                  "group-aria-pressed:bg-[#2e1629] group-aria-pressed:text-white/50 group-aria-pressed:shadow-none",
+                  "group-hover:scale-110 motion-safe:transition-transform",
+                  knobs[find.status],
+                ]}
+              >
+                <Icon name={find.icon} class="size-7" />
+              </span>
+              <span class="grid justify-items-start gap-1 lg:justify-items-center">
+                <span class="leading-tight font-bold">
+                  {find.status === "ready" && (
+                    <span class="sr-only">Dig up </span>
+                  )}
+                  {find.name}
+                </span>
+                <span class="text-base leading-tight">{find.note}</span>
+                <FindTag find={find} />
+              </span>
+            </button>
+            {find.status !== "ready" && <Why find={find} />}
+          </li>
+        );
+      })
+    }
+  </ul>
+</div>

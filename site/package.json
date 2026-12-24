@@ -12,7 +12,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "node --test",
-    "images": "astro build && node scripts/images.ts"
+    "images": "node scripts/images.ts"
   },
   "dependencies": {
     "@fontsource-variable/gabarito": "^5.3.1",

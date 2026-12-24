@@ -1,0 +1,37 @@
+---
+import { format, type Find } from "@/data/finds";
+import Check from "@lucide/astro/icons/check";
+import Eye from "@lucide/astro/icons/eye";
+import Lock from "@lucide/astro/icons/lock";
+import Shovel from "@lucide/astro/icons/shovel";
+
+interface Props {
+  find: Find;
+}
+
+const { find } = Astro.props;
+const icon = "size-4.5 shrink-0";
+const Kept = find.status === "look" ? Eye : Lock;
+---
+
+{
+  find.status === "ready" ? (
+    <span class="inline-flex items-center gap-1.5 rounded-xl bg-digger px-2.5 py-1 font-display text-lg leading-tight font-extrabold whitespace-nowrap text-night shadow-[0_3px_0_#00000047] group-hover:bg-[#ffd566] group-aria-pressed:bg-black/35 group-aria-pressed:text-white group-aria-pressed:shadow-none">
+      <Shovel class={`${icon} group-aria-pressed:hidden`} aria-hidden="true" />
+      <Check
+        class={`${icon} hidden group-aria-pressed:block`}
+        stroke-width="3.5"
+        aria-hidden="true"
+      />
+      <span class="group-aria-pressed:line-through">{format(find.gb)} GB</span>
+    </span>
+  ) : (
+    <span class="inline-flex flex-wrap items-center justify-center gap-x-1.5 rounded-xl bg-white px-2.5 py-1 font-display text-base leading-tight font-bold whitespace-nowrap text-night shadow-[0_3px_0_#00000047] group-hover:bg-[#e6ebf5] @max-[40rem]:w-min">
+      <span class="flex items-center gap-1.5">
+        <Kept class={icon} aria-hidden="true" />
+        {find.gb > 0 ? `${format(find.gb)} GB` : find.tag}
+      </span>
+      {find.gb > 0 && <span>{find.tag}</span>}
+    </span>
+  )
+}

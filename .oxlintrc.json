@@ -65,5 +65,12 @@
     "builtin": true,
     "browser": true
   },
-  "ignorePatterns": ["dist", "src-tauri", "crates", "target", "src/bindings.ts", "site"]
+  "ignorePatterns": [
+    "dist",
+    "src-tauri",
+    "crates",
+    "target",
+    "src/bindings.ts",
+    "site"
+  ]
 }
