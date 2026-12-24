@@ -153,7 +153,7 @@ export function Orb({
         {scanning ? (
           <span className="sr-only">Rescan</span>
         ) : (
-          <span className="mt-2 flex items-center gap-1.5 rounded-full bg-[#03261a]/90 px-4 py-1.5 text-sm text-[#dffcef]">
+          <span className="mt-2 flex items-center gap-1.5 rounded-full bg-orb-label/90 px-4 py-1.5 text-sm text-orb-label-foreground">
             <RefreshCwIcon />
             Rescan
           </span>
