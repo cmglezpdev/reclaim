@@ -2,6 +2,7 @@
 import Button from "@/components/Button.astro";
 import Landscape from "@/components/Landscape.astro";
 import { links, meta } from "@/data/site";
+import Tag from "@lucide/astro/icons/tag";
 ---
 
 <header
@@ -37,6 +38,15 @@ import { links, meta } from "@/data/site";
       Reclaim is a free and open source Mac app that finds old caches, builds,
       worktrees and Docker leftovers. You choose what goes.
     </p>
-    <Button href="#caches">Start digging</Button>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+      <Button href="#caches">Start digging</Button>
+      <a
+        class="flex min-h-11 items-center gap-2 font-bold underline-offset-4 hover:underline"
+        href={links.latest}
+      >
+        <Tag class="size-5" aria-hidden="true" />
+        <span data-version>Latest release</span>
+      </a>
+    </div>
   </div>
 </header>
